@@ -137,7 +137,10 @@ export class CustomMode {
   }
 
   updateDifficulty() {
-    const { score, label } = Renderer2D.calcDifficulty(this.size, this.shape);
+    const slider = document.getElementById('complexitySlider');
+    const minSize = slider ? parseInt(slider.min) || 4 : 4;
+    const maxSize = slider ? parseInt(slider.max) || 50 : 50;
+    const { score, label } = Renderer2D.calcDifficulty(this.size, this.shape, minSize, maxSize);
     const bar = document.getElementById('difficultyBar');
     const labelEl = document.getElementById('difficultyLabel');
 
