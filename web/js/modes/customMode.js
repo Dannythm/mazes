@@ -8,6 +8,7 @@ export class CustomMode {
 
     this.shape = 'square';
     this.angle = '90';
+    this.style = 'balanced';
     this.size = 8;
     this.seed = '1266974';
 
@@ -41,6 +42,17 @@ export class CustomMode {
         angleBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.angle = btn.dataset.angle;
+        this.triggerChange();
+      });
+    });
+
+    // Maze personality / generation style picker
+    const styleBtns = document.querySelectorAll('#stylePicker .picker-btn');
+    styleBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        styleBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.style = btn.dataset.style;
         this.triggerChange();
       });
     });
@@ -157,6 +169,7 @@ export class CustomMode {
       this.onConfigChanged({
         shape: this.shape,
         angle: this.angle,
+        style: this.style,
         size: this.size,
         seed: this.seed
       });

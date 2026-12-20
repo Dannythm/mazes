@@ -368,41 +368,122 @@ export class Grid {
   }
 
   randomizeStartAndGoal(rng) {
-    if (!this.cells || this.cells.length === 0) return;
+    if (!this.cells || this.cells.length < 2) return;
 
-    const bfs = (startNode) => {
+    const randFloat = () => (rng && typeof rng.nextFloat === 'function' ? rng.nextFloat() : Math.random());
+    const pickRandom = (arr) => arr[Math.floor(randFloat() * arr.length)];
+
+    // O(N) BFS returning distances, decision-fork counts along each path, and farthest cell
+    const bfsMetrics = (startNode) => {
       const distMap = new Map();
+      const forkMap = new Map();
       const queue = [startNode];
+      let head = 0;
+
       distMap.set(startNode, 0);
+      forkMap.set(startNode, 0);
 
       let maxDist = -1;
       let farthestCell = startNode;
 
-      while (queue.length > 0) {
-        const curr = queue.shift();
+      while (head < queue.length) {
+        const curr = queue[head++];
         const d = distMap.get(curr);
+        const f = forkMap.get(curr);
 
         if (d > maxDist) {
           maxDist = d;
           farthestCell = curr;
         }
 
+        let openCount = 0;
+        for (let [dir, neighbor] of curr.neighbors.entries()) {
+          if (neighbor && curr.walls.get(dir) === false) {
+            openCount++;
+          }
+        }
+        const isFork = (curr === startNode ? openCount >= 2 : openCount >= 3) ? 1 : 0;
+
         for (let [dir, neighbor] of curr.neighbors.entries()) {
           if (neighbor && curr.walls.get(dir) === false && !distMap.has(neighbor)) {
             distMap.set(neighbor, d + 1);
+            forkMap.set(neighbor, f + isFork);
             queue.push(neighbor);
           }
         }
       }
 
-      return farthestCell;
+      return { distMap, forkMap, farthestCell, maxDist };
     };
 
-    if (!this.startCell) this.startCell = this.cells[0];
-    const newGoal = bfs(this.startCell);
-    const newStart = bfs(newGoal);
+    // 1. Find the maze's true diameter (u <-> v, length D) in 2 BFS passes
+    const pass1 = bfsMetrics(this.cells[0]);
+    const u = pass1.farthestCell;
+    const fromU = bfsMetrics(u);
+    const v = fromU.farthestCell;
+    const diameter = fromU.maxDist;
 
-    this.startCell = newStart;
-    this.endCell = newGoal;
+    if (diameter <= 0) return;
+
+    // 2. Compute exact eccentricity of every cell in the tree: ecc(c) = max(dist(c, u), dist(c, v))
+    const fromV = bfsMetrics(v);
+    const minDist = Math.max(Math.min(diameter, 4), Math.floor(diameter * 0.62));
+
+    // Any cell whose farthest reachable cell is >= minDist is eligible to be Start
+    // (covers interior rooms, corridors, edges, corners, and adjacent-across-wall traps)
+    let startCandidates = [];
+    for (let i = 0; i < this.cells.length; i++) {
+      const c = this.cells[i];
+      const dU = fromU.distMap.get(c);
+      const dV = fromV.distMap.get(c);
+      if (dU === undefined || dV === undefined) continue;
+      if (Math.max(dU, dV) >= minDist) {
+        startCandidates.push(c);
+      }
+    }
+
+    if (startCandidates.length === 0) {
+      this.startCell = u;
+      this.endCell = v;
+      return;
+    }
+
+    let chosenStart = pickRandom(startCandidates);
+
+    // 3. From chosenStart, gather all reachable goal cells with path length >= minDist
+    const fromStart = bfsMetrics(chosenStart);
+    let goalCandidates = [];
+    let maxForks = 0;
+
+    for (let [cell, dist] of fromStart.distMap.entries()) {
+      if (cell !== chosenStart && dist >= minDist) {
+        const forks = fromStart.forkMap.get(cell) || 0;
+        if (forks > maxForks) maxForks = forks;
+        goalCandidates.push({ cell, dist, forks });
+      }
+    }
+
+    if (goalCandidates.length === 0) {
+      this.startCell = chosenStart;
+      this.endCell = fromStart.farthestCell;
+      return;
+    }
+
+    // 4. Filter to complex/confusing paths with ample branching junctions
+    const minForks = Math.floor(maxForks * 0.6);
+    const complexGoals = goalCandidates.filter(g => g.forks >= minForks);
+    const finalPool = complexGoals.length > 0 ? complexGoals : goalCandidates;
+
+    let chosenEnd = pickRandom(finalPool).cell;
+
+    // 5. Randomly flip Start <-> Goal so neither endpoint has directional bias
+    if (randFloat() < 0.5) {
+      const tmp = chosenStart;
+      chosenStart = chosenEnd;
+      chosenEnd = tmp;
+    }
+
+    this.startCell = chosenStart;
+    this.endCell = chosenEnd;
   }
 }

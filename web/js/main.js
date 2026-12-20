@@ -28,7 +28,7 @@ class App {
     this.itemsTotal = 0;
 
     this.storyConfig = { chapter: 1, level: 1, size: 6, itemCount: 1, seed: '1266974_ch1_lvl1' };
-    this.customConfig = { shape: 'square', angle: '90', size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', angle: '90', style: 'balanced', size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initProfileManager();
@@ -170,21 +170,24 @@ class App {
     let size = 8;
     let items = 0;
     let seed = '1266974';
+    let style = 'balanced';
 
     if (this.mode === 'custom') {
       shape = this.customConfig.shape;
       size = this.customConfig.size;
       items = 0;
       seed = this.customConfig.seed;
+      style = this.customConfig.style || 'balanced';
     } else {
       shape = 'square';
       size = this.storyConfig.size;
       items = this.storyConfig.itemCount;
       seed = this.storyConfig.seed;
+      style = 'balanced';
     }
 
     this.grid = new Grid(shape, size);
-    MazeGenerator.generate(this.grid, items, seed);
+    MazeGenerator.generate(this.grid, items, seed, style);
 
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
