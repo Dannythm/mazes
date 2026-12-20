@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"labirynths/internal/models"
@@ -70,20 +71,69 @@ func printQR(portStr string) {
 	fmt.Printf("=======================================================\n\n")
 }
 
-func main() {
-	execDir, err := os.Getwd()
+func hasWebDir(dir string) bool {
+	info, err := os.Stat(filepath.Join(dir, "web", "index.html"))
+	return err == nil && !info.IsDir()
+}
+
+func walkUpForRoot(start string) string {
+	dir, err := filepath.Abs(start)
 	if err != nil {
-		execDir = "."
+		return ""
+	}
+	for {
+		if hasWebDir(dir) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func findProjectRoot() string {
+	if wd, err := os.Getwd(); err == nil {
+		if root := walkUpForRoot(wd); root != "" {
+			return root
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if root := walkUpForRoot(filepath.Dir(exe)); root != "" {
+			return root
+		}
+	}
+	if _, srcFile, _, ok := runtime.Caller(0); ok {
+		if root := walkUpForRoot(filepath.Dir(srcFile)); root != "" {
+			return root
+		}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	return wd
+}
+
+func main() {
+	rootDir := findProjectRoot()
+	dataDir := filepath.Join(rootDir, "data")
+	webDir := filepath.Join(rootDir, "web")
+	if !hasWebDir(rootDir) {
+		log.Fatalf("Could not locate web/index.html (resolved root: %s)", rootDir)
 	}
 
-	dataDir := filepath.Join(execDir, "data")
 	store, err := storage.NewStore(dataDir)
 	if err != nil {
 		log.Fatalf("Failed to initialize profile store: %v", err)
 	}
 
-	webDir := filepath.Join(execDir, "web")
-	fs := http.FileServer(http.Dir(webDir))
+	rawFS := http.FileServer(http.Dir(webDir))
+	fs := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		rawFS.ServeHTTP(w, r)
+	})
 
 	handleProfiles := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -215,6 +265,15 @@ func main() {
 
 	http.HandleFunc("/api/solve", handleSolve)
 	http.HandleFunc("/maze/api/solve", handleSolve)
+
+	// Favicon route (avoids browser 404 on /favicon.ico)
+	handleFavicon := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeFile(w, r, filepath.Join(webDir, "favicon.svg"))
+	}
+	http.HandleFunc("/favicon.ico", handleFavicon)
+	http.HandleFunc("/maze/favicon.ico", handleFavicon)
 
 	// Web routes
 	http.Handle("/maze/", http.StripPrefix("/maze", fs))

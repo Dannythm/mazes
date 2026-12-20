@@ -71,45 +71,54 @@ export class Renderer2D {
     }
   }
 
-  // --- Smooth Corridor-Following Felt-Tip Brush Trail for Square/Rect/Hex (UNTOUCHED) ---
-  // --- Dedicated Connected Line Trail Renderer for Square & Rectangle ---
-  drawSquareOrRectBrushTrail(points, brushWidth) {
-    if (!points || points.length < 2) return;
+  // --- Safari-Safe Smooth Midpoint Spline Helper ---
+  // Emits lineTo() for collinear/near-collinear segments to avoid the iOS/iPadOS
+  // WebKit CoreGraphics bug where wide-stroked collinear quadraticCurveTo() drops
+  // the stroke body and leaves blank gaps with 1px seams.
+  traceSmoothSplinePath(ctx, pts) {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
 
-    const pts = [points[0]];
-    for (let i = 1; i < points.length; i++) {
-      if (Math.hypot(points[i].x - pts[pts.length - 1].x, points[i].y - pts[pts.length - 1].y) > 2) {
-        pts.push(points[i]);
-      }
+    if (pts.length === 2) {
+      ctx.lineTo(pts[1].x, pts[1].y);
+      return;
     }
-    if (pts.length < 2) return;
 
-    const drawTrailPath = (ctx) => {
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i].x, pts[i].y);
+    let prev = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    ctx.lineTo(prev.x, prev.y);
+
+    for (let i = 1; i < pts.length - 1; i++) {
+      const cp = pts[i];
+      const next = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
+
+      const segDx = next.x - prev.x;
+      const segDy = next.y - prev.y;
+      const segLen = Math.hypot(segDx, segDy);
+
+      if (segLen < 0.5) {
+        if (Math.hypot(cp.x - prev.x, cp.y - prev.y) > 0.5) {
+          ctx.lineTo(cp.x, cp.y);
+        }
+        ctx.lineTo(next.x, next.y);
+      } else {
+        const perpDist = Math.abs((cp.x - prev.x) * segDy - (cp.y - prev.y) * segDx) / segLen;
+        if (perpDist < 0.5) {
+          const dot = (cp.x - prev.x) * (next.x - cp.x) + (cp.y - prev.y) * (next.y - cp.y);
+          if (dot < 0) {
+            ctx.lineTo(cp.x, cp.y);
+          }
+          ctx.lineTo(next.x, next.y);
+        } else {
+          ctx.quadraticCurveTo(cp.x, cp.y, next.x, next.y);
+        }
       }
-    };
+      prev = next;
+    }
 
-    // Pass 1: Soft Translucent Outer Glow
-    this.ctx.lineWidth = brushWidth * 1.25;
-    this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
-    this.ctx.lineCap = 'round';
-    this.ctx.lineJoin = 'round';
-    drawTrailPath(this.ctx);
-    this.ctx.stroke();
-
-    // Pass 2: Solid Felt-Tip Core
-    this.ctx.lineWidth = brushWidth;
-    this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#e84393';
-    this.ctx.lineCap = 'round';
-    this.ctx.lineJoin = 'round';
-    drawTrailPath(this.ctx);
-    this.ctx.stroke();
+    ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
   }
 
-  // --- Smooth Bezier Spline Brush Trail Renderer for Hexagon ---
+  // --- Smooth Corridor-Following Felt-Tip Brush Trail for Square/Rect/Hex ---
   drawSmoothBrushTrail(points, brushWidth) {
     if (!points || points.length < 2) return;
 
@@ -121,30 +130,12 @@ export class Renderer2D {
     }
     if (pts.length < 2) return;
 
-    const drawSplinePath = (ctx) => {
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-
-      if (pts.length === 2) {
-        ctx.lineTo(pts[1].x, pts[1].y);
-      } else {
-        const m0 = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
-        ctx.lineTo(m0.x, m0.y);
-
-        for (let i = 1; i < pts.length - 1; i++) {
-          const mi = { x: (pts[i].x + pts[i + 1].x) / 2, y: (pts[i].y + pts[i + 1].y) / 2 };
-          ctx.quadraticCurveTo(pts[i].x, pts[i].y, mi.x, mi.y);
-        }
-        ctx.lineTo(pts[pts.length - 1].x, pts[pts.length - 1].y);
-      }
-    };
-
     // Pass 1: Soft Translucent Outer Glow
     this.ctx.lineWidth = brushWidth * 1.25;
     this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
-    drawSplinePath(this.ctx);
+    this.traceSmoothSplinePath(this.ctx, pts);
     this.ctx.stroke();
 
     // Pass 2: Solid Felt-Tip Core
@@ -152,7 +143,7 @@ export class Renderer2D {
     this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#e84393';
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
-    drawSplinePath(this.ctx);
+    this.traceSmoothSplinePath(this.ctx, pts);
     this.ctx.stroke();
   }
 
@@ -179,30 +170,12 @@ export class Renderer2D {
     }
     smoothed.push(pts[pts.length - 1]);
 
-    const drawTriSpline = (ctx) => {
-      ctx.beginPath();
-      ctx.moveTo(smoothed[0].x, smoothed[0].y);
-
-      if (smoothed.length === 2) {
-        ctx.lineTo(smoothed[1].x, smoothed[1].y);
-      } else {
-        const m0 = { x: (smoothed[0].x + smoothed[1].x) / 2, y: (smoothed[0].y + smoothed[1].y) / 2 };
-        ctx.lineTo(m0.x, m0.y);
-
-        for (let i = 1; i < smoothed.length - 1; i++) {
-          const mi = { x: (smoothed[i].x + smoothed[i + 1].x) / 2, y: (smoothed[i].y + smoothed[i + 1].y) / 2 };
-          ctx.quadraticCurveTo(smoothed[i].x, smoothed[i].y, mi.x, mi.y);
-        }
-        ctx.lineTo(smoothed[smoothed.length - 1].x, smoothed[smoothed.length - 1].y);
-      }
-    };
-
     // Pass 1: Soft Translucent Outer Glow
     this.ctx.lineWidth = brushWidth * 1.25;
     this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
-    drawTriSpline(this.ctx);
+    this.traceSmoothSplinePath(this.ctx, smoothed);
     this.ctx.stroke();
 
     // Pass 2: Solid Felt-Tip Core
@@ -210,7 +183,7 @@ export class Renderer2D {
     this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#e84393';
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
-    drawTriSpline(this.ctx);
+    this.traceSmoothSplinePath(this.ctx, smoothed);
     this.ctx.stroke();
   }
 
@@ -236,7 +209,7 @@ export class Renderer2D {
       x: offsetX + (c.col + 0.5) * cellSize,
       y: offsetY + (c.row + 0.5) * cellSize
     }));
-    this.drawSquareOrRectBrushTrail(trailPts, cellSize * 0.35);
+    this.drawSmoothBrushTrail(trailPts, cellSize * 0.35);
 
     if (grid.startCell) {
       const sx = offsetX + (grid.startCell.col + 0.5) * cellSize;
