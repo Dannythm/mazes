@@ -2899,17 +2899,27 @@ export class Renderer2D {
     const weaveBonus = weave ? (0.09 + 0.06 * chalExp) : 0;
     const fogBonus = fog ? 0.16 : 0;
     const fogTraceAssist = !fog ? 0 : (fogTrace === 'ghost' ? -0.06 : (fogTrace === 'full' ? -0.11 : 0));
-    const shiftingBonus = shifting ? (0.10 + 0.10 * chalExp) : 0;
     const catMouseBonus = catMouse ? (0.08 + 0.08 * chalExp) : 0;
     const snakeBonus = snake ? (0.09 + 0.11 * chalExp) : 0;
-    const slidingBonus = sliding ? (0.11 + 0.10 * chalExp) : 0;
-    const slitherBonus = slitherWalls ? (0.12 + 0.10 * chalExp) : 0;
     const rotatingBonus = rotating ? (0.07 + 0.08 * chalExp) : 0;
     const paintBonus = paintSwirl ? (0.04 + 0.05 * chalExp) : 0;
 
+    // Dynamic wall modes (Shifting / Sliding / Slither) let players cut through or ride past
+    // static maze walls straight toward a visible goal — LOWERING difficulty (especially in combo)!
+    // When Fog hides the goal, the shortcut effect is much smaller because you still have to search.
+    const dynCount = (shifting ? 1 : 0) + (sliding ? 1 : 0) + (slitherWalls ? 1 : 0);
+    let dynWallAdj = 0;
+    if (dynCount > 0) {
+      if (fog) {
+        dynWallAdj = (sliding ? -0.05 : 0) + (shifting ? -0.02 : 0) + (slitherWalls ? -0.02 : 0) + (dynCount >= 2 ? -0.05 : 0);
+      } else {
+        dynWallAdj = (sliding ? -0.15 : 0) + (shifting ? -0.11 : 0) + (slitherWalls ? -0.13 : 0) + (dynCount >= 2 ? -0.12 : 0);
+      }
+    }
+
     // Combined score: size sets the base canvas complexity, challenge multiplies & accelerates it
     const combined = sizeNorm * 0.52 + chalExp * 0.34 + (sizeNorm * chalExp) * 0.14 +
-      loopBonus + weaveBonus + fogBonus + fogTraceAssist + shiftingBonus + catMouseBonus + snakeBonus + slidingBonus + slitherBonus + rotatingBonus + paintBonus;
+      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus;
     const score = Math.min(100, Math.max(0, Math.round(combined * 100)));
 
     let label = 'VERY EASY';

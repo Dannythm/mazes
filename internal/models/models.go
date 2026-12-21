@@ -39,10 +39,12 @@ type LevelRecord struct {
 
 // Record holds highscore stats for a custom maze type.
 type Record struct {
-	BestMoves   int     `json:"best_moves"`
-	BestTime    float64 `json:"best_time"`
-	Resets      int     `json:"resets"`
-	TimesPlayed int     `json:"times_played"`
+	BestMoves      int     `json:"best_moves"`
+	BestTime       float64 `json:"best_time"`
+	BestStars      int     `json:"best_stars,omitempty"`
+	BestPercentile int     `json:"best_percentile,omitempty"`
+	Resets         int     `json:"resets"`
+	TimesPlayed    int     `json:"times_played"`
 }
 
 // MazeSolvePayload is sent when a player solves a maze.
@@ -57,6 +59,8 @@ type MazeSolvePayload struct {
 	Resets     int     `json:"resets"`
 	ItemsGot   int     `json:"items_got,omitempty"`
 	ItemsTotal int     `json:"items_total,omitempty"`
+	Stars      int     `json:"stars,omitempty"`
+	Percentile int     `json:"percentile,omitempty"`
 }
 
 // CreateProfilePayload is sent when creating a new profile.

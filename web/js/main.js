@@ -1,6 +1,7 @@
 import { Grid } from './engine/grid.js';
 import { MazeGenerator } from './engine/generator.js';
 import { Renderer2D } from './engine/renderer2d.js';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js';
 import { InputHandler } from './input.js';
 import { sound } from './audio.js';
 import { ProfileManager } from './profiles.js';
@@ -45,6 +46,10 @@ class App {
     this.startTime = null;
     this.elapsedTime = 0;
     this.resets = 0;
+    this.mouseEscapeSteps = 0;
+    this.snakeRespawns = 0;
+    this.mazeBaseline = null;
+    this.lastCustomScore = null;
     this.timerInterval = null;
 
     this.itemsGot = 0;
@@ -291,6 +296,10 @@ class App {
     this.activeMazeHasLoops = loops;
     this.grid = new Grid(shape, size, mesh);
     MazeGenerator.generate(this.grid, items, seed, style, challenge, loops, weave);
+    this.mazeBaseline = analyzeMazeBaseline(this.grid);
+    this.mouseEscapeSteps = 0;
+    this.snakeRespawns = 0;
+    this.lastCustomScore = null;
 
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
@@ -367,6 +376,8 @@ class App {
     const goModal = document.getElementById('gameOverModal');
     if (goModal) goModal.classList.add('hidden');
     this.moves = 0;
+    this.mouseEscapeSteps = 0;
+    this.snakeRespawns = 0;
     this.resets++;
 
     this.gameStarted = false;
@@ -471,6 +482,7 @@ class App {
         const activeSnakeThreat = (this.customConfig.snake && chal > 50) ? this.snakeOriginCell : null;
         const res = this.grid.stepCatAndMouseGoal(this.playerCell, this.prevGoalCell, chal, activeSnakeThreat);
         if (res.moved) {
+          this.mouseEscapeSteps++;
           this.prevGoalCell = res.from;
           this.visualGoalPos = oldPos;
           this.startPlayerAnimation();
@@ -629,6 +641,7 @@ class App {
     } else {
       // Kids Mode (< 50%): Respawn at Start, reset trail, teleport snake safely away, timer keeps running
       sound.playCaught();
+      this.snakeRespawns++;
       this.playerCell = this.grid.startCell;
       this.pathHistory = [this.playerCell];
       this.visualPlayerPos = null;
@@ -1095,9 +1108,16 @@ class App {
     sound.playVictory();
 
     const modal = document.getElementById('victoryModal');
+    const bannerEl = document.getElementById('victoryBanner');
+    const scoreBadgeEl = document.getElementById('vicScoreBadge');
+    const movesMetaEl = document.getElementById('vicMovesMeta');
+    const timeMetaEl = document.getElementById('vicTimeMeta');
+    const diffRowEl = document.getElementById('vicDiffRow');
+    const diffValEl = document.getElementById('vicDifficulty');
+
     document.getElementById('vicMoves').textContent = this.moves;
     document.getElementById('vicTime').textContent = `${this.elapsedTime.toFixed(1)}s`;
-    
+
     const itemsRow = document.getElementById('vicItemsRow');
     if (this.mode === 'story' && this.itemsTotal > 0) {
       itemsRow.style.display = 'block';
@@ -1107,9 +1127,59 @@ class App {
     }
 
     let stars = 3;
-    if (this.mode === 'story' && this.itemsTotal > 0) {
-      const ratio = this.itemsGot / this.itemsTotal;
-      stars = ratio >= 1.0 ? 3 : (ratio >= 0.5 ? 2 : 1);
+    let percentile = 0;
+    this.lastCustomScore = null;
+
+    if (this.mode === 'story') {
+      if (this.itemsTotal > 0) {
+        const ratio = this.itemsGot / this.itemsTotal;
+        stars = ratio >= 1.0 ? 3 : (ratio >= 0.5 ? 2 : 1);
+      }
+      if (bannerEl) bannerEl.textContent = '🎉 MAZE SOLVED! 🎉';
+      if (scoreBadgeEl) scoreBadgeEl.classList.add('hidden');
+      if (movesMetaEl) movesMetaEl.textContent = '';
+      if (timeMetaEl) timeMetaEl.textContent = '';
+      if (diffRowEl) diffRowEl.style.display = 'none';
+    } else {
+      const evalRes = evaluateCustomScore({
+        baseline: this.mazeBaseline,
+        config: this.customConfig,
+        moves: this.moves,
+        timeSec: this.elapsedTime,
+        resets: this.resets,
+        mouseEscapeSteps: this.mouseEscapeSteps,
+        snakeRespawns: this.snakeRespawns
+      });
+      this.lastCustomScore = evalRes;
+      stars = evalRes.stars;
+      percentile = evalRes.percentile;
+
+      const ord = (n) => {
+        const mod100 = n % 100;
+        if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+        const mod10 = n % 10;
+        if (mod10 === 1) return `${n}st`;
+        if (mod10 === 2) return `${n}nd`;
+        if (mod10 === 3) return `${n}rd`;
+        return `${n}th`;
+      };
+
+      if (bannerEl) bannerEl.textContent = evalRes.banner;
+      if (scoreBadgeEl) {
+        scoreBadgeEl.classList.remove('hidden', 'tier-0', 'tier-1', 'tier-2', 'tier-3');
+        scoreBadgeEl.classList.add(`tier-${stars}`);
+        scoreBadgeEl.textContent = `🏅 ${ord(percentile)} Percentile · ${evalRes.rankLabel}`;
+      }
+      if (movesMetaEl) {
+        movesMetaEl.textContent = ` (Ideal: ${evalRes.idealSteps} · ${ord(evalRes.stepsPercentile)} pct)`;
+      }
+      if (timeMetaEl) {
+        timeMetaEl.textContent = ` (Ideal: ${evalRes.idealTimeSec.toFixed(1)}s · ${ord(evalRes.timePercentile)} pct)`;
+      }
+      if (diffRowEl && diffValEl) {
+        diffRowEl.style.display = 'block';
+        diffValEl.textContent = `${evalRes.difficultyLabel} (${evalRes.difficultyScore}%)`;
+      }
     }
 
     const starContainer = document.getElementById('victoryStars');
@@ -1134,7 +1204,9 @@ class App {
         time_sec: this.elapsedTime,
         resets: this.resets,
         items_got: this.itemsGot,
-        items_total: this.itemsTotal
+        items_total: this.itemsTotal,
+        stars,
+        percentile
       };
 
       const updatedProf = await APIClient.recordSolve(payload);

@@ -315,15 +315,17 @@
     <!-- Victory Modal -->
     <div id="victoryModal" class="modal hidden">
       <div class="modal-content victory-content">
-        <div class="victory-banner">🎉 MAZE SOLVED! 🎉</div>
+        <div class="victory-banner" id="victoryBanner">🎉 MAZE SOLVED! 🎉</div>
         <div class="victory-stars" id="victoryStars">
           <span class="star lit">⭐</span>
           <span class="star lit">⭐</span>
           <span class="star lit">⭐</span>
         </div>
+        <div class="victory-score-badge hidden" id="vicScoreBadge">🏅 95th Percentile · Master Explorer!</div>
         <div class="victory-stats">
-          <p>👣 Movements: <strong id="vicMoves">0</strong></p>
-          <p>⏱️ Time Spent: <strong id="vicTime">0s</strong></p>
+          <p>👣 Movements: <strong id="vicMoves">0</strong><span class="vic-meta" id="vicMovesMeta"></span></p>
+          <p>⏱️ Time Spent: <strong id="vicTime">0s</strong><span class="vic-meta" id="vicTimeMeta"></span></p>
+          <p id="vicDiffRow" style="display:none;">📊 Difficulty: <strong id="vicDifficulty">MEDIUM (50%)</strong></p>
           <p id="vicItemsRow">💎 Items Picked: <strong id="vicItems">0/0</strong></p>
         </div>
         <div class="victory-actions">

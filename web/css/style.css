@@ -846,14 +846,55 @@ input[type=range] {
 }
 
 .victory-stars .star {
-  opacity: 0.2;
-  transform: scale(0.8);
+  opacity: 0.22;
+  filter: grayscale(100%);
+  transform: scale(0.82);
   transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
 }
 
 .victory-stars .star.lit {
   opacity: 1;
+  filter: none;
   transform: scale(1.2);
+}
+
+.victory-score-badge {
+  font-size: 0.96rem;
+  font-weight: 800;
+  padding: 6px 14px;
+  border-radius: 999px;
+  letter-spacing: 0.3px;
+  border: 2px solid transparent;
+}
+
+.victory-score-badge.tier-3 {
+  background: rgba(253, 203, 110, 0.22);
+  border-color: #f1c40f;
+  color: #b7791f;
+}
+
+.victory-score-badge.tier-2 {
+  background: rgba(0, 184, 148, 0.16);
+  border-color: #00b894;
+  color: #00896b;
+}
+
+.victory-score-badge.tier-1 {
+  background: rgba(9, 132, 227, 0.14);
+  border-color: #0984e3;
+  color: #0663ab;
+}
+
+.victory-score-badge.tier-0 {
+  background: rgba(99, 110, 114, 0.14);
+  border-color: #b2bec3;
+  color: #636e72;
+}
+
+.vic-meta {
+  font-size: 0.86rem;
+  font-weight: 600;
+  opacity: 0.78;
 }
 
 .victory-stats {

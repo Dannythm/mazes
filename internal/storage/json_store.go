@@ -270,10 +270,12 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 		existing, ok := p.MazeRecords[recKey]
 		if !ok {
 			p.MazeRecords[recKey] = models.Record{
-				BestMoves:   payload.Moves,
-				BestTime:    payload.TimeSec,
-				Resets:      payload.Resets,
-				TimesPlayed: 1,
+				BestMoves:      payload.Moves,
+				BestTime:       payload.TimeSec,
+				BestStars:      payload.Stars,
+				BestPercentile: payload.Percentile,
+				Resets:         payload.Resets,
+				TimesPlayed:    1,
 			}
 		} else {
 			existing.TimesPlayed++
@@ -283,6 +285,12 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 			}
 			if payload.TimeSec < existing.BestTime || existing.BestTime == 0 {
 				existing.BestTime = payload.TimeSec
+			}
+			if payload.Stars > existing.BestStars {
+				existing.BestStars = payload.Stars
+			}
+			if payload.Percentile > existing.BestPercentile {
+				existing.BestPercentile = payload.Percentile
 			}
 			p.MazeRecords[recKey] = existing
 		}

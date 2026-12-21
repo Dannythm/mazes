@@ -95,6 +95,30 @@ body.theme-space .gameover-banner {
   color: #ff7675;
 }
 
+body.theme-space .victory-score-badge.tier-3 {
+  background: rgba(253, 203, 110, 0.18);
+  border-color: #fdcb6e;
+  color: #ffeaa7;
+}
+
+body.theme-space .victory-score-badge.tier-2 {
+  background: rgba(0, 206, 201, 0.16);
+  border-color: #00cec9;
+  color: #81ecec;
+}
+
+body.theme-space .victory-score-badge.tier-1 {
+  background: rgba(116, 185, 255, 0.15);
+  border-color: #74b9ff;
+  color: #a8d5ff;
+}
+
+body.theme-space .victory-score-badge.tier-0 {
+  background: rgba(178, 190, 195, 0.14);
+  border-color: #636e72;
+  color: #b2bec3;
+}
+
 body.theme-space .picker-btn.active,
 body.theme-space .avatar-opt.active,
 body.theme-space .nav-tab.active,
