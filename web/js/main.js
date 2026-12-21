@@ -35,6 +35,8 @@ class App {
     this.slitherProgress = 0;
     this.slitherHeads = [];
     this.slitherTails = [];
+    this.turnstileMoveCounter = 0;
+    this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
     this.rotationAngle = 0;
@@ -56,7 +58,7 @@ class App {
     this.itemsTotal = 0;
 
     this.storyConfig = { chapter: 1, level: 1, size: 6, itemCount: 1, seed: '1266974_ch1_lvl1' };
-    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slitherWalls: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slitherWalls: false, turnstiles: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initProfileManager();
@@ -108,6 +110,7 @@ class App {
     this.customMode = new CustomMode(
       (cfg) => {
         const wasSliding = Boolean(this.customConfig && this.customConfig.sliding);
+        const wasTurnstiles = Boolean(this.customConfig && this.customConfig.turnstiles);
         this.customConfig = cfg;
         this.renderer.setWallStyle(cfg.wallStyle || 'crisp');
         this.renderer.setFog(Boolean(cfg.fog));
@@ -117,6 +120,7 @@ class App {
         this.renderer.setShifting(Boolean(cfg.shifting));
         this.renderer.setSliding(Boolean(cfg.sliding));
         this.renderer.setSlitherWalls(Boolean(cfg.slitherWalls));
+        this.renderer.setTurnstiles(Boolean(cfg.turnstiles));
         this.renderer.setPaintSwirl(Boolean(cfg.paintSwirl));
         this.renderer.setRotating(Boolean(cfg.rotating));
         if (!cfg.rotating) this.rotationAngle = 0;
@@ -130,6 +134,19 @@ class App {
           this.slitherHeads = [];
           this.slitherTails = [];
         }
+        if (!cfg.turnstiles) {
+          this.turnstileMoveCounter = 0;
+          this.turnstileAnimStart = 0;
+          if (wasTurnstiles && this.grid && cfg.visualOnly) {
+            this.grid.turnstiles = [];
+            this.grid.turnstileEdgeKeys = new Set();
+            this.grid.ensureMazeConnected(this.playerCell, this.activeMazeHasLoops, this.fluidPhase);
+          }
+        } else if (this.grid && cfg.visualOnly && (!this.grid.turnstiles || this.grid.turnstiles.length === 0)) {
+          this.turnstileMoveCounter = 0;
+          this.turnstileAnimStart = 0;
+          this.grid.initTurnstiles(cfg.challenge);
+        }
         if (!cfg.sliding) {
           this.slideProgress = 0;
           if (wasSliding && this.grid && cfg.visualOnly) {
@@ -137,7 +154,7 @@ class App {
             this.grid.ensureMazeConnected(this.playerCell, this.activeMazeHasLoops, this.fluidPhase);
           }
         } else if (this.grid && cfg.visualOnly && !this.grid.slidingInitialized) {
-          this.grid.initSlidingLanes();
+          this.grid.initSlidingLanes(cfg.challenge);
         }
         if (this.mode === 'custom') {
           if (cfg.visualOnly) {
@@ -184,6 +201,7 @@ class App {
       this.renderer.setShifting(Boolean(this.customConfig.shifting));
       this.renderer.setSliding(Boolean(this.customConfig.sliding));
       this.renderer.setSlitherWalls(Boolean(this.customConfig.slitherWalls));
+      this.renderer.setTurnstiles(Boolean(this.customConfig.turnstiles));
       this.renderer.setPaintSwirl(Boolean(this.customConfig.paintSwirl));
       this.renderer.setRotating(Boolean(this.customConfig.rotating));
       this.startNewMaze();
@@ -202,6 +220,7 @@ class App {
       this.renderer.setShifting(false);
       this.renderer.setSliding(false);
       this.renderer.setSlitherWalls(false);
+      this.renderer.setTurnstiles(false);
       this.renderer.setPaintSwirl(false);
       this.renderer.setRotating(false);
       this.rotationAngle = 0;
@@ -315,10 +334,14 @@ class App {
     this.slitherProgress = 0;
     this.slitherHeads = [];
     this.slitherTails = [];
+    this.turnstileMoveCounter = 0;
+    this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
     if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
-      this.grid.initSlidingLanes();
+      this.grid.initSlidingLanes(this.customConfig.challenge);
+    } else if (this.mode === 'custom' && this.customConfig.turnstiles && this.grid) {
+      this.grid.initTurnstiles(this.customConfig.challenge);
     }
     this.stopDynamicModes();
     this.stopPlayerAnimation();
@@ -366,10 +389,18 @@ class App {
     this.slitherProgress = 0;
     this.slitherHeads = [];
     this.slitherTails = [];
+    this.turnstileMoveCounter = 0;
+    this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
     if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
-      this.grid.initSlidingLanes();
+      this.grid.initSlidingLanes(this.customConfig.challenge);
+    } else if (this.mode === 'custom' && this.customConfig.turnstiles && this.grid) {
+      if (this.grid.turnstiles && this.grid.turnstiles.length > 0) {
+        this.grid.resetTurnstiles();
+      } else {
+        this.grid.initTurnstiles(this.customConfig.challenge);
+      }
     }
     this.stopDynamicModes();
     this.stopPlayerAnimation();
@@ -570,7 +601,7 @@ class App {
 
     // 3. Initialize Sliding Lanes or Living Wall-Snakes if enabled
     if (this.customConfig.sliding && !this.grid.slidingInitialized) {
-      this.grid.initSlidingLanes();
+      this.grid.initSlidingLanes(chal);
     }
     if (this.customConfig.slitherWalls) {
       if (!this.grid.wallSnakes || this.grid.wallSnakesDirty) {
@@ -897,7 +928,6 @@ class App {
     }
 
     this.updateHUD();
-    this.startPlayerAnimation();
 
     if (cell === this.grid.endCell) {
       this.stopPlayerAnimation();
@@ -906,10 +936,34 @@ class App {
       return;
     }
 
+    // Move-driven Turnstiles: rotate all brass door hubs clockwise every K moves (zero waiting cheese!)
+    if (this.mode === 'custom' && this.customConfig.turnstiles && !this.customConfig.sliding && this.grid && this.grid.turnstiles && this.grid.turnstiles.length > 0) {
+      const chal = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+      const period = this.getTurnstilePeriod(chal);
+      this.turnstileMoveCounter++;
+      if (this.turnstileMoveCounter >= period) {
+        this.turnstileMoveCounter = 0;
+        const tRes = this.grid.stepTurnstiles(this.playerCell);
+        if (tRes && tRes.rotatedCount > 0) {
+          this.trimTrailForClosedEdges(tRes.closed);
+          this.turnstileAnimStart = performance.now();
+          sound.playTurnstile();
+        }
+      }
+    }
+
+    this.startPlayerAnimation();
+
     // Check if the player walked directly into the Maze Snake head
     if (this.mode === 'custom' && this.customConfig.snake && this.snakeOriginCell === cell) {
       this.handleSnakeCatch();
     }
+  }
+
+  getTurnstilePeriod(chal = 50) {
+    if (chal >= 75) return 2;
+    if (chal >= 40) return 3;
+    return 4;
   }
 
   stopPlayerAnimation() {
@@ -930,7 +984,8 @@ class App {
     }
     const continuousMotion = (this.mode === 'custom' && this.gameStarted && !this.isPaused && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating));
     const hasFlash = (this.snakeCaughtFlashTime > 0 && (performance.now() - this.snakeCaughtFlashTime) <= 980);
-    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash);
+    const hasTurnstileAnim = (this.turnstileAnimStart > 0 && (performance.now() - this.turnstileAnimStart) <= 260);
+    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash || hasTurnstileAnim);
     if (!hasWork) {
       this.render();
       return;
@@ -991,7 +1046,7 @@ class App {
 
       // 0d. Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings — ZERO wall popping!)
       if (liveDynamic && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave) {
-        if (!this.grid.slidingInitialized) this.grid.initSlidingLanes();
+        if (!this.grid.slidingInitialized) this.grid.initSlidingLanes(chal);
         const slidePeriodSec = 2.15 - 1.40 * Math.pow(chalNorm, 1.1); // 2.15s (0%) -> 1.45s (50%) -> 0.75s (100%)
         this.slideProgress += dt / Math.max(0.45, slidePeriodSec);
         if (this.slideProgress >= 1.0) {
@@ -1080,11 +1135,14 @@ class App {
       if (this.snakeCaughtFlashTime > 0 && (now - this.snakeCaughtFlashTime) > 980) {
         this.snakeCaughtFlashTime = 0;
       }
+      if (this.turnstileAnimStart > 0 && (now - this.turnstileAnimStart) > 260) {
+        this.turnstileAnimStart = 0;
+      }
 
       this.render();
 
       const keepMotion = liveDynamic && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating);
-      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || keepMotion);
+      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || keepMotion);
       if (stillActive) {
         this.animFrameId = requestAnimationFrame(tick);
       } else {
@@ -1287,6 +1345,9 @@ class App {
           slitherProgress: this.slitherProgress,
           slitherHeads: this.slitherHeads,
           slitherTails: this.slitherTails,
+          turnstileAnimProgress: this.turnstileAnimStart > 0 ? Math.min(1, (performance.now() - this.turnstileAnimStart) / 240) : 1,
+          turnstilePeriod: this.getTurnstilePeriod(chal),
+          turnstileMovesUntil: Math.max(1, this.getTurnstilePeriod(chal) - this.turnstileMoveCounter),
           fluidIntensity: chal / 100,
           fluidChallenge: chal
         }

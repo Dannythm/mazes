@@ -26,6 +26,10 @@ export class Renderer2D {
     this.shiftingEnabled = false;
     this.slidingEnabled = false;
     this.slitherWallsEnabled = false;
+    this.turnstilesEnabled = false;
+    this.turnstileAnimProgress = 1;
+    this.turnstileMovesUntil = 3;
+    this.turnstilePeriod = 3;
     this.paintSwirlEnabled = false;
     this.fluidPhase = 0;
     this.slideProgress = 0;
@@ -76,6 +80,13 @@ export class Renderer2D {
       this.slitherProgress = 0;
       this.slitherHeads = [];
       this.slitherTails = [];
+    }
+  }
+
+  setTurnstiles(enabled) {
+    this.turnstilesEnabled = Boolean(enabled);
+    if (!this.turnstilesEnabled) {
+      this.turnstileAnimProgress = 1;
     }
   }
 
@@ -264,6 +275,9 @@ export class Renderer2D {
       if (typeof dynamicState.slitherProgress === 'number') this.slitherProgress = dynamicState.slitherProgress;
       if (Array.isArray(dynamicState.slitherHeads)) this.slitherHeads = dynamicState.slitherHeads;
       if (Array.isArray(dynamicState.slitherTails)) this.slitherTails = dynamicState.slitherTails;
+      if (typeof dynamicState.turnstileAnimProgress === 'number') this.turnstileAnimProgress = dynamicState.turnstileAnimProgress;
+      if (typeof dynamicState.turnstileMovesUntil === 'number') this.turnstileMovesUntil = dynamicState.turnstileMovesUntil;
+      if (typeof dynamicState.turnstilePeriod === 'number') this.turnstilePeriod = dynamicState.turnstilePeriod;
       if (typeof dynamicState.fluidIntensity === 'number') this.fluidIntensity = dynamicState.fluidIntensity;
       if (typeof dynamicState.fluidChallenge === 'number') this.fluidChallenge = dynamicState.fluidChallenge;
       if (typeof dynamicState.snakeHunting === 'boolean') this.snakeHunting = dynamicState.snakeHunting;
@@ -275,6 +289,9 @@ export class Renderer2D {
     this._cachedPaintEddies = this.isPaintSwirlActive() ? this.computePaintEddies(this.fluidPhase, this.fluidIntensity) : null;
     this._growingHeadKeys = (this.slitherWallsEnabled && !this.slidingEnabled && this.slitherHeads.length > 0)
       ? new Set(this.slitherHeads.map(h => h.edge.key))
+      : null;
+    this._turnstileEdgeKeys = (this.turnstilesEnabled && !this.slidingEnabled && grid.turnstiles && grid.turnstiles.length > 0 && grid.turnstileEdgeKeys)
+      ? grid.turnstileEdgeKeys
       : null;
     this._slitherHeadTipPoints = [];
     this._lastStyledWallW = 3.2;
@@ -317,6 +334,10 @@ export class Renderer2D {
       this.renderSlitherWallTips(grid, width, height);
     }
 
+    if (this._turnstileEdgeKeys && grid.turnstiles && grid.turnstiles.length > 0) {
+      this.renderTurnstiles(grid, width, height);
+    }
+
     if (this.snakeEnabled && this.snakeTrail.length >= 1) {
       this.renderSnake(grid);
     }
@@ -341,9 +362,224 @@ export class Renderer2D {
   }
 
   isGrowingHeadEdge(u, v) {
-    if (!this._growingHeadKeys || !u || !v) return false;
+    if (!u || !v) return false;
+    if (!this._growingHeadKeys && !this._turnstileEdgeKeys) return false;
     const key = u.id < v.id ? `${u.id}|${v.id}` : `${v.id}|${u.id}`;
-    return this._growingHeadKeys.has(key);
+    if (this._growingHeadKeys && this._growingHeadKeys.has(key)) return true;
+    if (this._turnstileEdgeKeys && this._turnstileEdgeKeys.has(key)) return true;
+    return false;
+  }
+
+  getWallEdgeEndpoints(edge, grid, width, height) {
+    const m = edge.meta;
+    if (m.kind === 'sq') {
+      const padding = 36;
+      const cellSize = Math.min((width - padding * 2) / grid.cols, (height - padding * 2) / grid.rows);
+      const offX = (width - cellSize * grid.cols) / 2;
+      const offY = (height - cellSize * grid.rows) / 2;
+      return {
+        a: { x: offX + m.c1 * cellSize, y: offY + m.r1 * cellSize },
+        b: { x: offX + m.c2 * cellSize, y: offY + m.r2 * cellSize }
+      };
+    }
+    if (m.kind === 'hex') {
+      const { hexR, centerX, centerY } = this.getHexLayout(grid, width, height);
+      const center = this.getAxialHexCenter(m.q, m.r, hexR, centerX, centerY);
+      const a1 = (m.sideIdx * 60 - 30) * (Math.PI / 180);
+      const a2 = ((m.sideIdx + 1) * 60 - 30) * (Math.PI / 180);
+      return {
+        a: { x: center.x + hexR * Math.cos(a1), y: center.y + hexR * Math.sin(a1) },
+        b: { x: center.x + hexR * Math.cos(a2), y: center.y + hexR * Math.sin(a2) }
+      };
+    }
+    if (m.kind === 'tri') {
+      const { side, h, centerX, topY } = this.getTriLayout(grid, width, height);
+      return {
+        a: { x: centerX + m.x1 * side, y: topY + m.y1 * h },
+        b: { x: centerX + m.x2 * side, y: topY + m.y2 * h }
+      };
+    }
+    if (m.kind === 'pol_in') {
+      const cx = width / 2, cy = height / 2;
+      const outerR = Math.min(width, height) / 2 - 36;
+      const totalRings = grid.rings || 4;
+      const isStar = grid.shape === 'star';
+      const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+      const aA = (m.s / m.numS) * 2 * Math.PI + angOff;
+      const aB = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
+      const rA = (m.r / totalRings) * (isStar ? this.getStarRadius(aA, outerR) : outerR);
+      const rB = (m.r / totalRings) * (isStar ? this.getStarRadius(aB, outerR) : outerR);
+      return {
+        a: { x: cx + rA * Math.cos(aA), y: cy + rA * Math.sin(aA) },
+        b: { x: cx + rB * Math.cos(aB), y: cy + rB * Math.sin(aB) }
+      };
+    }
+    if (m.kind === 'pol_cw') {
+      const cx = width / 2, cy = height / 2;
+      const outerR = Math.min(width, height) / 2 - 36;
+      const totalRings = grid.rings || 4;
+      const isStar = grid.shape === 'star';
+      const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+      const endA = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
+      const baseR = isStar ? this.getStarRadius(endA, outerR) : outerR;
+      const rA = (m.r / totalRings) * baseR;
+      const rB = ((m.r + 1) / totalRings) * baseR;
+      return {
+        a: { x: cx + rA * Math.cos(endA), y: cy + rA * Math.sin(endA) },
+        b: { x: cx + rB * Math.cos(endA), y: cy + rB * Math.sin(endA) }
+      };
+    }
+    return { a: { x: 0, y: 0 }, b: { x: 0, y: 0 } };
+  }
+
+  // Renders classical rotating brass Turnstile door blades + mechanical move-countdown pivot hubs
+  renderTurnstiles(grid, width, height) {
+    const turnstiles = grid.turnstiles;
+    if (!turnstiles || turnstiles.length === 0) return;
+
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const isSwirl = this.isPaintSwirlActive();
+    const wallW = this._lastStyledWallW || 3.2;
+    const rawP = Math.min(1, Math.max(0, typeof this.turnstileAnimProgress === 'number' ? this.turnstileAnimProgress : 1));
+    const isAnimating = rawP < 0.995;
+    // Crisp mechanical ease-out-back swing curve
+    const u = rawP - 1;
+    const easeP = isAnimating ? (1 + 1.35 * u * u * u + 0.35 * u * u) : 1;
+
+    const movesUntil = Math.max(1, this.turnstileMovesUntil || 1);
+    const period = Math.max(2, this.turnstilePeriod || 3);
+    const imminent = movesUntil === 1;
+
+    const bladeColor = isSpace ? '#fdcb6e' : '#e67e22';
+    const bladeGlow = isSpace
+      ? (imminent ? 'rgba(255, 118, 117, 0.35)' : 'rgba(253, 203, 110, 0.28)')
+      : (imminent ? 'rgba(231, 76, 60, 0.30)' : 'rgba(230, 126, 34, 0.26)');
+
+    const hubCenters = [];
+
+    // Pass 1: Trace all brass door blades into a single crisp path
+    ctx.save();
+    ctx.beginPath();
+    for (let tIdx = 0; tIdx < turnstiles.length; tIdx++) {
+      const ts = turnstiles[tIdx];
+      const k = ts.k;
+      const spokes = new Array(k);
+      let pivX = 0, pivY = 0;
+
+      for (let i = 0; i < k; i++) {
+        const e = ts.edges[i];
+        const pts = this.getWallEdgeEndpoints(e, grid, width, height);
+        const isA = (e.vA === ts.vId);
+        const p = isA ? pts.a : pts.b;
+        const f = isA ? pts.b : pts.a;
+        if (i === 0) { pivX = p.x; pivY = p.y; }
+        const dx = f.x - p.x;
+        const dy = f.y - p.y;
+        spokes[i] = { edge: e, p, f, len: Math.hypot(dx, dy), ang: Math.atan2(dy, dx) };
+      }
+
+      const avgLen = spokes.reduce((acc, s) => acc + s.len, 0) / k;
+      const hubPt = isSwirl ? this.warpLiquidPoint(pivX, pivY, grid, width, height) : { x: pivX, y: pivY };
+      hubCenters.push({ x: hubPt.x, y: hubPt.y, avgLen, k });
+
+      const swingThis = isAnimating && ts.lastRotated;
+      for (let i = 0; i < k; i++) {
+        if (swingThis) {
+          if (!ts.prevClosedMask[i]) continue;
+          const j = (i + 1) % k;
+          const sA = spokes[i];
+          const sB = spokes[j];
+          let dAng = sB.ang - sA.ang;
+          while (dAng <= 0.001) dAng += Math.PI * 2;
+          while (dAng > Math.PI * 2) dAng -= Math.PI * 2;
+          const curAng = sA.ang + dAng * easeP;
+          const curLen = sA.len + (sB.len - sA.len) * rawP;
+          const ex = pivX + curLen * Math.cos(curAng);
+          const ey = pivY + curLen * Math.sin(curAng);
+          this.traceWallSegment(ctx, pivX, pivY, ex, ey, grid, width, height, 4);
+        } else {
+          if (!ts.closedMask[i]) continue;
+          const s = spokes[i];
+          const m = s.edge.meta;
+          if (m.kind === 'pol_in') {
+            const cx = width / 2, cy = height / 2;
+            const outerR = Math.min(width, height) / 2 - 36;
+            const totalRings = grid.rings || 4;
+            const isStar = grid.shape === 'star';
+            const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+            const aA = (m.s / m.numS) * 2 * Math.PI + angOff;
+            const aB = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
+            if (isStar) {
+              const verts = this.getStarContourAngles(aA, aB);
+              for (let vi = 0; vi < verts.length; vi++) {
+                const a = verts[vi];
+                const rad = (m.r / totalRings) * this.getStarRadius(a, outerR);
+                const rx = cx + rad * Math.cos(a), ry = cy + rad * Math.sin(a);
+                const pt = isSwirl ? this.warpLiquidPoint(rx, ry, grid, width, height) : { x: rx, y: ry };
+                if (vi === 0) ctx.moveTo(pt.x, pt.y);
+                else ctx.lineTo(pt.x, pt.y);
+              }
+            } else {
+              const rInner = m.r * (outerR / totalRings);
+              for (let st = 0; st <= 8; st++) {
+                const a = aA + (st / 8) * (aB - aA);
+                const rx = cx + rInner * Math.cos(a), ry = cy + rInner * Math.sin(a);
+                const pt = isSwirl ? this.warpLiquidPoint(rx, ry, grid, width, height) : { x: rx, y: ry };
+                if (st === 0) ctx.moveTo(pt.x, pt.y);
+                else ctx.lineTo(pt.x, pt.y);
+              }
+            }
+          } else {
+            this.traceWallSegment(ctx, s.p.x, s.p.y, s.f.x, s.f.y, grid, width, height, 4);
+          }
+        }
+      }
+    }
+
+    // Subtle warm brass aura behind door blades
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.max(6.5, wallW * 2.25);
+    ctx.strokeStyle = bladeGlow;
+    ctx.stroke();
+
+    // Main styled turnstile door blades matching active wall style
+    this.strokeStyledWalls(Math.max(2.6, wallW * 1.12), bladeColor);
+    ctx.restore();
+
+    // Pass 2: Mechanical brass pivot hubs with move-countdown indicator arc
+    ctx.save();
+    const fillFrac = Math.max(0.1, (period - movesUntil + 1) / period);
+    for (let i = 0; i < hubCenters.length; i++) {
+      const h = hubCenters[i];
+      const hubR = Math.max(3.2, Math.min(7.5, Math.min(wallW * 1.7, h.avgLen * 0.24)));
+
+      // Outer brass housing
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, hubR, 0, Math.PI * 2);
+      ctx.fillStyle = isSpace ? '#2d3436' : '#fff8ec';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.4, hubR * 0.34);
+      ctx.strokeStyle = imminent ? '#ff7675' : bladeColor;
+      ctx.stroke();
+
+      // Countdown progress arc around hub (fills up as moves approach next swing!)
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, hubR + 1.4, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fillFrac);
+      ctx.lineWidth = Math.max(1.2, hubR * 0.26);
+      ctx.strokeStyle = imminent
+        ? (isSpace ? '#ff7675' : '#e74c3c')
+        : (isSpace ? 'rgba(253, 203, 110, 0.85)' : 'rgba(230, 126, 34, 0.85)');
+      ctx.stroke();
+
+      // Inner mechanical brass pin
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, Math.max(1.4, hubR * 0.38), 0, Math.PI * 2);
+      ctx.fillStyle = imminent ? '#ff7675' : bladeColor;
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   // Traces smoothly extending wall-snake heads (0 -> p) and retracting tails (p -> 1) directly into
@@ -2860,7 +3096,7 @@ export class Renderer2D {
     }
   }
 
-  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none', shifting = false, catMouse = false, sliding = false, rotating = false, snake = false, paintSwirl = false, slitherWalls = false, weave = false) {
+  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none', shifting = false, catMouse = false, sliding = false, rotating = false, snake = false, paintSwirl = false, slitherWalls = false, weave = false, turnstiles = false) {
     const getLinearScale = (s) => {
       switch (shape) {
         case 'rectangle':
@@ -2903,23 +3139,24 @@ export class Renderer2D {
     const snakeBonus = snake ? (0.09 + 0.11 * chalExp) : 0;
     const rotatingBonus = rotating ? (0.07 + 0.08 * chalExp) : 0;
     const paintBonus = paintSwirl ? (0.04 + 0.05 * chalExp) : 0;
+    const turnstilesBonus = (turnstiles && !sliding) ? (0.10 + 0.11 * chalExp) : 0;
 
-    // Dynamic wall modes (Shifting / Sliding / Slither) let players cut through or ride past
-    // static maze walls straight toward a visible goal — LOWERING difficulty (especially in combo)!
-    // When Fog hides the goal, the shortcut effect is much smaller because you still have to search.
+    // Dynamic wall modes now feature adversarial anti-camping (Shifting/Slither) and sparse alignment
+    // gates (Sliding) scaling with Challenge: gently easier at Kids (<40%), genuinely harder at High Challenge!
     const dynCount = (shifting ? 1 : 0) + (sliding ? 1 : 0) + (slitherWalls ? 1 : 0);
     let dynWallAdj = 0;
     if (dynCount > 0) {
-      if (fog) {
-        dynWallAdj = (sliding ? -0.05 : 0) + (shifting ? -0.02 : 0) + (slitherWalls ? -0.02 : 0) + (dynCount >= 2 ? -0.05 : 0);
-      } else {
-        dynWallAdj = (sliding ? -0.15 : 0) + (shifting ? -0.11 : 0) + (slitherWalls ? -0.13 : 0) + (dynCount >= 2 ? -0.12 : 0);
-      }
+      const advRamp = Math.max(0, (chalNum - 35) / 65);
+      const shiftContrib = shifting ? (-0.04 + 0.14 * advRamp) : 0;
+      const slitherContrib = slitherWalls ? (-0.04 + 0.16 * advRamp) : 0;
+      const slideContrib = sliding ? (-0.05 + 0.16 * advRamp) : 0;
+      const fogBoost = fog ? 0.05 : 0;
+      dynWallAdj = shiftContrib + slitherContrib + slideContrib + fogBoost;
     }
 
     // Combined score: size sets the base canvas complexity, challenge multiplies & accelerates it
     const combined = sizeNorm * 0.52 + chalExp * 0.34 + (sizeNorm * chalExp) * 0.14 +
-      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus;
+      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus + turnstilesBonus;
     const score = Math.min(100, Math.max(0, Math.round(combined * 100)));
 
     let label = 'VERY EASY';

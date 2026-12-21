@@ -153,6 +153,29 @@ class SoundSynth {
       osc.stop(now + item.t + item.d);
     });
   }
+
+  playTurnstile() {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    // Crisp mechanical brass latch click + short smooth swing whoosh
+    const osc1 = this.ctx.createOscillator();
+    const gain1 = this.ctx.createGain();
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(240, now);
+    osc1.frequency.exponentialRampToValueAtTime(420, now + 0.055);
+    osc1.frequency.exponentialRampToValueAtTime(190, now + 0.12);
+
+    gain1.gain.setValueAtTime(0.14, now);
+    gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+
+    osc1.connect(gain1);
+    gain1.connect(this.ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.12);
+  }
 }
 
 export const sound = new SoundSynth();

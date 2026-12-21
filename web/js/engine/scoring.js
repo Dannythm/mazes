@@ -155,34 +155,24 @@ export function evaluateCustomScore({
     : (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : (shape === 'hexagon' ? 'hexagon' : (shape === 'triangle' ? 'triangle' : 'square'))));
 
   // --- 1. IDEAL & MEDIAN STEPS ---
-  // Dynamic wall modes (Sliding, Shifting, Slither) fundamentally change pathing:
-  // when you can SEE the goal (!fog), you can walk nearly straight along `directSteps`
-  // while waiting briefly for walls to shift/slide/slither open — especially when combined!
+  // Dynamic wall modes (Sliding, Shifting, Slither):
+  // At Kids (<40%), walls shift freely and can open shortcuts; at High Challenge (>=50%),
+  // anti-camping shielding, adversarial rerouting, and sparse Sliding gates keep paths deep!
   const directSteps = Math.max(1, base.directSteps || Math.round(Math.sqrt(base.totalCells) * 0.7));
   const dynCount = (cfg.sliding ? 1 : 0) + (cfg.shifting ? 1 : 0) + (cfg.slitherWalls ? 1 : 0);
+  const advStrength = Math.min(1, Math.max(0, (chal - 35) / 65));
 
   let effectiveOptimalSteps = base.optimalSteps;
   let treeComplexityScale = 1.0;
 
-  if (dynCount >= 2) {
-    // Stacked dynamic walls (Shifting + Slither or Shifting + Sliding): walls open constantly in every direction!
-    if (cfg.fog) {
-      effectiveOptimalSteps = Math.round(directSteps * 1.35 + Math.max(0, base.optimalSteps - directSteps) * 0.25);
-      treeComplexityScale = 0.35;
-    } else {
-      effectiveOptimalSteps = Math.round(directSteps * 1.18 + Math.max(0, base.optimalSteps - directSteps) * 0.05);
-      treeComplexityScale = 0.14;
-    }
-  } else if (dynCount === 1) {
-    if (cfg.fog) {
-      const keep = cfg.sliding ? 0.45 : 0.60;
-      effectiveOptimalSteps = Math.round(directSteps * 1.25 + Math.max(0, base.optimalSteps - directSteps) * keep);
-      treeComplexityScale = keep;
-    } else {
-      const keep = cfg.sliding ? 0.14 : (cfg.slitherWalls ? 0.18 : 0.20);
-      effectiveOptimalSteps = Math.round(directSteps * 1.30 + Math.max(0, base.optimalSteps - directSteps) * keep);
-      treeComplexityScale = keep + 0.08;
-    }
+  if (dynCount > 0) {
+    // At low challenge (advStrength ~0), shortcuts dominate; at high challenge (advStrength ~1),
+    // adversarial shielding + sparse gates preserve 65%..85% of the full labyrinth depth!
+    const baseKeep = cfg.sliding ? (0.35 + 0.45 * advStrength) : (0.40 + 0.48 * advStrength);
+    const comboDiscount = dynCount >= 2 ? 0.85 : 1.0;
+    const keep = Math.min(0.95, baseKeep * comboDiscount + (cfg.fog ? 0.15 : 0));
+    effectiveOptimalSteps = Math.round(directSteps * 1.25 + Math.max(0, base.optimalSteps - directSteps) * keep);
+    treeComplexityScale = Math.min(1.0, keep + 0.12);
   }
   effectiveOptimalSteps = Math.max(1, Math.min(base.optimalSteps, effectiveOptimalSteps));
 
@@ -193,6 +183,7 @@ export function evaluateCustomScore({
   }
   if (cfg.snake) idealStepMult *= (chal > 85 ? 1.12 : 1.06);
   if (cfg.weave && dynCount === 0) idealStepMult *= 1.03;
+  if (cfg.turnstiles && !cfg.sliding) idealStepMult *= (1.06 + 0.05 * chalNorm);
 
   // Pure Fog search overhead on larger boards (finding the unseen goal takes scanning)
   const fogSearchBonus = cfg.fog
@@ -221,6 +212,7 @@ export function evaluateCustomScore({
   if (cfg.snake) extraStepSpread += 0.12;
   if (cfg.rotating) extraStepSpread += 0.08;
   if (cfg.paintSwirl) extraStepSpread += 0.06;
+  if (cfg.turnstiles && !cfg.sliding) extraStepSpread += 0.20;
 
   const medianStepRatio = 1.30 + Math.min(1.10, extraStepSpread * 0.88);
   const medianSteps = Math.max(idealSteps + 2, idealSteps * medianStepRatio);
@@ -262,6 +254,7 @@ export function evaluateCustomScore({
   if (cfg.snake) extraTimeLoad += (chal > 85 ? 0.12 : 0.08);
   if (cfg.rotating) extraTimeLoad += (0.12 + 0.10 * chalExp);
   if (cfg.paintSwirl) extraTimeLoad += (0.06 + 0.08 * chalExp);
+  if (cfg.turnstiles && !cfg.sliding) extraTimeLoad += (0.12 + 0.08 * chalExp);
 
   const timeModMult = 1.0 + Math.min(0.55, extraTimeLoad * 0.85);
   const idealTimeSec = Math.max(1.5, rawIdealSec * timeModMult);
@@ -271,6 +264,7 @@ export function evaluateCustomScore({
   if (cfg.loops && dynCount === 0) extraTimeSpread += 0.14;
   if (cfg.weave && dynCount === 0) extraTimeSpread += 0.12;
   if (dynCount >= 1) extraTimeSpread += 0.16;
+  if (cfg.turnstiles && !cfg.sliding) extraTimeSpread += 0.14;
   if (cfg.catMouse || cfg.snake) extraTimeSpread += 0.12;
 
   const medianTimeRatio = 1.68 + Math.min(0.95, extraTimeSpread * 0.85);
@@ -331,7 +325,8 @@ export function evaluateCustomScore({
     Boolean(cfg.snake),
     Boolean(cfg.paintSwirl),
     Boolean(cfg.slitherWalls),
-    Boolean(cfg.weave)
+    Boolean(cfg.weave),
+    Boolean(cfg.turnstiles)
   );
 
   return {

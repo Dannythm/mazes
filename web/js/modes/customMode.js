@@ -20,6 +20,7 @@ export class CustomMode {
     this.snake = false;
     this.sliding = false;
     this.slitherWalls = false;
+    this.turnstiles = false;
     this.paintSwirl = false;
     this.rotating = false;
     this.size = 8;
@@ -204,26 +205,31 @@ export class CustomMode {
       });
     }
 
-    // Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings) & Slither Walls are mutually exclusive!
+    // Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings) is mutually exclusive with Slither Walls & Turnstiles!
     const slidingToggle = document.getElementById('slidingToggle');
     const slitherWallsToggle = document.getElementById('slitherWallsToggle');
+    const turnstilesToggle = document.getElementById('turnstilesToggle');
     const slidingLabel = slidingToggle ? slidingToggle.closest('label.loops-toggle') : null;
     const slitherLabel = slitherWallsToggle ? slitherWallsToggle.closest('label.loops-toggle') : null;
+    const turnstilesLabel = turnstilesToggle ? turnstilesToggle.closest('label.loops-toggle') : null;
     const slidingOrigTitle = slidingLabel ? slidingLabel.title : '';
     const slitherOrigTitle = slitherLabel ? slitherLabel.title : '';
+    const turnstilesOrigTitle = turnstilesLabel ? turnstilesLabel.title : '';
 
     const syncExclusiveModifiers = () => {
-      if (this.sliding && this.slitherWalls) {
+      if (this.sliding && (this.slitherWalls || this.turnstiles)) {
         this.slitherWalls = false;
+        this.turnstiles = false;
       }
+      const blockSliding = this.slitherWalls || this.turnstiles;
       if (slidingToggle) {
         slidingToggle.checked = this.sliding;
-        slidingToggle.disabled = this.slitherWalls;
+        slidingToggle.disabled = blockSliding;
       }
       if (slidingLabel) {
-        slidingLabel.classList.toggle('disabled', this.slitherWalls);
-        slidingLabel.title = this.slitherWalls
-          ? 'Unavailable while Slither Walls is active (turn off Slither Walls first)'
+        slidingLabel.classList.toggle('disabled', blockSliding);
+        slidingLabel.title = blockSliding
+          ? 'Unavailable while Slither Walls or Turnstiles is active'
           : slidingOrigTitle;
       }
       if (slitherWallsToggle) {
@@ -236,13 +242,26 @@ export class CustomMode {
           ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
           : slitherOrigTitle;
       }
+      if (turnstilesToggle) {
+        turnstilesToggle.checked = this.turnstiles;
+        turnstilesToggle.disabled = this.sliding;
+      }
+      if (turnstilesLabel) {
+        turnstilesLabel.classList.toggle('disabled', this.sliding);
+        turnstilesLabel.title = this.sliding
+          ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
+          : turnstilesOrigTitle;
+      }
     };
 
     if (slidingToggle) {
       slidingToggle.addEventListener('change', (e) => {
         if (slidingToggle.disabled) return;
         this.sliding = Boolean(e.target.checked);
-        if (this.sliding) this.slitherWalls = false;
+        if (this.sliding) {
+          this.slitherWalls = false;
+          this.turnstiles = false;
+        }
         syncExclusiveModifiers();
         this.updateDifficulty();
         this.triggerChange({ visualOnly: true });
@@ -266,6 +285,18 @@ export class CustomMode {
         if (slitherWallsToggle.disabled) return;
         this.slitherWalls = Boolean(e.target.checked);
         if (this.slitherWalls) this.sliding = false;
+        syncExclusiveModifiers();
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Turnstiles (Classical move-driven rotating brass doors!) toggle
+    if (turnstilesToggle) {
+      turnstilesToggle.addEventListener('change', (e) => {
+        if (turnstilesToggle.disabled) return;
+        this.turnstiles = Boolean(e.target.checked);
+        if (this.turnstiles) this.sliding = false;
         syncExclusiveModifiers();
         this.updateDifficulty();
         this.triggerChange({ visualOnly: true });
@@ -346,7 +377,8 @@ export class CustomMode {
       this.snake,
       this.paintSwirl,
       this.slitherWalls,
-      this.weave
+      this.weave,
+      this.turnstiles
     );
     const bar = document.getElementById('difficultyBar');
     const labelEl = document.getElementById('difficultyLabel');
@@ -376,6 +408,7 @@ export class CustomMode {
         snake: this.snake,
         sliding: this.sliding,
         slitherWalls: this.slitherWalls,
+        turnstiles: this.turnstiles,
         paintSwirl: this.paintSwirl,
         rotating: this.rotating,
         size: this.size,

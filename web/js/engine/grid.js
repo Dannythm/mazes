@@ -1055,7 +1055,7 @@ export class Grid {
   // O(E) Union-Find connectivity + authentic labyrinth density guarantor.
   // Guarantees 100% single connected component (player always reaches goal), prevents empty plazas
   // or solid wall blocks, and avoids cheap direct playerCell <-> endCell shortcuts.
-  ensureMazeConnected(playerCell = null, loops = false, phase = 0, protectedEdgeKeys = null) {
+  ensureMazeConnected(playerCell = null, loops = false, phase = 0, protectedEdgeKeys = null, adv = null) {
     const n = this.cells.length;
     if (n < 2) return;
 
@@ -1133,10 +1133,21 @@ export class Grid {
       }
     }
 
-    // Bridge any disconnected components along highest-wave walls (avoiding instant-win direct shortcut)
+    // Bridge any disconnected components along highest-wave walls (avoiding direct win & camping shortcuts!)
     if (components > 1) {
+      const isCampEdge = (e) => {
+        if (!adv) return false;
+        if (!adv.nearPlayer.has(e.u) && !adv.nearPlayer.has(e.v)) return false;
+        const du = adv.distToGoal.get(e.u);
+        const dv = adv.distToGoal.get(e.v);
+        if (du === undefined || dv === undefined) return false;
+        return Math.abs(du - dv) >= 3;
+      };
       closedEdges.sort((a, b) => {
         if (a.isDirectWin !== b.isDirectWin) return a.isDirectWin ? 1 : -1;
+        const ca = isCampEdge(a) ? 1 : 0;
+        const cb = isCampEdge(b) ? 1 : 0;
+        if (ca !== cb) return ca - cb;
         return b.wave - a.wave;
       });
       for (let i = 0; i < closedEdges.length && components > 1; i++) {
@@ -1152,10 +1163,76 @@ export class Grid {
   }
 
   // Fluid Style 1: Wave + Lanes (Living Game-of-Life/Interference Wave Field + Sliding River Lanes/Gears)
+  // Computes live adversarial pathing context for Shifting & Slither Walls:
+  // - distToGoal: current open-corridor BFS distance from endCell
+  // - solEdgeKeys: edges on player's current shortest path to endCell (2..14 steps ahead)
+  // - nearPlayer: cells within 3 wall-ignoring grid hops of playerCell (anti-camping shield zone)
+  computeAdversarialContext(playerCell) {
+    if (!playerCell || !this.endCell) return null;
+
+    const distToGoal = new Map([[this.endCell, 0]]);
+    const parentToGoal = new Map([[this.endCell, null]]);
+    const q = [this.endCell];
+    for (let i = 0; i < q.length; i++) {
+      const c = q[i];
+      const d = distToGoal.get(c);
+      for (const [dir, nb] of c.neighbors.entries()) {
+        if (nb && c.walls.get(dir) === false && !distToGoal.has(nb)) {
+          distToGoal.set(nb, d + 1);
+          parentToGoal.set(nb, c);
+          q.push(nb);
+        }
+      }
+    }
+
+    const solAheadKeys = new Set();
+    let cur = playerCell;
+    let step = 0;
+    while (cur && cur !== this.endCell && step < 16) {
+      const nxt = parentToGoal.get(cur);
+      if (!nxt) break;
+      if (step >= 1 && step <= 13) {
+        solAheadKeys.add(cur.id < nxt.id ? `${cur.id}|${nxt.id}` : `${nxt.id}|${cur.id}`);
+      }
+      cur = nxt;
+      step++;
+    }
+
+    const nearPlayer = new Map([[playerCell, 0]]);
+    const pq = [playerCell];
+    for (let i = 0; i < pq.length; i++) {
+      const c = pq[i];
+      const d = nearPlayer.get(c);
+      if (d >= 3) continue;
+      for (const nb of c.neighbors.values()) {
+        if (nb && !nearPlayer.has(nb)) {
+          nearPlayer.set(nb, d + 1);
+          pq.push(nb);
+        }
+      }
+    }
+
+    return { distToGoal, solAheadKeys, nearPlayer };
+  }
+
   // Shifts alternating lanes/rings AND morphs walls across the ENTIRE board simultaneously
   // while mathematically preserving 100% connectivity and solvability on all 6 shapes.
   stepFluidWaveLanes(phase = 0, laneTick = 0, playerCell = null, pathHistory = [], challenge = 50, loops = false) {
     if (!this.cells || this.cells.length < 4) return { opened: [], closed: [], activeLanes: [] };
+
+    const adv = challenge >= 35 ? this.computeAdversarialContext(playerCell) : null;
+    const advNorm = Math.min(1, Math.max(0, (challenge - 35) / 65));
+    const shieldProb = adv ? (0.55 + 0.42 * advNorm) : 0; // 55%..97% anti-camping resistance!
+    const isCampingShortcut = (u, v) => {
+      if (!adv || !u || !v) return false;
+      const pu = adv.nearPlayer.get(u);
+      const pv = adv.nearPlayer.get(v);
+      if (pu === undefined && pv === undefined) return false;
+      const du = adv.distToGoal.get(u);
+      const dv = adv.distToGoal.get(v);
+      if (du === undefined || dv === undefined) return false;
+      return Math.abs(du - dv) >= 3;
+    };
 
     const edgesBefore = this.getUniqueInternalEdges();
     const beforeOpen = new Map();
@@ -1207,6 +1284,9 @@ export class Grid {
           } else {
             const { nx, ny } = this.getNormalizedCellCoords(cell);
             isWall = this.evalFluidWaveField(nx, ny, phase) < 0.48;
+          }
+          if (!isWall && (oldWalls.get(cell).get('right') !== false) && isCampingShortcut(cell, nb) && Math.random() < shieldProb) {
+            isWall = true; // Anti-camping: resist opening shortcut walls right in front of the player!
           }
           this.setWallSymmetric(cell, 'right', isWall);
         }
@@ -1266,6 +1346,9 @@ export class Grid {
             const { nx, ny } = this.getNormalizedCellCoords(cell);
             isWall = this.evalFluidWaveField(nx, ny, phase) < 0.48;
           }
+          if (!isWall && (oldWalls.get(cell).get('right') !== false) && isCampingShortcut(cell, nb) && Math.random() < shieldProb) {
+            isWall = true; // Anti-camping: resist opening shortcut walls right in front of the player!
+          }
           this.setWallSymmetric(cell, 'right', isWall);
         }
       }
@@ -1292,6 +1375,9 @@ export class Grid {
             const { nx, ny } = this.getNormalizedCellCoords(cell);
             isWall = this.evalFluidWaveField(nx, ny, phase) < 0.48;
           }
+          if (!isWall && (oldWalls.get(cell).get('right') !== false) && isCampingShortcut(cell, nb) && Math.random() < shieldProb) {
+            isWall = true; // Anti-camping: resist opening shortcut walls right in front of the player!
+          }
           this.setWallSymmetric(cell, 'right', isWall);
         }
       }
@@ -1315,6 +1401,7 @@ export class Grid {
       const e = edgesBefore[i];
       if (e.u === playerCell || e.v === playerCell) continue;
       if (e.u.isOver || e.u.isUnder || e.v.isOver || e.v.isUnder) continue;
+      if (this.turnstileEdgeKeys && this.turnstileEdgeKeys.has(e.key)) continue;
       if ((e.u === playerCell && e.v === this.endCell) || (e.v === playerCell && e.u === this.endCell)) continue;
       if (Math.random() > waveMutationProb) continue;
 
@@ -1324,17 +1411,23 @@ export class Grid {
       const currentlyOpen = (e.u.walls.get(e.dir) === false);
       const sumDeg = countOpenDeg(e.u) + countOpenDeg(e.v);
 
-      // Cellular rule modulated by the traveling wave front:
-      // Wave crest opens tight corridors; wave trough seals overly open corridors
+      // Cellular rule modulated by the traveling wave front + adversarial rerouting:
+      // - Anti-camping: resist opening closed walls near the player that shortcut toward the goal
+      // - Adversarial cut: preferentially seal upcoming open doorways along the player's current solution path!
       if (!currentlyOpen && wVal > openThreshold && sumDeg <= 4) {
+        if (isCampingShortcut(e.u, e.v) && Math.random() < shieldProb) {
+          continue;
+        }
         this.setWallSymmetric(e.u, e.dir, false);
+      } else if (currentlyOpen && adv && adv.solAheadKeys.has(e.key) && Math.random() < (0.35 + 0.45 * advNorm)) {
+        this.setWallSymmetric(e.u, e.dir, true);
       } else if (currentlyOpen && wVal < closeThreshold && sumDeg >= 4) {
         this.setWallSymmetric(e.u, e.dir, true);
       }
     }
 
     // --- PART C: Guarantee 100% Connectivity & Authentic Maze Wall Density ---
-    this.ensureMazeConnected(playerCell, loops, phase, trailEdgeKeys);
+    this.ensureMazeConnected(playerCell, loops, phase, trailEdgeKeys, adv);
     this.originDirty = true;
     this.wallSnakesDirty = true;
 
@@ -1608,44 +1701,69 @@ export class Grid {
     return (cell.row % 2 === 0) ? 1 : -1;
   }
 
-  // Builds per-row / per-ring ordered lane structures & ensures every lane has open doorways
-  // so every part of the maze is permanently reachable over time with zero wall popping.
-  initSlidingLanes() {
+  // Builds per-row / per-ring ordered lane structures with SPARSE ALIGNMENT GATES scaling with Challenge!
+  // At higher Challenge, walls between sliding lanes are kept mostly solid (only 1-3 narrow moving gates
+  // per lane) so you can't zig-zag straight across rows — you must ride the belts and time rare gate crossings!
+  initSlidingLanes(challenge = 50) {
     if (!this.cells || this.cells.length < 4) return;
     this.slidingWrapWalls = new Map();
+    const chal = Math.min(100, Math.max(0, typeof challenge === 'number' ? challenge : 50));
+    const chalNorm = chal / 100;
 
     if (this.shape === 'square' || this.shape === 'rectangle') {
       const grid2D = Array.from({ length: this.rows }, () => new Array(this.cols));
       for (const c of this.cells) grid2D[c.row][c.col] = c;
       this._slidingGrid2D = grid2D;
 
+      // Cross-lane gate budget: Kids (0%) ~36% open -> Normal (50%) ~20% -> Nightmare (100%) only 1..2 rare gates!
+      const targetGateRatio = 0.36 - 0.27 * Math.pow(chalNorm, 1.15);
+      const maxGatesPerSeam = Math.max(1, Math.min(
+        Math.max(1, Math.floor(this.cols * 0.4)),
+        Math.round(this.cols * targetGateRatio)
+      ));
+      const minGatesPerSeam = chal >= 75 ? 1 : Math.min(2, maxGatesPerSeam);
+
       for (let r = 0; r < this.rows; r++) {
         // Wrap seam between col = cols-1 and col = 0
-        this.slidingWrapWalls.set(r, Math.random() < 0.45);
-        // Ensure at least 2 open vertical dividers inside row so no lane is 100% walled cells
+        this.slidingWrapWalls.set(r, Math.random() < (0.45 + 0.30 * chalNorm));
+
+        // Keep intra-lane corridors reasonably navigable (~55% open right walls) so players ride along lanes
         let openRight = 0;
         for (let c = 0; c < this.cols - 1; c++) {
           if (grid2D[r][c].walls.get('right') === false) openRight++;
         }
-        const minOpenH = Math.max(1, Math.floor(this.cols * 0.35));
+        const minOpenH = Math.max(1, Math.floor(this.cols * 0.50));
         for (let c = 0; c < this.cols - 1 && openRight < minOpenH; c++) {
-          if (grid2D[r][c].walls.get('right') !== false && Math.random() < 0.5) {
+          if (grid2D[r][c].walls.get('right') !== false && Math.random() < 0.6) {
             this.setWallSymmetric(grid2D[r][c], 'right', false);
             openRight++;
           }
         }
-        // Ensure every horizontal seam (r -> r+1) has at least 2 open doorways
+
+        // Enforce sparse alignment gates on each horizontal seam (r -> r+1)!
         if (r < this.rows - 1) {
-          let openDown = 0;
+          const openCols = [];
           for (let c = 0; c < this.cols; c++) {
-            if (grid2D[r][c].walls.get('down') === false) openDown++;
+            if (grid2D[r][c].walls.get('down') === false) openCols.push(c);
           }
-          const minDoor = Math.max(2, Math.floor(this.cols * 0.30));
-          for (let c = 0; c < this.cols && openDown < minDoor; c++) {
-            const idx = (c * 3 + r) % this.cols;
-            if (grid2D[r][idx].walls.get('down') !== false) {
-              this.setWallSymmetric(grid2D[r][idx], 'down', false);
-              openDown++;
+          // Seal excess open doors so lanes are mostly solid barriers with rare moving gates
+          if (openCols.length > maxGatesPerSeam) {
+            for (let i = openCols.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              const tmp = openCols[i]; openCols[i] = openCols[j]; openCols[j] = tmp;
+            }
+            const toClose = openCols.slice(maxGatesPerSeam);
+            for (const colIdx of toClose) {
+              this.setWallSymmetric(grid2D[r][colIdx], 'down', true);
+            }
+          } else if (openCols.length < minGatesPerSeam) {
+            let openDown = openCols.length;
+            for (let c = 0; c < this.cols && openDown < minGatesPerSeam; c++) {
+              const idx = (c * 3 + r) % this.cols;
+              if (grid2D[r][idx].walls.get('down') !== false) {
+                this.setWallSymmetric(grid2D[r][idx], 'down', false);
+                openDown++;
+              }
             }
           }
         }
@@ -1658,20 +1776,33 @@ export class Grid {
       }
       this._slidingRings = ringsMap;
 
+      const targetGateRatio = 0.34 - 0.24 * Math.pow(chalNorm, 1.15);
       for (let r = 1; r < (this.rings || 4); r++) {
         const ringArr = ringsMap.get(r);
         if (!ringArr) continue;
         const nS = ringArr.length;
-        let openIn = 0;
+        const maxGates = Math.max(1, Math.round(nS * targetGateRatio));
+        const minGates = chal >= 75 ? 1 : Math.min(2, maxGates);
+        const openSecs = [];
         for (let s = 0; s < nS; s++) {
-          if (ringArr[s].walls.get('in') === false) openIn++;
+          if (ringArr[s].walls.get('in') === false) openSecs.push(s);
         }
-        const minDoor = Math.max(2, Math.floor(nS * 0.28));
-        for (let s = 0; s < nS && openIn < minDoor; s++) {
-          const idx = (s * 3 + r) % nS;
-          if (ringArr[idx].walls.get('in') !== false) {
-            this.setWallSymmetric(ringArr[idx], 'in', false);
-            openIn++;
+        if (openSecs.length > maxGates) {
+          for (let i = openSecs.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = openSecs[i]; openSecs[i] = openSecs[j]; openSecs[j] = tmp;
+          }
+          for (const sIdx of openSecs.slice(maxGates)) {
+            this.setWallSymmetric(ringArr[sIdx], 'in', true);
+          }
+        } else if (openSecs.length < minGates) {
+          let openIn = openSecs.length;
+          for (let s = 0; s < nS && openIn < minGates; s++) {
+            const idx = (s * 3 + r) % nS;
+            if (ringArr[idx].walls.get('in') !== false) {
+              this.setWallSymmetric(ringArr[idx], 'in', false);
+              openIn++;
+            }
           }
         }
       }
@@ -1681,9 +1812,26 @@ export class Grid {
         if (!rowsMap.has(c.r)) rowsMap.set(c.r, []);
         rowsMap.get(c.r).push(c);
       }
+      const targetGateRatio = 0.34 - 0.24 * Math.pow(chalNorm, 1.15);
       for (const [r, arr] of rowsMap.entries()) {
         arr.sort((a, b) => a.q - b.q);
-        this.slidingWrapWalls.set(r, Math.random() < 0.45);
+        this.slidingWrapWalls.set(r, Math.random() < (0.45 + 0.30 * chalNorm));
+        // Sparse cross-row gates on down-left / down-right seams
+        const openDown = [];
+        for (const c of arr) {
+          if (c.neighbors.has('down-left') && c.walls.get('down-left') === false) openDown.push({ c, d: 'down-left' });
+          if (c.neighbors.has('down-right') && c.walls.get('down-right') === false) openDown.push({ c, d: 'down-right' });
+        }
+        const maxGates = Math.max(1, Math.round(arr.length * targetGateRatio));
+        if (openDown.length > maxGates) {
+          for (let i = openDown.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = openDown[i]; openDown[i] = openDown[j]; openDown[j] = tmp;
+          }
+          for (const item of openDown.slice(maxGates)) {
+            this.setWallSymmetric(item.c, item.d, true);
+          }
+        }
       }
       this._slidingHexRows = rowsMap;
     } else if (this.shape === 'triangle') {
@@ -1692,8 +1840,25 @@ export class Grid {
         if (!rowsMap.has(c.row)) rowsMap.set(c.row, []);
         rowsMap.get(c.row)[c.col] = c;
       }
-      for (const [r] of rowsMap.entries()) {
-        this.slidingWrapWalls.set(r, Math.random() < 0.45);
+      const targetGateRatio = 0.34 - 0.24 * Math.pow(chalNorm, 1.15);
+      for (const [r, arr] of rowsMap.entries()) {
+        this.slidingWrapWalls.set(r, Math.random() < (0.45 + 0.30 * chalNorm));
+        const openDown = [];
+        for (const c of arr) {
+          if (c && c.isUpright && c.neighbors.has('down') && c.walls.get('down') === false) {
+            openDown.push(c);
+          }
+        }
+        const maxGates = Math.max(1, Math.round(Math.max(1, arr.length / 2) * targetGateRatio));
+        if (openDown.length > maxGates) {
+          for (let i = openDown.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = openDown[i]; openDown[i] = openDown[j]; openDown[j] = tmp;
+          }
+          for (const c of openDown.slice(maxGates)) {
+            this.setWallSymmetric(c, 'down', true);
+          }
+        }
       }
       this._slidingTriRows = rowsMap;
     }
@@ -2185,6 +2350,7 @@ export class Grid {
 
     const closedIdxSet = new Set();
     for (const e of this.wallEdges) {
+      if (this.turnstileEdgeKeys && this.turnstileEdgeKeys.has(e.key)) continue;
       if (e.u.walls.get(e.dir) !== false) {
         closedIdxSet.add(e.idx);
       }
@@ -2332,6 +2498,21 @@ export class Grid {
     const closed = [];
     let movedCount = 0;
 
+    // Adversarial anti-camping context (active at Challenge >= 35%):
+    // - Resists pulling open shortcut walls right in front of the player
+    // - Guides crawling wall-snake heads to cut across the player's upcoming shortest path!
+    const adv = challenge >= 35 ? this.computeAdversarialContext(playerCell) : null;
+    const advNorm = Math.min(1, Math.max(0, (challenge - 35) / 65));
+    const shieldProb = adv ? (0.58 + 0.39 * advNorm) : 0;
+    const isCampingShortcut = (u, v) => {
+      if (!adv || !u || !v) return false;
+      if (!adv.nearPlayer.has(u) && !adv.nearPlayer.has(v)) return false;
+      const du = adv.distToGoal.get(u);
+      const dv = adv.distToGoal.get(v);
+      if (du === undefined || dv === undefined) return false;
+      return Math.abs(du - dv) >= 3;
+    };
+
     // Clear previous beat's animation handles
     for (const s of snakes) {
       s.growingHead = null;
@@ -2354,6 +2535,10 @@ export class Grid {
       const tailEdge = this.wallEdges[tailEIdx];
       // Avoid opening a direct cheap shortcut between playerCell and endCell
       if ((tailEdge.u === playerCell && tailEdge.v === this.endCell) || (tailEdge.v === playerCell && tailEdge.u === this.endCell)) {
+        continue;
+      }
+      // Anti-camping shield: resist opening shortcut walls directly in front of the player!
+      if (isCampingShortcut(tailEdge.u, tailEdge.v) && Math.random() < shieldProb) {
         continue;
       }
       this.setWallSymmetric(tailEdge.u, tailEdge.dir, false);
@@ -2386,6 +2571,7 @@ export class Grid {
         if (pulled && candIdx === pulled.eIdx) continue;
         if (this.wallEdgeOwner.has(candIdx)) continue;
         const ce = this.wallEdges[candIdx];
+        if (this.turnstileEdgeKeys && this.turnstileEdgeKeys.has(ce.key)) continue;
         if (ce.u.walls.get(ce.dir) !== false) continue; // Already closed
         const nextV = (ce.vA === headV) ? ce.vB : ce.vA;
         if (s.vertices.includes(nextV)) continue; // Don't bite own tail/body!
@@ -2394,8 +2580,9 @@ export class Grid {
         const vec = getEdgeVec(ce, headV);
         const dot = vec.x * prevVec.x + vec.y * prevVec.y;
         const crowd = occupiedVerts.get(nextV) || 0;
-        // Strong Nokia-Snake momentum: prefer straight/gentle turns into uncrowded corners!
-        const score = (dot > 0.7 ? 2.4 : (dot > -0.2 ? 1.5 : 0.4)) - crowd * 1.1 - (touchesPlayer ? 1.5 : 0) + Math.random() * 1.3;
+        // Strong Nokia-Snake momentum + adversarial rerouting (cut across upcoming solution corridors!)
+        const onSolAhead = (adv && adv.solAheadKeys.has(ce.key)) ? (2.2 + 2.8 * advNorm) : 0;
+        const score = (dot > 0.7 ? 2.4 : (dot > -0.2 ? 1.5 : 0.4)) + onSolAhead - crowd * 1.1 - (touchesPlayer ? 1.5 : 0) + Math.random() * 1.3;
         cands.push({ candIdx, ce, nextV, score });
       }
 
@@ -2526,6 +2713,7 @@ export class Grid {
       if (deficit > 0) {
         const openPool = [];
         for (const e of this.wallEdges) {
+          if (this.turnstileEdgeKeys && this.turnstileEdgeKeys.has(e.key)) continue;
           if (e.u.walls.get(e.dir) === false && !this.wallEdgeOwner.has(e.idx)) {
             if (e.u === playerCell || e.v === playerCell) continue;
             openPool.push(e);
@@ -2564,6 +2752,253 @@ export class Grid {
 
     this.originDirty = true;
     return { heads, tails, closed, movedCount, totalSnakes: snakes.length };
+  }
+
+  // --- CLASSICAL ROTATING DOORS / TURNSTILES (Move-Driven Pivoting Walls) ---
+  // Selects well-spaced symmetric interior wall-corner hubs across ALL 6 shapes & 5 topologies
+  // (4-spoke 90° on Square/Rect/Circle/Star, 3-spoke 120° on Hexagon, 6-spoke 60° on Triangle).
+  // Doors swing clockwise ONLY when the player moves (every K moves) — zero waiting cheese!
+  initTurnstiles(challenge = 50) {
+    this.turnstiles = [];
+    this.turnstileEdgeKeys = new Set();
+    if (!this.cells || this.cells.length < 4) return;
+
+    this.buildWallDualGraph();
+    const mType = this.meshType || (this.shape === 'circle' ? 'polar_circle' : (this.shape === 'star' ? 'polar_star' : (this.shape === 'hexagon' ? 'hexagon' : (this.shape === 'triangle' ? 'triangle' : 'square'))));
+    const expectedDeg = mType === 'hexagon' ? 3 : (mType === 'triangle' ? 6 : 4);
+    const chal = Math.min(100, Math.max(0, typeof challenge === 'number' ? challenge : 50));
+    const chalNorm = chal / 100;
+
+    // Identify cells on the initial optimal solution path so turnstiles guard meaningful routes
+    const solCells = new Set();
+    if (this.startCell && this.endCell) {
+      const parent = new Map([[this.startCell, null]]);
+      const q = [this.startCell];
+      for (let i = 0; i < q.length; i++) {
+        const c = q[i];
+        if (c === this.endCell) break;
+        for (const [d, nb] of c.neighbors.entries()) {
+          if (nb && c.walls.get(d) === false && !parent.has(nb)) {
+            parent.set(nb, c);
+            q.push(nb);
+          }
+        }
+      }
+      if (parent.has(this.endCell)) {
+        let cur = this.endCell;
+        while (cur) {
+          solCells.add(cur);
+          cur = parent.get(cur);
+        }
+      }
+    }
+
+    const edgeLocalEndpoints = (e) => {
+      const m = e.meta;
+      if (m.kind === 'sq') {
+        return { ax: m.c1, ay: m.r1, bx: m.c2, by: m.r2 };
+      }
+      if (m.kind === 'hex') {
+        const cx = 1.7320508 * (m.q + m.r * 0.5);
+        const cy = 1.5 * m.r;
+        const a1 = (m.sideIdx * 60 - 30) * (Math.PI / 180);
+        const a2 = ((m.sideIdx + 1) * 60 - 30) * (Math.PI / 180);
+        return {
+          ax: cx + Math.cos(a1), ay: cy + Math.sin(a1),
+          bx: cx + Math.cos(a2), by: cy + Math.sin(a2)
+        };
+      }
+      if (m.kind === 'tri') {
+        const h = 0.8660254;
+        return { ax: m.x1, ay: m.y1 * h, bx: m.x2, by: m.y2 * h };
+      }
+      if (m.kind === 'pol_in') {
+        const aA = (m.s / m.numS) * 2 * Math.PI;
+        const aB = ((m.s + 1) / m.numS) * 2 * Math.PI;
+        return {
+          ax: m.r * Math.cos(aA), ay: m.r * Math.sin(aA),
+          bx: m.r * Math.cos(aB), by: m.r * Math.sin(aB)
+        };
+      }
+      if (m.kind === 'pol_cw') {
+        const a = ((m.s + 1) / m.numS) * 2 * Math.PI;
+        return {
+          ax: m.r * Math.cos(a), ay: m.r * Math.sin(a),
+          bx: (m.r + 1) * Math.cos(a), by: (m.r + 1) * Math.sin(a)
+        };
+      }
+      return { ax: 0, ay: 0, bx: 1, by: 0 };
+    };
+
+    const candidates = [];
+    for (const [vId, adjIndices] of this.wallVertexAdj.entries()) {
+      if (adjIndices.length !== expectedDeg) continue;
+
+      const spokeItems = [];
+      let closedCount = 0;
+      let touchesSol = 0;
+      let valid = true;
+
+      for (const eIdx of adjIndices) {
+        const e = this.wallEdges[eIdx];
+        if (!e || !e.u || !e.v) { valid = false; break; }
+        const pts = edgeLocalEndpoints(e);
+        const isA = (e.vA === vId);
+        const px = isA ? pts.ax : pts.bx;
+        const py = isA ? pts.ay : pts.by;
+        const fx = isA ? pts.bx : pts.ax;
+        const fy = isA ? pts.by : pts.ay;
+        const ang = Math.atan2(fy - py, fx - px);
+        const isClosed = e.u.walls.get(e.dir) !== false;
+        if (isClosed) closedCount++;
+        if (solCells.has(e.u) || solCells.has(e.v)) touchesSol++;
+        spokeItems.push({ edge: e, ang, isClosed });
+      }
+      if (!valid) continue;
+      // Need at least 1 wall blade AND at least 1 open doorway so swinging actually transforms passages!
+      if (closedCount === 0 || closedCount === expectedDeg) continue;
+
+      spokeItems.sort((a, b) => a.ang - b.ang);
+      const balanceScore = (expectedDeg === 4 && closedCount === 2) ||
+        (expectedDeg === 3 && (closedCount === 1 || closedCount === 2)) ||
+        (expectedDeg === 6 && closedCount >= 2 && closedCount <= 4) ? 2.0 : 1.0;
+
+      // Deterministic hash tie-breaker from vId so the same maze seed spawns consistent hubs!
+      let h = 2166136261 >>> 0;
+      for (let i = 0; i < vId.length; i++) {
+        h ^= vId.charCodeAt(i);
+        h = Math.imul(h, 16777619) >>> 0;
+      }
+      const jitter = (h % 1000) / 1000;
+      const priority = (touchesSol > 0 ? 3.5 : 0) + balanceScore + jitter * 1.4;
+      candidates.push({ vId, spokeItems, priority });
+    }
+
+    candidates.sort((a, b) => b.priority - a.priority);
+
+    const targetCount = Math.min(
+      36,
+      Math.max(2, Math.round(candidates.length * (0.16 + 0.22 * chalNorm)))
+    );
+
+    const usedVertices = new Set();
+    const usedEdges = new Set();
+
+    for (const cand of candidates) {
+      if (this.turnstiles.length >= targetCount) break;
+      if (usedVertices.has(cand.vId)) continue;
+
+      let conflict = false;
+      for (const s of cand.spokeItems) {
+        if (usedEdges.has(s.edge.key) || usedVertices.has(s.edge.vA) || usedVertices.has(s.edge.vB)) {
+          conflict = true;
+          break;
+        }
+      }
+      if (conflict) continue;
+
+      const edges = cand.spokeItems.map(s => s.edge);
+      const closedMask = cand.spokeItems.map(s => s.isClosed);
+
+      usedVertices.add(cand.vId);
+      for (const e of edges) {
+        usedEdges.add(e.key);
+        usedVertices.add(e.vA);
+        usedVertices.add(e.vB);
+        this.turnstileEdgeKeys.add(e.key);
+      }
+
+      this.turnstiles.push({
+        id: this.turnstiles.length,
+        vId: cand.vId,
+        edges,
+        k: expectedDeg,
+        stepAngle: (2 * Math.PI) / expectedDeg,
+        initialClosedMask: closedMask.slice(),
+        closedMask: closedMask.slice(),
+        prevClosedMask: closedMask.slice(),
+        lastRotated: false,
+        phase: 0
+      });
+    }
+    this.wallSnakesDirty = true;
+  }
+
+  resetTurnstiles() {
+    if (!this.turnstiles || this.turnstiles.length === 0) return;
+    for (const ts of this.turnstiles) {
+      for (let i = 0; i < ts.k; i++) {
+        this.setWallSymmetric(ts.edges[i].u, ts.edges[i].dir, ts.initialClosedMask[i]);
+      }
+      ts.closedMask = ts.initialClosedMask.slice();
+      ts.prevClosedMask = ts.initialClosedMask.slice();
+      ts.lastRotated = false;
+      ts.phase = 0;
+    }
+    this.originDirty = true;
+  }
+
+  // Rotates every turnstile hub 1 spoke clockwise while strictly ensuring playerCell keeps >= 1 open exit
+  stepTurnstiles(playerCell = null) {
+    if (!this.turnstiles || this.turnstiles.length === 0) {
+      return { rotatedCount: 0, opened: [], closed: [] };
+    }
+
+    const hasOpenExit = (cell) => {
+      if (!cell) return true;
+      for (const [d, nb] of cell.neighbors.entries()) {
+        if (nb && cell.walls.get(d) === false) return true;
+      }
+      return false;
+    };
+
+    const opened = [];
+    const closed = [];
+    let rotatedCount = 0;
+
+    for (const ts of this.turnstiles) {
+      const k = ts.k;
+      const nextMask = new Array(k);
+      for (let i = 0; i < k; i++) {
+        nextMask[i] = ts.closedMask[(i - 1 + k) % k];
+      }
+
+      // Tentatively apply clockwise rotation
+      for (let i = 0; i < k; i++) {
+        this.setWallSymmetric(ts.edges[i].u, ts.edges[i].dir, nextMask[i]);
+      }
+
+      // Non-softlock invariant: playerCell must always retain >= 1 open passage so they can keep moving!
+      if (playerCell && !hasOpenExit(playerCell)) {
+        for (let i = 0; i < k; i++) {
+          this.setWallSymmetric(ts.edges[i].u, ts.edges[i].dir, ts.closedMask[i]);
+        }
+        ts.prevClosedMask = ts.closedMask.slice();
+        ts.lastRotated = false;
+        continue;
+      }
+
+      for (let i = 0; i < k; i++) {
+        const wasClosed = ts.closedMask[i];
+        const nowClosed = nextMask[i];
+        if (wasClosed && !nowClosed) {
+          opened.push({ from: ts.edges[i].u, to: ts.edges[i].v, dir: ts.edges[i].dir });
+        } else if (!wasClosed && nowClosed) {
+          closed.push({ from: ts.edges[i].u, to: ts.edges[i].v, dir: ts.edges[i].dir });
+        }
+      }
+
+      ts.prevClosedMask = ts.closedMask.slice();
+      ts.closedMask = nextMask;
+      ts.phase = (ts.phase + 1) % k;
+      ts.lastRotated = true;
+      rotatedCount++;
+    }
+
+    if (rotatedCount > 0) {
+      this.originDirty = true;
+    }
+    return { rotatedCount, opened, closed };
   }
 
   // Maze Snake Mode (3-Tier Progression):
