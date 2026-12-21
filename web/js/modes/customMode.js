@@ -7,12 +7,21 @@ export class CustomMode {
     this.onResetRequest = onResetRequest;
 
     this.shape = 'square';
-    this.angle = '90';
+    this.mesh = 'auto';
+    this.wallStyle = 'crisp';
     this.style = 'balanced';
     this.challenge = 50;
     this.loops = false;
+    this.weave = false;
     this.fog = false;
     this.fogTrace = 'none';
+    this.shifting = false;
+    this.catMouse = false;
+    this.snake = false;
+    this.sliding = false;
+    this.slitherWalls = false;
+    this.paintSwirl = false;
+    this.rotating = false;
     this.size = 8;
     this.seed = '1266974';
     this._challengeDebounce = null;
@@ -33,21 +42,45 @@ export class CustomMode {
         shapeBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.shape = btn.dataset.shape;
-        this.autoSelectAngleForShape(this.shape);
+        // If Weave is active on a non-square outer shape, keep Square mesh active so bridges stay orthogonal
+        if (this.weave && this.shape !== 'square' && this.shape !== 'rectangle' && this.mesh !== 'square') {
+          this.setMeshUI('square');
+        }
         this.updateDifficulty();
         this.triggerChange();
       });
     });
 
-    // Angle picker
-    const angleBtns = document.querySelectorAll('#anglePicker .picker-btn');
-    angleBtns.forEach(btn => {
+    // Cell Mesh / Tessellation picker (Auto | Square | Hex | Triangle)
+    const meshBtns = document.querySelectorAll('#meshPicker .fog-trace-btn');
+    this.setMeshUI = (m) => {
+      this.mesh = m;
+      meshBtns.forEach(b => b.classList.toggle('active', b.dataset.mesh === m));
+    };
+    meshBtns.forEach(btn => {
       btn.addEventListener('click', () => {
-        if (btn.style.opacity === '0.4') return;
-        angleBtns.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        this.angle = btn.dataset.angle;
+        const nextMesh = btn.dataset.mesh || 'auto';
+        this.setMeshUI(nextMesh);
+        // Selecting a non-square mesh turns Weave off cleanly (Weave uses orthogonal crossings)
+        const effSquare = (nextMesh === 'square') || (nextMesh === 'auto' && (this.shape === 'square' || this.shape === 'rectangle'));
+        if (!effSquare && this.weave) {
+          this.weave = false;
+          const wt = document.getElementById('weaveToggle');
+          if (wt) wt.checked = false;
+        }
+        this.updateDifficulty();
         this.triggerChange();
+      });
+    });
+
+    // Wall Look / Visual Style picker (Crisp | Round | Neon | Double — live visualOnly!)
+    const wallStyleBtns = document.querySelectorAll('#wallStylePicker .fog-trace-btn');
+    wallStyleBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        wallStyleBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.wallStyle = btn.dataset.wallStyle || 'crisp';
+        this.triggerChange({ visualOnly: true });
       });
     });
 
@@ -107,6 +140,22 @@ export class CustomMode {
       });
     }
 
+    // Weave (3D Over-Under Bridges & Tunnels) toggle
+    const weaveToggle = document.getElementById('weaveToggle');
+    if (weaveToggle) {
+      weaveToggle.checked = this.weave;
+      weaveToggle.addEventListener('change', (e) => {
+        this.weave = Boolean(e.target.checked);
+        // If turning Weave ON while on Circle/Star/Hex/Tri with non-square mesh, switch to Square mesh inside that shape!
+        const effSquare = (this.mesh === 'square') || (this.mesh === 'auto' && (this.shape === 'square' || this.shape === 'rectangle'));
+        if (this.weave && !effSquare && this.setMeshUI) {
+          this.setMeshUI('square');
+        }
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    }
+
     // Independent Fog / Flashlight mode toggle + contextual Ghost Trace selector
     const fogToggle = document.getElementById('fogToggle');
     const fogTraceRow = document.getElementById('fogTraceRow');
@@ -137,6 +186,83 @@ export class CustomMode {
         this.triggerChange({ visualOnly: true });
       });
     });
+
+    // Real-Time Shifting Maze toggle
+    const shiftingToggle = document.getElementById('shiftingToggle');
+    if (shiftingToggle) {
+      shiftingToggle.checked = this.shifting;
+      shiftingToggle.addEventListener('change', (e) => {
+        this.shifting = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Cat & Mouse (moving goal) toggle
+    const catMouseToggle = document.getElementById('catMouseToggle');
+    if (catMouseToggle) {
+      catMouseToggle.checked = this.catMouse;
+      catMouseToggle.addEventListener('change', (e) => {
+        this.catMouse = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Maze Snake (Origin-Shift corridor-carving snake) toggle
+    const snakeToggle = document.getElementById('snakeToggle');
+    if (snakeToggle) {
+      snakeToggle.checked = this.snake;
+      snakeToggle.addEventListener('change', (e) => {
+        this.snake = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings) toggle
+    const slidingToggle = document.getElementById('slidingToggle');
+    if (slidingToggle) {
+      slidingToggle.checked = this.sliding;
+      slidingToggle.addEventListener('change', (e) => {
+        this.sliding = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Paint Swirl (Two Liquid Paints Mixing in Water) toggle
+    const paintSwirlToggle = document.getElementById('paintSwirlToggle');
+    if (paintSwirlToggle) {
+      paintSwirlToggle.checked = this.paintSwirl;
+      paintSwirlToggle.addEventListener('change', (e) => {
+        this.paintSwirl = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Slither Walls (All walls crawl like Nokia snakes!) toggle
+    const slitherWallsToggle = document.getElementById('slitherWallsToggle');
+    if (slitherWallsToggle) {
+      slitherWallsToggle.checked = this.slitherWalls;
+      slitherWallsToggle.addEventListener('change', (e) => {
+        this.slitherWalls = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    // Rotating Maze toggle
+    const rotatingToggle = document.getElementById('rotatingToggle');
+    if (rotatingToggle) {
+      rotatingToggle.checked = this.rotating;
+      rotatingToggle.addEventListener('change', (e) => {
+        this.rotating = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
 
     // Complexity slider
     const slider = document.getElementById('complexitySlider');
@@ -177,56 +303,7 @@ export class CustomMode {
       if (this.onResetRequest) this.onResetRequest();
     });
 
-    this.autoSelectAngleForShape(this.shape);
     this.updateDifficulty();
-  }
-
-  autoSelectAngleForShape(shape) {
-    const angleBtns = document.querySelectorAll('#anglePicker .picker-btn');
-
-    angleBtns.forEach(btn => {
-      const a = btn.dataset.angle;
-      let allowed = false;
-
-      if (shape === 'square' || shape === 'rectangle') {
-        allowed = (a === '90');
-      } else if (shape === 'circle') {
-        allowed = (a === '90' || a === 'rounded');
-      } else if (shape === 'star' || shape === 'triangle') {
-        allowed = (a === 'triangle');
-      } else if (shape === 'hexagon') {
-        allowed = (a === 'hexagonal');
-      }
-
-      if (allowed) {
-        btn.style.opacity = '1';
-        btn.style.cursor = 'pointer';
-      } else {
-        btn.style.opacity = '0.4';
-        btn.style.cursor = 'not-allowed';
-      }
-    });
-
-    let isCurrentAllowed = false;
-    angleBtns.forEach(btn => {
-      if (btn.dataset.angle === this.angle && btn.style.opacity === '1') {
-        isCurrentAllowed = true;
-      }
-    });
-
-    if (!isCurrentAllowed) {
-      angleBtns.forEach(btn => {
-        if (!isCurrentAllowed && btn.style.opacity === '1') {
-          this.angle = btn.dataset.angle;
-          isCurrentAllowed = true;
-        }
-      });
-    }
-
-    angleBtns.forEach(btn => {
-      if (btn.dataset.angle === this.angle) btn.classList.add('active');
-      else btn.classList.remove('active');
-    });
   }
 
   updateDifficulty() {
@@ -241,7 +318,15 @@ export class CustomMode {
       this.challenge,
       this.loops,
       this.fog,
-      this.fogTrace
+      this.fogTrace,
+      this.shifting,
+      this.catMouse,
+      this.sliding,
+      this.rotating,
+      this.snake,
+      this.paintSwirl,
+      this.slitherWalls,
+      this.weave
     );
     const bar = document.getElementById('difficultyBar');
     const labelEl = document.getElementById('difficultyLabel');
@@ -258,12 +343,21 @@ export class CustomMode {
     if (this.onConfigChanged) {
       this.onConfigChanged({
         shape: this.shape,
-        angle: this.angle,
+        mesh: this.mesh,
+        wallStyle: this.wallStyle,
         style: this.style,
         challenge: this.challenge,
         loops: this.loops,
+        weave: this.weave,
         fog: this.fog,
         fogTrace: this.fogTrace,
+        shifting: this.shifting,
+        catMouse: this.catMouse,
+        snake: this.snake,
+        sliding: this.sliding,
+        slitherWalls: this.slitherWalls,
+        paintSwirl: this.paintSwirl,
+        rotating: this.rotating,
         size: this.size,
         seed: this.seed,
         visualOnly: Boolean(options.visualOnly)

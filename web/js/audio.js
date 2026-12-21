@@ -124,6 +124,35 @@ class SoundSynth {
     osc.start();
     osc.stop(this.ctx.currentTime + 0.15);
   }
+
+  playCaught() {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const notes = [
+      { f: 440, d: 0.11, t: 0.0 },
+      { f: 349.23, d: 0.11, t: 0.11 },
+      { f: 261.63, d: 0.24, t: 0.22 }
+    ];
+
+    notes.forEach(item => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(item.f, now + item.t);
+      osc.frequency.exponentialRampToValueAtTime(item.f * 0.85, now + item.t + item.d);
+
+      gain.gain.setValueAtTime(0.22, now + item.t);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + item.t + item.d);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now + item.t);
+      osc.stop(now + item.t + item.d);
+    });
+  }
 }
 
 export const sound = new SoundSynth();

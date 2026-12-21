@@ -322,19 +322,24 @@ html, body {
 }
 
 .modifier-toggles {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
   margin-top: 2px;
 }
 
 .modifier-toggles .loops-toggle {
-  flex: 1;
+  width: 100%;
 }
 
 .modifier-toggles .loops-toggle-pill {
   width: 100%;
   text-align: center;
-  padding: 5px 10px;
+  padding: 5px 8px;
+}
+
+.modifier-toggles .modifier-span-full {
+  grid-column: 1 / -1;
 }
 
 .fog-trace-row {
@@ -847,6 +852,29 @@ input[type=range] {
   flex-direction: column;
   width: 100%;
   gap: 10px;
+}
+
+/* Snake Game Over Modal */
+.gameover-content {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  background: linear-gradient(180deg, #ffffff 0%, #fff0f0 100%);
+  border: 4px solid #ff7675;
+}
+
+.gameover-banner {
+  font-size: 1.65rem;
+  font-weight: 900;
+  color: #d63031;
+}
+
+.gameover-subtitle {
+  font-size: 0.98rem;
+  color: #636e72;
+  margin: 0;
 }
 
 /* Story Mode Level Grid */

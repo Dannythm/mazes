@@ -72,8 +72,19 @@ body.theme-space .start-box h2 {
 body.theme-space .profile-card-stats,
 body.theme-space .menu-profile-stats,
 body.theme-space .menu-subtitle,
-body.theme-space .input-hint {
+body.theme-space .input-hint,
+body.theme-space .gameover-subtitle,
+body.theme-space .victory-stats {
   color: #dfe6e9;
+}
+
+body.theme-space .gameover-content {
+  background: linear-gradient(180deg, #1b2836 0%, #2d161b 100%);
+  border-color: #ff7675;
+}
+
+body.theme-space .gameover-banner {
+  color: #ff7675;
 }
 
 body.theme-space .picker-btn.active,

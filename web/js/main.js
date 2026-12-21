@@ -20,6 +20,23 @@ class App {
     this.visitedSegments = [];
     this.visualPlayerPos = null;
     this.visualWaypoints = [];
+    this.visualGoalPos = null;
+    this.prevGoalCell = null;
+    this.recentShifts = [];
+    this.catMouseInterval = null;
+    this.snakeInterval = null;
+    this.snakeOriginCell = null;
+    this.snakeTrail = [];
+    this.snakeCaughtFlashTime = 0;
+    this.fluidPhase = 0;
+    this.slideProgress = 0;
+    this.slitherProgress = 0;
+    this.slitherHeads = [];
+    this.slitherTails = [];
+    this.fluidWaveAccum = 0;
+    this.fluidLaneTick = 0;
+    this.rotationAngle = 0;
+    this.catMouseTickCount = 0;
     this.animFrameId = null;
     this.lastAnimTime = 0;
     
@@ -33,13 +50,14 @@ class App {
     this.itemsTotal = 0;
 
     this.storyConfig = { chapter: 1, level: 1, size: 6, itemCount: 1, seed: '1266974_ch1_lvl1' };
-    this.customConfig = { shape: 'square', angle: '90', style: 'balanced', challenge: 50, loops: false, fog: false, fogTrace: 'none', size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slitherWalls: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initProfileManager();
     this.initModes();
     this.initNavigation();
     this.initVictoryModal();
+    this.initGameOverModal();
     this.initStartOverlay();
 
     window.addEventListener('resize', () => {
@@ -83,13 +101,47 @@ class App {
   initModes() {
     this.customMode = new CustomMode(
       (cfg) => {
+        const wasSliding = Boolean(this.customConfig && this.customConfig.sliding);
         this.customConfig = cfg;
-        this.renderer.setAngleStyle(cfg.angle);
+        this.renderer.setWallStyle(cfg.wallStyle || 'crisp');
         this.renderer.setFog(Boolean(cfg.fog));
         this.renderer.setFogTraceMode(cfg.fogTrace || 'none');
+        this.renderer.setCatMouse(Boolean(cfg.catMouse));
+        this.renderer.setSnake(Boolean(cfg.snake), (cfg.challenge ?? 50) >= 50);
+        this.renderer.setShifting(Boolean(cfg.shifting));
+        this.renderer.setSliding(Boolean(cfg.sliding));
+        this.renderer.setSlitherWalls(Boolean(cfg.slitherWalls));
+        this.renderer.setPaintSwirl(Boolean(cfg.paintSwirl));
+        this.renderer.setRotating(Boolean(cfg.rotating));
+        if (!cfg.rotating) this.rotationAngle = 0;
+        if (!cfg.snake) {
+          this.snakeOriginCell = null;
+          this.snakeTrail = [];
+          this.snakeCaughtFlashTime = 0;
+        }
+        if (!cfg.slitherWalls) {
+          this.slitherProgress = 0;
+          this.slitherHeads = [];
+          this.slitherTails = [];
+        }
+        if (!cfg.sliding) {
+          this.slideProgress = 0;
+          if (wasSliding && this.grid && cfg.visualOnly) {
+            // Turning Sliding off mid-game freezes the maze cleanly as a 100% connected static maze
+            this.grid.ensureMazeConnected(this.playerCell, this.activeMazeHasLoops, this.fluidPhase);
+          }
+        } else if (this.grid && cfg.visualOnly && !this.grid.slidingInitialized) {
+          this.grid.initSlidingLanes();
+        }
         if (this.mode === 'custom') {
-          if (cfg.visualOnly) this.render();
-          else this.startNewMaze();
+          if (cfg.visualOnly) {
+            if (this.gameStarted && !this.isPaused) {
+              this.syncDynamicModes();
+            }
+            this.render();
+          } else {
+            this.startNewMaze();
+          }
         }
       },
       () => this.startNewMaze(),
@@ -121,6 +173,13 @@ class App {
       panelStory.classList.add('hidden');
       document.getElementById('hudItemsContainer').style.display = 'none';
       this.renderer.setFog(Boolean(this.customConfig.fog));
+      this.renderer.setCatMouse(Boolean(this.customConfig.catMouse));
+      this.renderer.setSnake(Boolean(this.customConfig.snake), (this.customConfig.challenge ?? 50) >= 50);
+      this.renderer.setShifting(Boolean(this.customConfig.shifting));
+      this.renderer.setSliding(Boolean(this.customConfig.sliding));
+      this.renderer.setSlitherWalls(Boolean(this.customConfig.slitherWalls));
+      this.renderer.setPaintSwirl(Boolean(this.customConfig.paintSwirl));
+      this.renderer.setRotating(Boolean(this.customConfig.rotating));
       this.startNewMaze();
     });
 
@@ -132,6 +191,21 @@ class App {
       panelCustom.classList.add('hidden');
       document.getElementById('hudItemsContainer').style.display = 'block';
       this.renderer.setFog(false);
+      this.renderer.setCatMouse(false);
+      this.renderer.setSnake(false, false);
+      this.renderer.setShifting(false);
+      this.renderer.setSliding(false);
+      this.renderer.setSlitherWalls(false);
+      this.renderer.setPaintSwirl(false);
+      this.renderer.setRotating(false);
+      this.rotationAngle = 0;
+      this.snakeOriginCell = null;
+      this.snakeTrail = [];
+      this.snakeCaughtFlashTime = 0;
+      this.slideProgress = 0;
+      this.slitherProgress = 0;
+      this.slitherHeads = [];
+      this.slitherTails = [];
       this.startNewMaze();
     });
 
@@ -180,39 +254,65 @@ class App {
 
   startNewMaze() {
     let shape = 'square';
+    let mesh = 'auto';
     let size = 8;
     let items = 0;
     let seed = '1266974';
     let style = 'balanced';
     let challenge = 50;
     let loops = false;
+    let weave = false;
 
     if (this.mode === 'custom') {
       shape = this.customConfig.shape;
+      mesh = this.customConfig.mesh || 'auto';
       size = this.customConfig.size;
       items = 0;
       seed = this.customConfig.seed;
       style = this.customConfig.style || 'balanced';
       challenge = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
       loops = Boolean(this.customConfig.loops);
+      weave = Boolean(this.customConfig.weave);
+      this.renderer.setWallStyle(this.customConfig.wallStyle || 'crisp');
     } else {
       shape = 'square';
+      mesh = 'auto';
       size = this.storyConfig.size;
       items = this.storyConfig.itemCount;
       seed = this.storyConfig.seed;
       style = 'balanced';
       challenge = Math.min(85, 10 + (this.storyConfig.level - 1) * 8);
       loops = false;
+      weave = false;
+      this.renderer.setWallStyle('crisp');
     }
 
     this.activeMazeHasLoops = loops;
-    this.grid = new Grid(shape, size);
-    MazeGenerator.generate(this.grid, items, seed, style, challenge, loops);
+    this.grid = new Grid(shape, size, mesh);
+    MazeGenerator.generate(this.grid, items, seed, style, challenge, loops, weave);
 
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
     this.visitedSegments = [];
+    this.prevGoalCell = null;
+    this.rotationAngle = 0;
+    this.snakeOriginCell = null;
+    this.snakeTrail = [];
+    this.snakeCaughtFlashTime = 0;
+    this.fluidPhase = 0;
+    this.slideProgress = 0;
+    this.slitherProgress = 0;
+    this.slitherHeads = [];
+    this.slitherTails = [];
+    this.fluidWaveAccum = 0;
+    this.fluidLaneTick = 0;
+    if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
+      this.grid.initSlidingLanes();
+    }
+    this.stopDynamicModes();
     this.stopPlayerAnimation();
+    const goModal = document.getElementById('gameOverModal');
+    if (goModal) goModal.classList.add('hidden');
     this.moves = 0;
     this.resets = 0;
     this.itemsGot = 0;
@@ -240,7 +340,25 @@ class App {
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
     this.visitedSegments = [];
+    this.prevGoalCell = null;
+    this.rotationAngle = 0;
+    this.snakeOriginCell = null;
+    this.snakeTrail = [];
+    this.snakeCaughtFlashTime = 0;
+    this.fluidPhase = 0;
+    this.slideProgress = 0;
+    this.slitherProgress = 0;
+    this.slitherHeads = [];
+    this.slitherTails = [];
+    this.fluidWaveAccum = 0;
+    this.fluidLaneTick = 0;
+    if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
+      this.grid.initSlidingLanes();
+    }
+    this.stopDynamicModes();
     this.stopPlayerAnimation();
+    const goModal = document.getElementById('gameOverModal');
+    if (goModal) goModal.classList.add('hidden');
     this.moves = 0;
     this.resets++;
 
@@ -264,6 +382,7 @@ class App {
 
     if (this.isPaused) {
       clearInterval(this.timerInterval);
+      this.stopDynamicModes();
       if (btnPause) btnPause.textContent = '▶️';
       if (overlay) overlay.classList.remove('hidden');
     } else {
@@ -277,6 +396,7 @@ class App {
             document.getElementById('hudTime').textContent = `${this.elapsedTime.toFixed(1)}s`;
           }
         }, 100);
+        this.syncDynamicModes();
       }
     }
   }
@@ -291,10 +411,212 @@ class App {
         document.getElementById('hudTime').textContent = `${this.elapsedTime.toFixed(1)}s`;
       }
     }, 100);
+    this.syncDynamicModes();
   }
 
-  handlePointerDrag(pointerX, pointerY) {
+  stopDynamicModes() {
+    if (this.catMouseInterval) {
+      clearInterval(this.catMouseInterval);
+      this.catMouseInterval = null;
+    }
+    if (this.snakeInterval) {
+      clearInterval(this.snakeInterval);
+      this.snakeInterval = null;
+    }
+    this.catMouseTickCount = 0;
+  }
+
+  trimTrailForClosedEdges(closed) {
+    if (!closed || closed.length === 0 || this.pathHistory.length < 2) return;
+    const closedKeys = new Set(closed.map(e => (e.from.id < e.to.id ? `${e.from.id}|${e.to.id}` : `${e.to.id}|${e.from.id}`)));
+    let cutIdx = -1;
+    for (let i = 0; i < this.pathHistory.length - 1; i++) {
+      const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+      const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+      if (closedKeys.has(k)) cutIdx = i;
+    }
+    if (cutIdx !== -1) {
+      this.pathHistory = this.pathHistory.slice(cutIdx + 1);
+    }
+  }
+
+  syncDynamicModes() {
+    this.stopDynamicModes();
+    if (this.mode !== 'custom' || !this.gameStarted || this.isPaused || !this.grid) return;
+
+    const chal = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+    const x = chal / 100;
+
+    // 1. Cat & Mouse timer (mouse evades smoothly through open corridors; speed scales with Challenge)
+    if (this.customConfig.catMouse) {
+      let mouseMs = Math.round(1400 - 1020 * Math.pow(x, 1.1)); // 1.4s (0%) -> 0.85s (50%) -> 0.38s (100%)
+      if (this.activeMazeHasLoops) {
+        mouseMs = Math.round(mouseMs * 1.22);
+      }
+      this.catMouseTickCount = 0;
+
+      this.catMouseInterval = setInterval(() => {
+        if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) return;
+        this.catMouseTickCount++;
+        if (this.activeMazeHasLoops && this.catMouseTickCount % 5 === 0) return;
+
+        const oldPos = this.visualGoalPos || this.renderer.getCellScreenPos(this.grid.endCell, this.grid);
+        const activeSnakeThreat = (this.customConfig.snake && chal > 50) ? this.snakeOriginCell : null;
+        const res = this.grid.stepCatAndMouseGoal(this.playerCell, this.prevGoalCell, chal, activeSnakeThreat);
+        if (res.moved) {
+          this.prevGoalCell = res.from;
+          this.visualGoalPos = oldPos;
+          this.startPlayerAnimation();
+        }
+      }, mouseMs);
+    }
+
+    // 2. Maze Snake (3-Tier Progression):
+    // - < 50% (Kids): wanders open corridors only (no wall changes), catching player respawns at Start.
+    // - 50%..85%: solves the maze through open corridors only (no wall changes!).
+    //   If Cat & Mouse is ON & Challenge > 50%, hunts the Mouse (Game Over if it reaches Mouse first!).
+    // - > 85% (Nightmare): Origin-Shift wall-carving hunter!
+    if (this.customConfig.snake) {
+      const huntMouse = Boolean(this.customConfig.catMouse && chal > 50);
+      if (!this.grid.originCell) {
+        this.grid.initOriginShift(this.playerCell, null, huntMouse);
+      }
+      this.snakeOriginCell = this.grid.originCell;
+      this.snakeTrail = this.grid.originTrail ? this.grid.originTrail.slice() : [];
+      const exp = Math.pow(x, 1.15);
+      const snakeMs = Math.round(460 - 300 * exp); // 460ms (0%) -> 325ms (50%) -> 160ms (100%)
+
+      this.snakeInterval = setInterval(() => {
+        if (!this.gameStarted || this.isPaused || !this.grid) return;
+        const { opened, closed, origin, trail, caughtPlayer, caughtMouse } = this.grid.stepOriginShift(
+          1,
+          this.playerCell,
+          this.pathHistory,
+          chal,
+          Boolean(this.customConfig.catMouse),
+          Boolean(this.customConfig.sliding),
+          this.slideProgress
+        );
+        this.snakeOriginCell = origin;
+        this.snakeTrail = trail || [];
+        if (closed.length > 0) this.trimTrailForClosedEdges(closed);
+
+        if (opened.length > 0 || closed.length > 0) {
+          const now = performance.now();
+          opened.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'open', time: now }));
+          closed.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'close', time: now }));
+          if (this.recentShifts.length > 48) {
+            this.recentShifts = this.recentShifts.slice(-48);
+          }
+        }
+
+        if (caughtMouse) {
+          this.handleGameOver(
+            '🐍 THE SNAKE ATE THE MOUSE!',
+            'The maze snake reached the mouse before you did! Race faster next time!'
+          );
+          return;
+        }
+        if (caughtPlayer) {
+          this.handleSnakeCatch();
+          return;
+        }
+        this.startPlayerAnimation();
+      }, snakeMs);
+    }
+
+    // 3. Initialize Sliding Lanes or Living Wall-Snakes if enabled
+    if (this.customConfig.sliding && !this.grid.slidingInitialized) {
+      this.grid.initSlidingLanes();
+    }
+    if (this.customConfig.slitherWalls) {
+      if (!this.grid.wallSnakes || this.grid.wallSnakesDirty) {
+        this.grid.initLivingWallSnakes();
+      }
+      // Immediately kick off the first slither beat so all walls start crawling the instant you press Start!
+      if (this.slitherHeads.length === 0 && this.slitherTails.length === 0) {
+        const res = this.grid.stepLivingWallSnakes(this.playerCell, this.pathHistory, chal);
+        this.slitherHeads = res.heads;
+        this.slitherTails = res.tails;
+        this.slitherProgress = 0;
+        this.trimTrailForClosedEdges(res.closed);
+      }
+    }
+
+    // Kick off continuous 60fps loop if Shifting, Sliding, Slither Walls, Paint Swirl, or Rotation is active
+    if (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating) {
+      this.startPlayerAnimation();
+    }
+  }
+
+  // Returns live open neighbors (uses dynamic cross-lane doorway alignment when Sliding is active!)
+  getLiveOpenNeighbors(cell) {
+    if (!cell || !this.grid) return [];
+    if (this.mode === 'custom' && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave) {
+      return this.grid.getSlidingOpenNeighbors(cell, this.slideProgress);
+    }
+    const list = [];
+    for (let [dir, nb] of cell.neighbors.entries()) {
+      if (nb && cell.walls.get(dir) === false) {
+        list.push({ dir, neighbor: nb });
+      }
+    }
+    return list;
+  }
+
+  handleGameOver(bannerText, subtitleText) {
+    if (!this.gameStarted) return;
+    sound.playCaught();
+    this.gameStarted = false;
+    clearInterval(this.timerInterval);
+    this.stopDynamicModes();
+    this.stopPlayerAnimation();
+    this.render();
+
+    const modal = document.getElementById('gameOverModal');
+    const banner = document.getElementById('gameOverBanner');
+    const sub = document.getElementById('gameOverSubtitle');
+    const goMoves = document.getElementById('goMoves');
+    const goTime = document.getElementById('goTime');
+    if (banner) banner.textContent = bannerText;
+    if (sub) sub.textContent = subtitleText;
+    if (goMoves) goMoves.textContent = this.moves;
+    if (goTime) goTime.textContent = `${this.elapsedTime.toFixed(1)}s`;
+    if (modal) modal.classList.remove('hidden');
+  }
+
+  handleSnakeCatch() {
+    if (!this.gameStarted || !this.grid) return;
+    const chal = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+
+    if (chal >= 50) {
+      // Higher Challenge (>= 50%): Game Over modal
+      this.handleGameOver(
+        '🐍 CAUGHT BY THE SNAKE!',
+        'The corridor snake tracked you down! Can you outrun it next time?'
+      );
+    } else {
+      // Kids Mode (< 50%): Respawn at Start, reset trail, teleport snake safely away, timer keeps running
+      sound.playCaught();
+      this.playerCell = this.grid.startCell;
+      this.pathHistory = [this.playerCell];
+      this.visualPlayerPos = null;
+      this.visualWaypoints = [];
+      this.snakeCaughtFlashTime = performance.now();
+      this.grid.initOriginShift(this.playerCell);
+      this.snakeOriginCell = this.grid.originCell;
+      this.snakeTrail = this.grid.originTrail ? this.grid.originTrail.slice() : [];
+      this.startPlayerAnimation();
+    }
+  }
+
+  handlePointerDrag(screenX, screenY) {
     if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) return false;
+
+    // Inverse-transform screen pointer through Rotation + Fluid wave into maze-local coordinates
+    const localPt = this.renderer.screenToLocal(screenX, screenY, this.grid);
+    const pointerX = localPt.x;
+    const pointerY = localPt.y;
 
     let stepCount = 0;
     const maxStepsPerFrame = 4;
@@ -308,33 +630,27 @@ class App {
 
       const openNeighbors = [];
       let sumStep = 0;
-      for (let [dir, neighbor] of this.playerCell.neighbors.entries()) {
-        if (neighbor && this.playerCell.walls.get(dir) === false) {
-          const pos = this.renderer.getCellScreenPos(neighbor, this.grid);
-          const stepLen = Math.hypot(pos.x - currentPos.x, pos.y - currentPos.y);
-          sumStep += stepLen;
-          // Normalized scalar projection t of pointer onto segment (currentPos -> neighborPos):
-          // t > 0.5 is mathematically equivalent to dist(pointer, neighbor) < dist(pointer, current).
-          // Requiring t > 0.56 (0.62 for backtrack) creates a hysteresis deadband that makes
-          // frame-to-frame A <-> B oscillation / jitter mathematically impossible.
-          const segDx = pos.x - currentPos.x;
-          const segDy = pos.y - currentPos.y;
-          const projT = stepLen > 1
-            ? ((pointerX - currentPos.x) * segDx + (pointerY - currentPos.y) * segDy) / (stepLen * stepLen)
-            : 0;
-          const dot = (stepLen > 1 && currDist > 0)
-            ? ((pointerX - currentPos.x) * segDx + (pointerY - currentPos.y) * segDy) / (stepLen * currDist)
-            : 0;
-          openNeighbors.push({
-            neighbor,
-            pos,
-            stepLen,
-            projT,
-            dot,
-            distToPointer: Math.hypot(pointerX - pos.x, pointerY - pos.y),
-            isPrev: (this.pathHistory.length >= 2 && neighbor === this.pathHistory[this.pathHistory.length - 2])
-          });
-        }
+      for (let { neighbor } of this.getLiveOpenNeighbors(this.playerCell)) {
+        const pos = this.renderer.getCellScreenPos(neighbor, this.grid);
+        const stepLen = Math.hypot(pos.x - currentPos.x, pos.y - currentPos.y);
+        sumStep += stepLen;
+        const segDx = pos.x - currentPos.x;
+        const segDy = pos.y - currentPos.y;
+        const projT = stepLen > 1
+          ? ((pointerX - currentPos.x) * segDx + (pointerY - currentPos.y) * segDy) / (stepLen * stepLen)
+          : 0;
+        const dot = (stepLen > 1 && currDist > 0)
+          ? ((pointerX - currentPos.x) * segDx + (pointerY - currentPos.y) * segDy) / (stepLen * currDist)
+          : 0;
+        openNeighbors.push({
+          neighbor,
+          pos,
+          stepLen,
+          projT,
+          dot,
+          distToPointer: Math.hypot(pointerX - pos.x, pointerY - pos.y),
+          isPrev: (this.pathHistory.length >= 2 && neighbor === this.pathHistory[this.pathHistory.length - 2])
+        });
       }
       if (openNeighbors.length === 0) break;
 
@@ -361,8 +677,8 @@ class App {
         }
         if (node.depth >= maxLookahead) continue;
 
-        for (let [dir, nb] of node.cell.neighbors.entries()) {
-          if (nb && node.cell.walls.get(dir) === false && !bfsSeen.has(nb)) {
+        for (let { neighbor: nb } of this.getLiveOpenNeighbors(node.cell)) {
+          if (nb && !bfsSeen.has(nb)) {
             bfsSeen.add(nb);
             const nbPos = this.renderer.getCellScreenPos(nb, this.grid);
             const segPx = Math.hypot(nbPos.x - node.pos.x, nbPos.y - node.pos.y);
@@ -440,7 +756,8 @@ class App {
       case 'down-right': targetVec = { x: 0.707, y: 0.707 }; break;
     }
 
-    if (this.grid.shape === 'square' || this.grid.shape === 'rectangle') {
+    const isSlidingCustom = (this.mode === 'custom' && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave);
+    if (!isSlidingCustom && this.grid.meshType === 'square' && Math.abs(this.rotationAngle) < 0.25) {
       if (this.playerCell.walls.get(rawDir) === false) {
         const neighbor = this.playerCell.neighbors.get(rawDir);
         if (neighbor) {
@@ -450,21 +767,26 @@ class App {
       }
     }
 
+    // Keep keyboard/swipe directions screen-aligned when the maze is rotating
+    targetVec = this.renderer.screenDirToLocal(targetVec.x, targetVec.y, this.grid);
+
     const currentPos = this.renderer.getCellScreenPos(this.playerCell, this.grid);
     const openNeighbors = [];
 
-    for (let [dir, neighbor] of this.playerCell.neighbors.entries()) {
-      if (neighbor && this.playerCell.walls.get(dir) === false) {
-        const neighborPos = this.renderer.getCellScreenPos(neighbor, this.grid);
-        const vx = neighborPos.x - currentPos.x;
-        const vy = neighborPos.y - currentPos.y;
-        const len = Math.hypot(vx, vy);
-        if (len > 0) {
-          const nx = vx / len;
-          const ny = vy / len;
-          const dot = nx * targetVec.x + ny * targetVec.y;
-          openNeighbors.push({ neighbor, dot, isPrev: (this.pathHistory.length >= 2 && neighbor === this.pathHistory[this.pathHistory.length - 2]) });
-        }
+    for (let { dir, neighbor } of this.getLiveOpenNeighbors(this.playerCell)) {
+      if (isSlidingCustom && (this.grid.shape === 'square' || this.grid.shape === 'rectangle') && Math.abs(this.rotationAngle) < 0.25 && dir === rawDir) {
+        this.moveToCell(neighbor);
+        return;
+      }
+      const neighborPos = this.renderer.getCellScreenPos(neighbor, this.grid);
+      const vx = neighborPos.x - currentPos.x;
+      const vy = neighborPos.y - currentPos.y;
+      const len = Math.hypot(vx, vy);
+      if (len > 0) {
+        const nx = vx / len;
+        const ny = vy / len;
+        const dot = nx * targetVec.x + ny * targetVec.y;
+        openNeighbors.push({ neighbor, dot, isPrev: (this.pathHistory.length >= 2 && neighbor === this.pathHistory[this.pathHistory.length - 2]) });
       }
     }
 
@@ -537,6 +859,12 @@ class App {
       this.stopPlayerAnimation();
       this.render();
       this.handleVictory();
+      return;
+    }
+
+    // Check if the player walked directly into the Maze Snake head
+    if (this.mode === 'custom' && this.customConfig.snake && this.snakeOriginCell === cell) {
+      this.handleSnakeCatch();
     }
   }
 
@@ -547,6 +875,8 @@ class App {
     }
     this.visualPlayerPos = null;
     this.visualWaypoints = [];
+    this.visualGoalPos = null;
+    this.recentShifts = [];
   }
 
   startPlayerAnimation() {
@@ -554,52 +884,168 @@ class App {
       this.render();
       return;
     }
-    if (!this.visualPlayerPos) {
+    const continuousMotion = (this.mode === 'custom' && this.gameStarted && !this.isPaused && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating));
+    const hasFlash = (this.snakeCaughtFlashTime > 0 && (performance.now() - this.snakeCaughtFlashTime) <= 980);
+    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash);
+    if (!hasWork) {
       this.render();
       return;
     }
-    if (this.animFrameId) return; // Already running; it will follow queued waypoints
+    if (this.animFrameId) return; // Unified animation loop already running
 
     this.lastAnimTime = performance.now();
     const tick = (now) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - this.lastAnimTime) / 1000));
       this.lastAnimTime = now;
 
-      if (!this.grid || !this.playerCell || !this.visualPlayerPos) {
+      if (!this.grid || !this.playerCell) {
         this.animFrameId = null;
         return;
       }
 
-      const targetCell = this.visualWaypoints.length > 0 ? this.visualWaypoints[0] : this.playerCell;
-      const target = this.renderer.getCellScreenPos(targetCell, this.grid);
-      const dx = target.x - this.visualPlayerPos.x;
-      const dy = target.y - this.visualPlayerPos.y;
-      const dist = Math.hypot(dx, dy);
+      const liveDynamic = (this.mode === 'custom' && this.gameStarted && !this.isPaused);
+      const chal = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+      const chalNorm = chal / 100;
 
-      // Faster glide when chasing multiple queued cells so avatar stays responsive to fast drags
-      const speed = 28 + Math.max(0, this.visualWaypoints.length - 1) * 18;
-      const stepFactor = 1 - Math.exp(-dt * speed);
+      // 0a. Advance continuous Rotation angle
+      if (liveDynamic && this.customConfig.rotating) {
+        const baseRadPerSec = 0.10 + 0.44 * Math.pow(chalNorm, 1.3);
+        const dirMod = chalNorm >= 0.75 ? Math.cos(this.elapsedTime * 0.22) : 1.0;
+        this.rotationAngle += dt * baseRadPerSec * (chalNorm >= 0.75 ? (0.35 + 0.85 * dirMod) : 1.0);
+      }
 
-      if (dist < 1.2 || (this.visualWaypoints.length > 1 && dist < 4.0)) {
-        this.visualPlayerPos = { x: target.x, y: target.y };
-        if (this.visualWaypoints.length > 0) {
-          this.visualWaypoints.shift();
+      // 0b. Advance shared organic fluid phase (for Shifting Waves, Sliding tracks, or Paint Swirl)
+      if (liveDynamic && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.paintSwirl)) {
+        const phaseSpeed = 0.72 + 1.35 * Math.pow(chalNorm, 1.15);
+        this.fluidPhase += dt * phaseSpeed;
+      }
+
+      // 0c. Living Wave Shifting (replaces old single-swap Shifting with full-board Wave + Lanes!)
+      if (liveDynamic && this.customConfig.shifting) {
+        const waveTickSec = 1.35 - 0.95 * Math.pow(chalNorm, 1.15); // 1.35s (0%) -> 0.85s (50%) -> 0.40s (100%)
+        this.fluidWaveAccum += dt;
+        if (this.fluidWaveAccum >= waveTickSec) {
+          this.fluidWaveAccum -= waveTickSec;
+          this.fluidLaneTick++;
+          const { opened, closed } = this.grid.stepFluidWaveLanes(
+            this.fluidPhase,
+            this.fluidLaneTick,
+            this.playerCell,
+            this.pathHistory,
+            chal,
+            this.activeMazeHasLoops
+          );
+          this.trimTrailForClosedEdges(closed);
+          const tNow = performance.now();
+          opened.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'open', time: tNow }));
+          closed.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'close', time: tNow }));
+          if (this.recentShifts.length > 80) {
+            this.recentShifts = this.recentShifts.slice(-80);
+          }
         }
-        if (this.visualWaypoints.length === 0 && targetCell === this.playerCell) {
-          this.visualPlayerPos = null;
-          this.animFrameId = null;
-          this.render();
-          return;
+      }
+
+      // 0d. Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings — ZERO wall popping!)
+      if (liveDynamic && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave) {
+        if (!this.grid.slidingInitialized) this.grid.initSlidingLanes();
+        const slidePeriodSec = 2.15 - 1.40 * Math.pow(chalNorm, 1.1); // 2.15s (0%) -> 1.45s (50%) -> 0.75s (100%)
+        this.slideProgress += dt / Math.max(0.45, slidePeriodSec);
+        if (this.slideProgress >= 1.0) {
+          this.slideProgress -= 1.0;
+          const res = this.grid.stepSlidingLanes(this.playerCell, this.pathHistory);
+          if (res.nextPlayerCell) {
+            this.playerCell = res.nextPlayerCell;
+            this.pathHistory = res.shiftedPathHistory || [this.playerCell];
+            // Snap visual positions cleanly on cylindrical wrap so motion is 100% seamless
+            this.visualPlayerPos = null;
+            this.visualWaypoints = [];
+            this.visualGoalPos = null;
+          }
+          if (this.playerCell === this.grid.endCell) {
+            this.stopPlayerAnimation();
+            this.render();
+            this.handleVictory();
+            return;
+          }
+          if (this.customConfig.snake && this.snakeOriginCell === this.playerCell) {
+            this.handleSnakeCatch();
+            if (!this.gameStarted) return;
+          }
         }
-      } else {
-        this.visualPlayerPos = {
-          x: this.visualPlayerPos.x + dx * stepFactor,
-          y: this.visualPlayerPos.y + dy * stepFactor
-        };
+      }
+
+      // 0e. Living Wall-Snakes ("All Walls Crawl Like Nokia Snakes" — continuous 60fps slithering!)
+      if (liveDynamic && this.customConfig.slitherWalls) {
+        const slitherPeriodSec = 1.15 - 0.78 * Math.pow(chalNorm, 1.1); // 1.15s (0%) -> 0.76s (50%) -> 0.37s (100%)
+        this.slitherProgress += dt / Math.max(0.24, slitherPeriodSec);
+        if (this.slitherProgress >= 1.0) {
+          this.slitherProgress -= 1.0;
+          const res = this.grid.stepLivingWallSnakes(this.playerCell, this.pathHistory, chal);
+          this.slitherHeads = res.heads;
+          this.slitherTails = res.tails;
+          this.trimTrailForClosedEdges(res.closed);
+        }
+      }
+
+      // 1. Player avatar corridor-waypoint glide
+      if (this.visualPlayerPos) {
+        const targetCell = this.visualWaypoints.length > 0 ? this.visualWaypoints[0] : this.playerCell;
+        const target = this.renderer.getCellScreenPos(targetCell, this.grid);
+        const dx = target.x - this.visualPlayerPos.x;
+        const dy = target.y - this.visualPlayerPos.y;
+        const dist = Math.hypot(dx, dy);
+
+        const speed = 28 + Math.max(0, this.visualWaypoints.length - 1) * 18;
+        const stepFactor = 1 - Math.exp(-dt * speed);
+
+        if (dist < 1.2 || (this.visualWaypoints.length > 1 && dist < 4.0)) {
+          this.visualPlayerPos = { x: target.x, y: target.y };
+          if (this.visualWaypoints.length > 0) this.visualWaypoints.shift();
+          if (this.visualWaypoints.length === 0 && targetCell === this.playerCell) {
+            this.visualPlayerPos = null;
+          }
+        } else {
+          this.visualPlayerPos = {
+            x: this.visualPlayerPos.x + dx * stepFactor,
+            y: this.visualPlayerPos.y + dy * stepFactor
+          };
+        }
+      }
+
+      // 2. Cat & Mouse goal glide
+      if (this.visualGoalPos && this.grid.endCell) {
+        const gTarget = this.renderer.getCellScreenPos(this.grid.endCell, this.grid);
+        const gdx = gTarget.x - this.visualGoalPos.x;
+        const gdy = gTarget.y - this.visualGoalPos.y;
+        const gDist = Math.hypot(gdx, gdy);
+        if (gDist < 0.8) {
+          this.visualGoalPos = null;
+        } else {
+          const gFactor = 1 - Math.exp(-dt * 20);
+          this.visualGoalPos = {
+            x: this.visualGoalPos.x + gdx * gFactor,
+            y: this.visualGoalPos.y + gdy * gFactor
+          };
+        }
+      }
+
+      // 3. Expire completed shifting wall animations (> 380ms)
+      if (this.recentShifts.length > 0) {
+        this.recentShifts = this.recentShifts.filter(s => (now - s.time) <= 380);
+      }
+      if (this.snakeCaughtFlashTime > 0 && (now - this.snakeCaughtFlashTime) > 980) {
+        this.snakeCaughtFlashTime = 0;
       }
 
       this.render();
-      this.animFrameId = requestAnimationFrame(tick);
+
+      const keepMotion = liveDynamic && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating);
+      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || keepMotion);
+      if (stillActive) {
+        this.animFrameId = requestAnimationFrame(tick);
+      } else {
+        this.animFrameId = null;
+      }
     };
 
     this.render();
@@ -614,6 +1060,7 @@ class App {
   async handleVictory() {
     this.gameStarted = false;
     clearInterval(this.timerInterval);
+    this.stopDynamicModes();
     sound.playVictory();
 
     const modal = document.getElementById('victoryModal');
@@ -692,9 +1139,55 @@ class App {
     });
   }
 
+  initGameOverModal() {
+    const modal = document.getElementById('gameOverModal');
+    const btnRetry = document.getElementById('btnGameOverRetry');
+    const btnNew = document.getElementById('btnGameOverNew');
+
+    if (btnRetry) {
+      btnRetry.addEventListener('click', () => {
+        if (modal) modal.classList.add('hidden');
+        this.startNewMaze();
+      });
+    }
+    if (btnNew) {
+      btnNew.addEventListener('click', () => {
+        if (modal) modal.classList.add('hidden');
+        this.customConfig.seed = this.customMode.generateRandomSeed();
+        const seedInput = document.getElementById('mazeSeedInput');
+        if (seedInput) seedInput.value = this.customConfig.seed;
+        this.startNewMaze();
+      });
+    }
+  }
+
   render() {
     if (this.renderer && this.grid) {
-      this.renderer.render(this.grid, this.playerCell, this.pathHistory, this.visualPlayerPos, this.visitedSegments);
+      const chal = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+      this.renderer.render(
+        this.grid,
+        this.playerCell,
+        this.pathHistory,
+        this.visualPlayerPos,
+        this.visitedSegments,
+        {
+          visualGoalPos: this.visualGoalPos,
+          recentShifts: this.recentShifts,
+          rotationAngle: this.rotationAngle,
+          snakeOriginCell: this.snakeOriginCell,
+          snakeTrail: this.snakeTrail,
+          snakeHunting: chal >= 50,
+          snakeTier: chal > 85 ? 'carver' : (chal >= 50 ? 'solver' : 'kids'),
+          snakeCaughtFlashTime: this.snakeCaughtFlashTime,
+          fluidPhase: this.fluidPhase,
+          slideProgress: this.slideProgress,
+          slitherProgress: this.slitherProgress,
+          slitherHeads: this.slitherHeads,
+          slitherTails: this.slitherTails,
+          fluidIntensity: chal / 100,
+          fluidChallenge: chal
+        }
+      );
     }
   }
 }

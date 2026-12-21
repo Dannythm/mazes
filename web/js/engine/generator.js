@@ -63,7 +63,7 @@ export class MazeGenerator {
     return map[challenge] ?? 50;
   }
 
-  static generate(grid, itemCount = 0, seed = '1266974', style = 'balanced', challenge = 50, loops = false) {
+  static generate(grid, itemCount = 0, seed = '1266974', style = 'balanced', challenge = 50, loops = false, weave = false) {
     if (!grid || !grid.cells || grid.cells.length === 0) return;
 
     const chal = MazeGenerator.normalizeChallenge(challenge);
@@ -114,6 +114,11 @@ export class MazeGenerator {
     }
 
     const postRng = new SeededRandom(`${seed}_post_${style}_${chal}`);
+
+    // Optional 3D-feeling Over-Under Weave Bridges (on Square mesh)
+    if (weave && grid.meshType === 'square') {
+      grid.applyWeaveBridges(postRng, chal);
+    }
 
     // Optional strategic long-cycle braiding (Loops toggle)
     if (loops) {
@@ -613,7 +618,7 @@ export class MazeGenerator {
     const deadEnds = [];
     for (let i = 0; i < grid.cells.length; i++) {
       const c = grid.cells[i];
-      if (c !== grid.startCell && c !== grid.endCell && getOpenDeg(c) === 1 && branchId.get(c) > 0) {
+      if (c !== grid.startCell && c !== grid.endCell && !c.isOver && !c.isUnder && getOpenDeg(c) === 1 && branchId.get(c) > 0) {
         deadEnds.push(c);
       }
     }
@@ -635,7 +640,7 @@ export class MazeGenerator {
       const wallOpts = [];
 
       for (let [dir, nb] of dead.neighbors.entries()) {
-        if (!nb || dead.walls.get(dir) === false) continue;
+        if (!nb || nb.isOver || nb.isUnder || dead.walls.get(dir) === false) continue;
         if (nb === grid.startCell || nb === grid.endCell) continue;
         if (wouldCreate2x2(dead, dir)) continue;
 
