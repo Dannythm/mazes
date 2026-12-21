@@ -96,9 +96,35 @@
         </div>
 
         <div class="control-group slider-group">
+          <div class="control-label-row">
+            <label>Challenge</label>
+            <span id="challengeValue">⚖️ Normal (50%)</span>
+          </div>
+          <input type="range" id="challengeSlider" min="0" max="100" step="5" value="50">
+          <div class="modifier-toggles">
+            <label class="loops-toggle" title="Add trap cycles inside false branches without shortening the solution">
+              <input type="checkbox" id="loopsToggle">
+              <span class="loops-toggle-pill">🔁 Trap Loops</span>
+            </label>
+            <label class="loops-toggle" title="Flashlight / Fog of War: only reveals corridors around your explorer">
+              <input type="checkbox" id="fogToggle">
+              <span class="loops-toggle-pill">🔦 Fog Mode</span>
+            </label>
+          </div>
+          <div class="fog-trace-row hidden" id="fogTraceRow">
+            <span class="fog-trace-label">Fog Trace:</span>
+            <div class="fog-trace-group" id="fogTracePicker">
+              <button class="fog-trace-btn active" data-trace="none" title="Pure darkness outside the flashlight (full Fog difficulty)">Off</button>
+              <button class="fog-trace-btn" data-trace="ghost" title="Fading ghost trail of your last 15 steps (-6% difficulty assist)">👻 Last 15</button>
+              <button class="fog-trace-btn" data-trace="full" title="Full explored history map over the fog (-11% difficulty assist)">🗺️ Full</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="control-group slider-group">
           <div class="slider-header">
-            <label>Complexity & Size</label>
-            <span id="complexityValue">Easy (8x8)</span>
+            <label>Maze Size</label>
+            <span id="complexityValue">8x8</span>
           </div>
           <input type="range" id="complexitySlider" min="4" max="50" step="2" value="8">
           

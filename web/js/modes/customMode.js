@@ -9,8 +9,13 @@ export class CustomMode {
     this.shape = 'square';
     this.angle = '90';
     this.style = 'balanced';
+    this.challenge = 50;
+    this.loops = false;
+    this.fog = false;
+    this.fogTrace = 'none';
     this.size = 8;
     this.seed = '1266974';
+    this._challengeDebounce = null;
 
     this.initUI();
   }
@@ -54,6 +59,82 @@ export class CustomMode {
         btn.classList.add('active');
         this.style = btn.dataset.style;
         this.triggerChange();
+      });
+    });
+
+    // Continuous Maze Challenge slider (0..100, exponential difficulty curve)
+    const challengeSlider = document.getElementById('challengeSlider');
+    const challengeVal = document.getElementById('challengeValue');
+    const updateChallengeLabel = (val) => {
+      if (!challengeVal) return;
+      let tag = '🐣 Kids';
+      if (val >= 90) tag = '💀 Nightmare';
+      else if (val >= 75) tag = '🧠 Tricky';
+      else if (val >= 55) tag = '🔥 Hard';
+      else if (val >= 30) tag = '⚖️ Normal';
+      challengeVal.textContent = `${tag} (${val}%)`;
+    };
+
+    if (challengeSlider) {
+      challengeSlider.value = String(this.challenge);
+      updateChallengeLabel(this.challenge);
+
+      challengeSlider.addEventListener('input', (e) => {
+        this.challenge = parseInt(e.target.value, 10);
+        updateChallengeLabel(this.challenge);
+        this.updateDifficulty();
+        clearTimeout(this._challengeDebounce);
+        this._challengeDebounce = setTimeout(() => this.triggerChange(), 55);
+      });
+
+      challengeSlider.addEventListener('change', (e) => {
+        clearTimeout(this._challengeDebounce);
+        this.challenge = parseInt(e.target.value, 10);
+        updateChallengeLabel(this.challenge);
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    }
+
+    // Independent Loops (trap braiding) toggle
+    const loopsToggle = document.getElementById('loopsToggle');
+    if (loopsToggle) {
+      loopsToggle.checked = this.loops;
+      loopsToggle.addEventListener('change', (e) => {
+        this.loops = Boolean(e.target.checked);
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    }
+
+    // Independent Fog / Flashlight mode toggle + contextual Ghost Trace selector
+    const fogToggle = document.getElementById('fogToggle');
+    const fogTraceRow = document.getElementById('fogTraceRow');
+    const syncFogTraceUI = () => {
+      if (fogTraceRow) {
+        fogTraceRow.classList.toggle('hidden', !this.fog);
+      }
+    };
+
+    if (fogToggle) {
+      fogToggle.checked = this.fog;
+      syncFogTraceUI();
+      fogToggle.addEventListener('change', (e) => {
+        this.fog = Boolean(e.target.checked);
+        syncFogTraceUI();
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    }
+
+    const fogTraceBtns = document.querySelectorAll('#fogTracePicker .fog-trace-btn');
+    fogTraceBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        fogTraceBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.fogTrace = btn.dataset.trace;
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
       });
     });
 
@@ -152,7 +233,16 @@ export class CustomMode {
     const slider = document.getElementById('complexitySlider');
     const minSize = slider ? parseInt(slider.min) || 4 : 4;
     const maxSize = slider ? parseInt(slider.max) || 50 : 50;
-    const { score, label } = Renderer2D.calcDifficulty(this.size, this.shape, minSize, maxSize);
+    const { score, label } = Renderer2D.calcDifficulty(
+      this.size,
+      this.shape,
+      minSize,
+      maxSize,
+      this.challenge,
+      this.loops,
+      this.fog,
+      this.fogTrace
+    );
     const bar = document.getElementById('difficultyBar');
     const labelEl = document.getElementById('difficultyLabel');
 
@@ -164,14 +254,19 @@ export class CustomMode {
     }
   }
 
-  triggerChange() {
+  triggerChange(options = {}) {
     if (this.onConfigChanged) {
       this.onConfigChanged({
         shape: this.shape,
         angle: this.angle,
         style: this.style,
+        challenge: this.challenge,
+        loops: this.loops,
+        fog: this.fog,
+        fogTrace: this.fogTrace,
         size: this.size,
-        seed: this.seed
+        seed: this.seed,
+        visualOnly: Boolean(options.visualOnly)
       });
     }
   }

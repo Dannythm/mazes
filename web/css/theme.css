@@ -51,7 +51,9 @@ body.theme-space .level-card,
 body.theme-space .profile-badge,
 body.theme-space .btn-icon,
 body.theme-space .picker-btn,
-body.theme-space .avatar-opt {
+body.theme-space .avatar-opt,
+body.theme-space .loops-toggle-pill,
+body.theme-space .fog-trace-btn {
   background: #1e272e;
   color: #ffffff;
   border-color: #34495e;
@@ -78,7 +80,9 @@ body.theme-space .picker-btn.active,
 body.theme-space .avatar-opt.active,
 body.theme-space .nav-tab.active,
 body.theme-space .profile-card.active,
-body.theme-space .menu-profile-item:hover {
+body.theme-space .menu-profile-item:hover,
+body.theme-space .loops-toggle input:checked + .loops-toggle-pill,
+body.theme-space .fog-trace-btn.active {
   background: #00cec9;
   color: #0f2027;
   font-weight: 800;

@@ -9,7 +9,18 @@ export class Renderer2D {
 
     this.playerCell = null;
     this.pathHistory = [];
+    this.visitedSegments = [];
     this.visualPlayerPos = null;
+    this.fogEnabled = false;
+    this.fogTraceMode = 'none'; // 'none' | 'ghost' (last 15 steps) | 'full' (all explored history)
+  }
+
+  setFog(enabled) {
+    this.fogEnabled = Boolean(enabled);
+  }
+
+  setFogTraceMode(mode) {
+    this.fogTraceMode = (mode === 'ghost' || mode === 'full') ? mode : 'none';
   }
 
   setTheme(theme) {
@@ -40,7 +51,7 @@ export class Renderer2D {
     this.ctx.scale(dpr, dpr);
   }
 
-  render(grid, playerCell, pathHistory = [], visualPlayerPos = null) {
+  render(grid, playerCell, pathHistory = [], visualPlayerPos = null, visitedSegments = []) {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     if (width === 0 || height === 0) return;
@@ -51,6 +62,7 @@ export class Renderer2D {
     this.playerCell = playerCell;
     this.pathHistory = pathHistory;
     this.visualPlayerPos = visualPlayerPos;
+    this.visitedSegments = visitedSegments || [];
 
     switch (grid.shape) {
       case 'circle':
@@ -71,6 +83,189 @@ export class Renderer2D {
         this.renderSquareOrRect(grid, width, height);
         break;
     }
+
+    if (this.fogEnabled && this.playerCell) {
+      this.renderFogOfWar(grid, width, height);
+    }
+  }
+
+  renderFogOfWar(grid, width, height) {
+    const pos = this.visualPlayerPos || this.getCellScreenPos(this.playerCell, grid);
+
+    // Estimate local cell spacing so flashlight always reveals ~3.2 clear cells around the player
+    let cellSpan = 32;
+    if (grid.shape === 'square' || grid.shape === 'rectangle') {
+      cellSpan = Math.min((width - 72) / grid.cols, (height - 72) / grid.rows);
+    } else if (grid.shape === 'circle' || grid.shape === 'star') {
+      const outerR = Math.min(width, height) / 2 - 36;
+      cellSpan = (outerR * (grid.shape === 'star' ? 0.65 : 1.0)) / (grid.rings || 4);
+    } else if (grid.shape === 'hexagon') {
+      const R = grid.hexRadius || 2;
+      cellSpan = Math.min((width - 80) / ((2 * R + 1) * 1.732), (height - 80) / ((2 * R + 1) * 1.5)) * 1.65;
+    } else if (grid.shape === 'triangle') {
+      const numRows = grid.rows || 4;
+      cellSpan = Math.min((width - 80) / (numRows * 1.1), (height - 80) / (numRows * 0.866)) * 0.85;
+    }
+
+    const innerR = Math.max(36, Math.min(130, cellSpan * 2.2));
+    const outerR = Math.max(84, Math.min(240, cellSpan * 4.8));
+
+    const grad = this.ctx.createRadialGradient(pos.x, pos.y, innerR, pos.x, pos.y, outerR);
+    if (this.theme === 'space') {
+      grad.addColorStop(0, 'rgba(10, 15, 24, 0)');
+      grad.addColorStop(0.55, 'rgba(10, 15, 24, 0.58)');
+      grad.addColorStop(0.85, 'rgba(10, 15, 24, 0.96)');
+      grad.addColorStop(1, 'rgba(10, 15, 24, 1)');
+    } else {
+      grad.addColorStop(0, 'rgba(34, 20, 62, 0)');
+      grad.addColorStop(0.55, 'rgba(34, 20, 62, 0.58)');
+      grad.addColorStop(0.85, 'rgba(34, 20, 62, 0.96)');
+      grad.addColorStop(1, 'rgba(34, 20, 62, 1)');
+    }
+
+    this.ctx.save();
+    this.ctx.fillStyle = grad;
+    this.ctx.fillRect(0, 0, width, height);
+    this.ctx.restore();
+
+    if (this.fogTraceMode !== 'none' && this.visitedSegments.length > 0) {
+      this.renderFogGhostTrace(grid, width, height, cellSpan, pos, innerR);
+    }
+  }
+
+  traceGhostStep(ctx, grid, cCurr, cNext, width, height) {
+    if (grid.shape === 'circle' || grid.shape === 'star') {
+      const centerX = width / 2;
+      const centerY = height / 2;
+      const outerR = Math.min(width, height) / 2 - 36;
+      const totalRings = grid.rings || 4;
+      const isStar = grid.shape === 'star';
+      const angleOffset = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+
+      const getAngle = (c) => (c.row === 0 ? -Math.PI / 2 : ((c.col + 0.5) / (c.numSectors || 1)) * 2 * Math.PI + angleOffset);
+      const getRatio = (c) => (c.row === 0 ? 0 : (c.row + 0.5) / totalRings);
+      const getPt = (ratio, ang) => {
+        const R = isStar ? this.getStarRadius(ang, outerR) : outerR;
+        const r = ratio * R;
+        return { x: centerX + r * Math.cos(ang), y: centerY + r * Math.sin(ang) };
+      };
+
+      const r1 = getRatio(cCurr), r2 = getRatio(cNext);
+      const a1 = getAngle(cCurr), a2 = getAngle(cNext);
+      const p1 = getPt(r1, a1);
+      ctx.moveTo(p1.x, p1.y);
+
+      const traceArc = (rRatio, aStart, aEnd) => {
+        let dA = aEnd - aStart;
+        while (dA > Math.PI) dA -= 2 * Math.PI;
+        while (dA < -Math.PI) dA += 2 * Math.PI;
+        if (Math.abs(dA) < 1e-4) return;
+        if (isStar) {
+          const verts = this.getStarContourAngles(aStart, aStart + dA);
+          for (let k = 1; k < verts.length; k++) {
+            const pt = getPt(rRatio, verts[k]);
+            ctx.lineTo(pt.x, pt.y);
+          }
+        } else {
+          const steps = Math.max(4, Math.ceil(Math.abs(dA) / (Math.PI / 18)));
+          for (let s = 1; s <= steps; s++) {
+            const pt = getPt(rRatio, aStart + (s / steps) * dA);
+            ctx.lineTo(pt.x, pt.y);
+          }
+        }
+      };
+
+      if (cCurr.row === cNext.row && cCurr.row > 0) {
+        traceArc(r1, a1, a2);
+      } else if (cCurr.row === 0 || cNext.row === 0) {
+        const p2 = getPt(r2, a2);
+        ctx.lineTo(p2.x, p2.y);
+      } else {
+        const doorAngle = (cNext.numSectors >= cCurr.numSectors) ? a2 : a1;
+        const borderRatio = Math.max(cCurr.row, cNext.row) / totalRings;
+        if (cNext.numSectors > cCurr.numSectors) traceArc(r1, a1, doorAngle);
+        const doorPt = getPt(borderRatio, doorAngle);
+        ctx.lineTo(doorPt.x, doorPt.y);
+        if (cNext.numSectors < cCurr.numSectors) {
+          const pEndRing = getPt(r2, doorAngle);
+          ctx.lineTo(pEndRing.x, pEndRing.y);
+          traceArc(r2, doorAngle, a2);
+        } else {
+          const p2 = getPt(r2, a2);
+          ctx.lineTo(p2.x, p2.y);
+        }
+      }
+      return;
+    }
+
+    const p1 = this.getCellScreenPos(cCurr, grid);
+    const p2 = this.getCellScreenPos(cNext, grid);
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+  }
+
+  renderFogGhostTrace(grid, width, height, cellSpan, playerPos, innerR) {
+    const ctx = this.ctx;
+    const rgb = this.theme === 'space' ? '0, 226, 220' : '244, 130, 195';
+    const baseW = Math.max(2.5, Math.min(8, cellSpan * 0.24));
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    if (this.fogTraceMode === 'ghost') {
+      // Last 15 walked steps (including recently backtracked dead-ends) fading into darkness
+      const recent = this.visitedSegments.slice(-15);
+      const count = recent.length;
+      for (let i = 0; i < count; i++) {
+        const seg = recent[i];
+        const ageRatio = (i + 1) / count; // 0 -> oldest, 1 -> newest
+        const alpha = 0.08 + 0.48 * (ageRatio * ageRatio);
+        ctx.beginPath();
+        ctx.lineWidth = baseW * (0.75 + 0.25 * ageRatio);
+        ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
+        this.traceGhostStep(ctx, grid, seg.from, seg.to, width, height);
+        ctx.stroke();
+      }
+    } else if (this.fogTraceMode === 'full') {
+      // Pass 1: Every explored corridor (including backtracked dead ends) as a soft ghost map
+      const seenEdges = new Set();
+      ctx.beginPath();
+      for (let i = 0; i < this.visitedSegments.length; i++) {
+        const { from, to } = this.visitedSegments[i];
+        const key = from.id < to.id ? `${from.id}|${to.id}` : `${to.id}|${from.id}`;
+        if (seenEdges.has(key)) continue;
+        seenEdges.add(key);
+        this.traceGhostStep(ctx, grid, from, to, width, height);
+      }
+      ctx.lineWidth = baseW * 0.85;
+      ctx.strokeStyle = `rgba(${rgb}, 0.26)`;
+      ctx.stroke();
+
+      // Pass 2: Active current pathHistory slightly brighter so you distinguish active path vs ruled-out branches
+      if (this.pathHistory.length >= 2) {
+        ctx.beginPath();
+        for (let i = 0; i < this.pathHistory.length - 1; i++) {
+          this.traceGhostStep(ctx, grid, this.pathHistory[i], this.pathHistory[i + 1], width, height);
+        }
+        ctx.lineWidth = baseW;
+        ctx.strokeStyle = `rgba(${rgb}, 0.52)`;
+        ctx.stroke();
+      }
+
+      // Subtle beacon at start cell when outside flashlight
+      if (grid.startCell) {
+        const sPt = this.getCellScreenPos(grid.startCell, grid);
+        if (Math.hypot(sPt.x - playerPos.x, sPt.y - playerPos.y) > innerR) {
+          ctx.beginPath();
+          ctx.arc(sPt.x, sPt.y, Math.max(4, baseW * 0.85), 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0, 184, 148, 0.55)';
+          ctx.fill();
+        }
+      }
+    }
+
+    ctx.restore();
   }
 
   // --- Safari-Safe Smooth Midpoint Spline Helper ---
@@ -849,7 +1044,7 @@ export class Renderer2D {
     this.ctx.fillText(iconStr, x, y);
   }
 
-  static calcDifficulty(size, shape, minSize = 4, maxSize = 50) {
+  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none') {
     const getLinearScale = (s) => {
       switch (shape) {
         case 'rectangle':
@@ -872,8 +1067,25 @@ export class Renderer2D {
     const minScale = getLinearScale(minSize);
     const maxScale = getLinearScale(maxSize);
 
-    const ratio = (currScale - minScale) / Math.max(1, maxScale - minScale);
-    const score = Math.min(100, Math.max(0, Math.round(ratio * 100)));
+    const sizeNorm = Math.min(1, Math.max(0, (currScale - minScale) / Math.max(1, maxScale - minScale)));
+
+    let chalNum = 50;
+    if (typeof challenge === 'number' && !Number.isNaN(challenge)) {
+      chalNum = Math.min(100, Math.max(0, challenge));
+    } else {
+      const legacy = { easy: 15, normal: 50, hard: 78, tricky: 95 };
+      chalNum = legacy[challenge] ?? 50;
+    }
+
+    // Exponential difficulty curve: gentle in kid zone (0..35%), ramps sharply toward 70..100%
+    const chalExp = Math.pow(chalNum / 100, 1.85);
+    const loopBonus = loops ? 0.08 : 0;
+    const fogBonus = fog ? 0.16 : 0;
+    const fogTraceAssist = !fog ? 0 : (fogTrace === 'ghost' ? -0.06 : (fogTrace === 'full' ? -0.11 : 0));
+
+    // Combined score: size sets the base canvas complexity, challenge multiplies & accelerates it
+    const combined = sizeNorm * 0.52 + chalExp * 0.34 + (sizeNorm * chalExp) * 0.14 + loopBonus + fogBonus + fogTraceAssist;
+    const score = Math.min(100, Math.max(0, Math.round(combined * 100)));
 
     let label = 'VERY EASY';
     if (score > 80) label = 'EXTREME';

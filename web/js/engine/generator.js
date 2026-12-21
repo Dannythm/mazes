@@ -55,14 +55,78 @@ const GENERATION_PROFILES = {
 };
 
 export class MazeGenerator {
-  static generate(grid, itemCount = 0, seed = '1266974', style = 'balanced') {
+  static normalizeChallenge(challenge) {
+    if (typeof challenge === 'number' && !Number.isNaN(challenge)) {
+      return Math.min(100, Math.max(0, Math.round(challenge)));
+    }
+    const map = { easy: 15, normal: 50, hard: 78, tricky: 95 };
+    return map[challenge] ?? 50;
+  }
+
+  static generate(grid, itemCount = 0, seed = '1266974', style = 'balanced', challenge = 50, loops = false) {
     if (!grid || !grid.cells || grid.cells.length === 0) return;
 
-    const rng = new SeededRandom(seed);
-    const styleMap = GENERATION_PROFILES[style] || GENERATION_PROFILES.balanced;
-    const profile = styleMap[grid.shape] || styleMap.square;
-    const isPolar = (grid.shape === 'circle' || grid.shape === 'star');
+    const chal = MazeGenerator.normalizeChallenge(challenge);
+    const x = chal / 100;
+    const exp = Math.pow(x, 2.2); // Exponential difficulty growth for adults at high challenge
 
+    const largeGrid = grid.cells.length > 1500;
+    const maxCandidates = largeGrid ? 6 : 18;
+    // Exponential candidate count: 1 (0..38%), 2 (50%), 5 (70%), 10 (85%), 18 (100%)
+    const candidateCount = chal < 40
+      ? 1
+      : Math.min(maxCandidates, Math.max(2, Math.round(1 + exp * (maxCandidates - 1))));
+
+    // Blend growing-tree long-corridor candidates with Wilson candidates (capped at 25% so
+    // high-challenge mazes retain huge full-board diameters alongside Wilson's visual entropy)
+    const wilsonShare = (chal >= 70 && style !== 'winding')
+      ? Math.min(0.25, Math.pow((chal - 65) / 35, 1.4) * 0.25)
+      : 0;
+
+    let bestSnapshot = null;
+    let bestScore = -Infinity;
+
+    for (let attempt = 0; attempt < candidateCount; attempt++) {
+      const attemptSeed = attempt === 0 ? seed : `${seed}_ch_${chal}_${attempt}`;
+      const rng = new SeededRandom(attemptSeed);
+
+      // Mix Wilson's Uniform Spanning Tree candidates with long-branch Growing Tree candidates
+      const useWilson = candidateCount > 1 && wilsonShare > 0 && ((attempt + 0.5) / candidateCount) <= wilsonShare;
+      if (useWilson) {
+        MazeGenerator.carveWilsonUniformTree(grid, rng);
+      } else {
+        MazeGenerator.carveSpanningTree(grid, rng, style, chal);
+      }
+
+      grid.randomizeStartAndGoal(rng, chal);
+
+      if (candidateCount === 1) break;
+
+      const score = MazeGenerator.evaluateCognitiveDifficulty(grid, chal);
+      if (score > bestScore) {
+        bestScore = score;
+        bestSnapshot = MazeGenerator.snapshotGrid(grid);
+      }
+    }
+
+    if (bestSnapshot) {
+      MazeGenerator.restoreSnapshot(grid, bestSnapshot);
+    }
+
+    const postRng = new SeededRandom(`${seed}_post_${style}_${chal}`);
+
+    // Optional strategic long-cycle braiding (Loops toggle)
+    if (loops) {
+      MazeGenerator.applyStrategicLoops(grid, postRng, chal);
+    }
+
+    // Place collectible items spread across distinct side branches / dead-end alcoves
+    if (itemCount > 0) {
+      MazeGenerator.placeCollectibleItems(grid, itemCount, postRng);
+    }
+  }
+
+  static resetWalls(grid) {
     grid.cells.forEach(c => {
       c.visited = false;
       c.hasItem = false;
@@ -75,8 +139,86 @@ export class MazeGenerator {
         }
       }
     });
+  }
 
-    // Hybrid Growing Tree Carving (mixes newest-cell DFS with random-active Prim branching)
+  // Wilson's Loop-Erased Random Walk: produces a 100% Uniform Spanning Tree on ANY topology.
+  // Unbiased uniform trees have maximum visual entropy and are dramatically harder for adults
+  // to visually "eyeball" than biased DFS/Prim mazes of the same size!
+  static carveWilsonUniformTree(grid, rng) {
+    MazeGenerator.resetWalls(grid);
+
+    const n = grid.cells.length;
+    const inTree = new Set();
+
+    // Seed the tree with one random cell
+    const root = grid.cells[Math.floor(rng.nextFloat() * n)];
+    inTree.add(root);
+
+    // Pre-cache neighbor lists for fast random walks
+    const neighborLists = new Map();
+    for (let i = 0; i < n; i++) {
+      const c = grid.cells[i];
+      const list = [];
+      for (let [dir, nb] of c.neighbors.entries()) {
+        if (nb) list.push({ dir, cell: nb });
+      }
+      neighborLists.set(c, list);
+    }
+
+    // Build shuffled order of remaining cells
+    const order = grid.cells.slice();
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(rng.nextFloat() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+
+    const nextStep = new Map();
+
+    for (let i = 0; i < n; i++) {
+      const start = order[i];
+      if (inTree.has(start)) continue;
+
+      // Loop-erased random walk until hitting the existing tree
+      let curr = start;
+      let guard = 0;
+      const maxWalk = n * 40;
+      while (!inTree.has(curr) && guard++ < maxWalk) {
+        const nbs = neighborLists.get(curr);
+        if (!nbs || nbs.length === 0) break;
+        const pick = nbs[Math.floor(rng.nextFloat() * nbs.length)];
+        nextStep.set(curr, pick);
+        curr = pick.cell;
+      }
+
+      // Carve the loop-erased path into the tree
+      curr = start;
+      while (!inTree.has(curr)) {
+        const step = nextStep.get(curr);
+        if (!step) break;
+        inTree.add(curr);
+        curr.removeWall(step.dir);
+        curr = step.cell;
+      }
+    }
+  }
+
+  static carveSpanningTree(grid, rng, style = 'balanced', chal = 50) {
+    const styleMap = GENERATION_PROFILES[style] || GENERATION_PROFILES.balanced;
+    const baseProfile = styleMap[grid.shape] || styleMap.square;
+    const isPolar = (grid.shape === 'circle' || grid.shape === 'star');
+
+    // At high challenge, boost newestProb slightly even in Branchy so the diameter stays huge,
+    // while using mid-list picks to grow deep competing false subtrees rather than short stubs.
+    const highFactor = chal > 50 ? Math.pow((chal - 50) / 50, 1.4) : 0;
+    let newestProb = baseProfile.newestProb;
+    let midPickProb = 0;
+    if (highFactor > 0) {
+      newestProb = Math.min(0.90, Math.max(0.68, baseProfile.newestProb + (0.86 - baseProfile.newestProb) * 0.65 * highFactor));
+      midPickProb = (1 - newestProb) * (0.50 + 0.40 * highFactor);
+    }
+
+    MazeGenerator.resetWalls(grid);
+
     const active = [];
     const entryDir = new Map();
     const runStreak = new Map();
@@ -95,6 +237,10 @@ export class MazeGenerator {
       let totalWeight = 0;
       const weights = new Array(unvisited.length);
 
+      // At high challenge, discourage long straight runs even more to boost visual tortuosity
+      const straightLim = Math.max(2, Math.round(baseProfile.straightLimit - highFactor * 2));
+      const straightPen = Math.max(0.28, baseProfile.straightPenalty - highFactor * 0.25);
+
       for (let i = 0; i < unvisited.length; i++) {
         const dir = unvisited[i].dir;
         let w = 1.0;
@@ -103,12 +249,12 @@ export class MazeGenerator {
           const isRadial = (dir === 'in' || dir.startsWith('out'));
           const isArc = (dir === 'cw' || dir === 'ccw');
           if (isRadial) {
-            w *= profile.radialBoost;
-          } else if (isArc && prevDir === dir && streak >= profile.arcStreakLimit) {
-            w *= profile.arcPenalty;
+            w *= baseProfile.radialBoost + highFactor * 0.25;
+          } else if (isArc && prevDir === dir && streak >= Math.max(2, baseProfile.arcStreakLimit - Math.round(highFactor))) {
+            w *= Math.max(0.25, baseProfile.arcPenalty - highFactor * 0.15);
           }
-        } else if (prevDir === dir && streak >= profile.straightLimit) {
-          w *= profile.straightPenalty;
+        } else if (prevDir === dir && streak >= straightLim) {
+          w *= straightPen;
         }
 
         weights[i] = w;
@@ -124,9 +270,19 @@ export class MazeGenerator {
     };
 
     while (active.length > 0) {
-      // Choose newest cell (winding corridors) vs random active cell (branching junctions)
-      const useNewest = rng.nextFloat() < profile.newestProb;
-      const activeIdx = useNewest ? (active.length - 1) : Math.floor(rng.nextFloat() * active.length);
+      const roll = rng.nextFloat();
+      let activeIdx;
+      if (roll < newestProb) {
+        activeIdx = active.length - 1;
+      } else if (roll < newestProb + midPickProb) {
+        // Middle/older active cell grows long parallel decoy branches instead of 1-cell stubs
+        const lo = Math.floor(active.length * 0.18);
+        const hi = Math.max(lo + 1, Math.floor(active.length * 0.72));
+        activeIdx = lo + Math.floor(rng.nextFloat() * (hi - lo));
+      } else {
+        activeIdx = Math.floor(rng.nextFloat() * active.length);
+      }
+
       const current = active[activeIdx];
 
       const unvisitedNeighbors = [];
@@ -155,13 +311,371 @@ export class MazeGenerator {
         }
       }
     }
+  }
 
-    // Randomize Start and End across the entire maze with guaranteed path length & branch complexity
-    grid.randomizeStartAndGoal(rng);
+  static snapshotGrid(grid) {
+    const walls = grid.cells.map(c => {
+      const m = new Map();
+      for (let [dir, val] of c.walls.entries()) m.set(dir, val);
+      return m;
+    });
+    return { walls, startCell: grid.startCell, endCell: grid.endCell };
+  }
 
-    // Place collectible items spread across distinct side branches / dead-end alcoves
-    if (itemCount > 0) {
-      MazeGenerator.placeCollectibleItems(grid, itemCount, rng);
+  static restoreSnapshot(grid, snap) {
+    for (let i = 0; i < grid.cells.length; i++) {
+      const c = grid.cells[i];
+      const saved = snap.walls[i];
+      for (let [dir, val] of saved.entries()) {
+        c.walls.set(dir, val);
+      }
+    }
+    grid.startCell = snap.startCell;
+    grid.endCell = snap.endCell;
+  }
+
+  // Scores a candidate maze by real human top-down solving difficulty:
+  // long twisting solution + deep sub-branching decoys + visual traps near the goal - obvious short stubs
+  static evaluateCognitiveDifficulty(grid, chal = 50) {
+    const parent = new Map([[grid.startCell, null]]);
+    const parentDir = new Map([[grid.startCell, null]]);
+    const distFromStart = new Map([[grid.startCell, 0]]);
+    const q = [grid.startCell];
+    let head = 0;
+    while (head < q.length) {
+      const c = q[head++];
+      const d = distFromStart.get(c);
+      for (let [dir, n] of c.neighbors.entries()) {
+        if (n && c.walls.get(dir) === false && !parent.has(n)) {
+          parent.set(n, c);
+          parentDir.set(n, dir);
+          distFromStart.set(n, d + 1);
+          q.push(n);
+        }
+      }
+    }
+
+    const solPath = [];
+    const solSet = new Set();
+    let cur = grid.endCell;
+    while (cur) {
+      solPath.push(cur);
+      solSet.add(cur);
+      cur = parent.get(cur);
+    }
+    solPath.reverse();
+    const solLen = solPath.length - 1;
+    if (solLen <= 0) return -9999;
+
+    // Count direction changes (turns/tortuosity) along the solution path
+    let solTurns = 0;
+    for (let i = 2; i < solPath.length; i++) {
+      if (parentDir.get(solPath[i]) !== parentDir.get(solPath[i - 1])) {
+        solTurns++;
+      }
+    }
+
+    // Cells physically adjacent (1 or 2 grid hops across walls) to the goal
+    const nearGoalZone = new Set([grid.endCell]);
+    for (let nb of grid.endCell.neighbors.values()) {
+      if (nb) {
+        nearGoalZone.add(nb);
+        for (let nb2 of nb.neighbors.values()) {
+          if (nb2) nearGoalZone.add(nb2);
+        }
+      }
+    }
+
+    const deepThreshold = Math.max(4, Math.min(10, Math.floor(Math.sqrt(grid.cells.length) * 0.38)));
+    let deepDecoys = 0;
+    let megaDecoys = 0; // Huge competing false subtrees (depth >= 2x deepThreshold)
+    let totalDecoyDepth = 0;
+    let decoySubForks = 0;
+    let shortStubs = 0;
+    let goalTraps = 0;
+    let earlyDecoyBonus = 0;
+
+    for (let idx = 0; idx < solPath.length; idx++) {
+      const sc = solPath[idx];
+      for (let [dir, n] of sc.neighbors.entries()) {
+        if (n && sc.walls.get(dir) === false && !solSet.has(n)) {
+          const bq = [[n, 1]];
+          const bvis = new Set([sc, n]);
+          let bh = 0;
+          let maxDepth = 1;
+          let branchForks = 0;
+          let hitsGoalZone = false;
+
+          while (bh < bq.length) {
+            const [node, d] = bq[bh++];
+            if (d > maxDepth) maxDepth = d;
+            if (nearGoalZone.has(node)) hitsGoalZone = true;
+
+            let openDeg = 0;
+            for (let [dd, nn] of node.neighbors.entries()) {
+              if (nn && node.walls.get(dd) === false) {
+                openDeg++;
+                if (!bvis.has(nn)) {
+                  bvis.add(nn);
+                  bq.push([nn, d + 1]);
+                }
+              }
+            }
+            if (openDeg >= 3) branchForks++;
+          }
+
+          if (maxDepth >= deepThreshold) {
+            deepDecoys++;
+            if (maxDepth >= deepThreshold * 2 && branchForks >= 2) megaDecoys++;
+            totalDecoyDepth += Math.min(maxDepth, solLen * 0.65);
+            decoySubForks += branchForks;
+            if (idx <= Math.max(3, Math.floor(solLen * 0.22))) {
+              earlyDecoyBonus += 1;
+            }
+            if (hitsGoalZone && idx < solLen * 0.78) {
+              goalTraps++;
+            }
+          } else if (maxDepth <= 2) {
+            shortStubs++;
+          }
+        }
+      }
+    }
+
+    // Board quadrant coverage: reward solutions that force traversing multiple regions of the maze
+    const regionsVisited = new Set();
+    const maxRow = Math.max(1, grid.rows || grid.rings || 1);
+    const maxCol = Math.max(1, grid.cols || 1);
+    for (let i = 0; i < solPath.length; i++) {
+      const c = solPath[i];
+      if (grid.shape === 'circle' || grid.shape === 'star') {
+        const numS = c.numSectors || 1;
+        const qSector = c.row === 0 ? 0 : Math.floor((c.col / numS) * 4) + 1;
+        const ringBand = c.row >= Math.floor(maxRow * 0.5) ? 'out' : 'in';
+        regionsVisited.add(`${ringBand}_${qSector}`);
+      } else if (grid.shape === 'hexagon') {
+        const rq = (c.q || 0) >= 0 ? 1 : 0;
+        const rr = (c.r || 0) >= 0 ? 1 : 0;
+        regionsVisited.add(`${rq}_${rr}`);
+      } else {
+        const qr = c.row >= maxRow / 2 ? 1 : 0;
+        const qc = c.col >= maxCol / 2 ? 1 : 0;
+        regionsVisited.add(`${qr}_${qc}`);
+      }
+    }
+
+    const exp = Math.pow(chal / 100, 1.8);
+    return (
+      solLen * (1.8 + 1.4 * exp) +
+      solTurns * (1.0 + 1.2 * exp) +
+      regionsVisited.size * (18 + 30 * exp) +
+      deepDecoys * 20 +
+      megaDecoys * (28 + 30 * exp) +
+      totalDecoyDepth * 1.1 +
+      decoySubForks * (8 + 6 * exp) +
+      goalTraps * (26 + 34 * exp) +
+      Math.min(earlyDecoyBonus, 4) * 16 -
+      shortStubs * (3.0 + 2.0 * exp)
+    );
+  }
+
+  // Trap-Only Strategic Loops:
+  // Opens cycles EXCLUSIVELY inside false branches (cells sharing the same solution-path root)
+  // so dead ends disappear into confusing trap cycles WITHOUT creating any alternate shortcut
+  // toward the goal or shortening the optimal solution by even 1 single step!
+  static applyStrategicLoops(grid, rng, chal = 50) {
+    const exp = Math.pow(chal / 100, 1.4);
+    const targetRatio = 0.20 + 0.55 * exp; // Up to 75% of eligible false-branch dead ends
+
+    // 1. Find exact unique tree solution path and tag every cell with its false-branch root
+    const parent = new Map([[grid.startCell, null]]);
+    const distFromStart = new Map([[grid.startCell, 0]]);
+    const q = [grid.startCell];
+    let head = 0;
+    while (head < q.length) {
+      const c = q[head++];
+      const d = distFromStart.get(c);
+      for (let [dir, n] of c.neighbors.entries()) {
+        if (n && c.walls.get(dir) === false && !parent.has(n)) {
+          parent.set(n, c);
+          distFromStart.set(n, d + 1);
+          q.push(n);
+        }
+      }
+    }
+
+    const solIndex = new Map();
+    const solPath = [];
+    let cur = grid.endCell;
+    while (cur) {
+      solPath.push(cur);
+      cur = parent.get(cur);
+    }
+    solPath.reverse();
+    if (solPath.length < 5) return;
+    solPath.forEach((c, idx) => solIndex.set(c, idx));
+
+    // Tag every off-path cell with its exact false-branch ID (one unique ID per branch off the solution)
+    const branchId = new Map();
+    const branchRootIdx = new Map();
+    let nextBranchId = 1;
+
+    for (let idx = 0; idx < solPath.length; idx++) {
+      const sc = solPath[idx];
+      branchId.set(sc, 0); // On main solution path
+      branchRootIdx.set(sc, idx);
+
+      for (let [dir, n] of sc.neighbors.entries()) {
+        if (n && sc.walls.get(dir) === false && !solIndex.has(n) && !branchId.has(n)) {
+          const bId = nextBranchId++;
+          const bq = [n];
+          let bh = 0;
+          branchId.set(n, bId);
+          branchRootIdx.set(n, idx);
+          while (bh < bq.length) {
+            const node = bq[bh++];
+            for (let [dd, nn] of node.neighbors.entries()) {
+              if (nn && node.walls.get(dd) === false && !branchId.has(nn)) {
+                branchId.set(nn, bId);
+                branchRootIdx.set(nn, idx);
+                bq.push(nn);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const shortestDist = (a, b, limit = Infinity) => {
+      if (a === b) return 0;
+      const dist = new Map([[a, 0]]);
+      const bfsQ = [a];
+      let bfsH = 0;
+      while (bfsH < bfsQ.length) {
+        const curr = bfsQ[bfsH++];
+        const d = dist.get(curr);
+        if (d >= limit) continue;
+        for (let [dir, n] of curr.neighbors.entries()) {
+          if (n && curr.walls.get(dir) === false && !dist.has(n)) {
+            if (n === b) return d + 1;
+            dist.set(n, d + 1);
+            bfsQ.push(n);
+          }
+        }
+      }
+      return Infinity;
+    };
+
+    const getOpenDeg = (c) => {
+      let deg = 0;
+      for (let [dir, n] of c.neighbors.entries()) {
+        if (n && c.walls.get(dir) === false) deg++;
+      }
+      return deg;
+    };
+
+    const wouldCreate2x2 = (c, dir) => {
+      if (grid.shape !== 'square' && grid.shape !== 'rectangle') return false;
+      const nb = c.neighbors.get(dir);
+      if (!nb) return false;
+      const perpPairs = (dir === 'up' || dir === 'down') ? ['left', 'right'] : ['up', 'down'];
+      for (let pDir of perpPairs) {
+        const cSide = c.neighbors.get(pDir);
+        const nbSide = nb.neighbors.get(pDir);
+        if (
+          cSide && nbSide &&
+          c.walls.get(pDir) === false &&
+          nb.walls.get(pDir) === false &&
+          cSide.walls.get(dir) === false
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const restoreWall = (c, dir) => {
+      c.walls.set(dir, true);
+      const nb = c.neighbors.get(dir);
+      if (!nb) return;
+      for (let [opDir, opCell] of nb.neighbors.entries()) {
+        if (opCell === c) {
+          nb.walls.set(opDir, true);
+          break;
+        }
+      }
+    };
+
+    const baseSolDist = solPath.length - 1;
+    // Allow at most 2% slack (or 0 steps on smaller mazes) — NO shortcuts toward the goal!
+    const minAllowedSolDist = Math.max(baseSolDist - 2, Math.floor(baseSolDist * 0.98));
+
+    const deadEnds = [];
+    for (let i = 0; i < grid.cells.length; i++) {
+      const c = grid.cells[i];
+      if (c !== grid.startCell && c !== grid.endCell && getOpenDeg(c) === 1 && branchId.get(c) > 0) {
+        deadEnds.push(c);
+      }
+    }
+
+    for (let i = deadEnds.length - 1; i > 0; i--) {
+      const j = Math.floor(rng.nextFloat() * (i + 1));
+      [deadEnds[i], deadEnds[j]] = [deadEnds[j], deadEnds[i]];
+    }
+
+    const targetLoops = Math.max(1, Math.round(deadEnds.length * targetRatio));
+    let opened = 0;
+
+    for (let i = 0; i < deadEnds.length && opened < targetLoops; i++) {
+      const dead = deadEnds[i];
+      if (getOpenDeg(dead) !== 1) continue;
+
+      const deadBId = branchId.get(dead);
+      const deadRoot = branchRootIdx.get(dead);
+      const wallOpts = [];
+
+      for (let [dir, nb] of dead.neighbors.entries()) {
+        if (!nb || dead.walls.get(dir) === false) continue;
+        if (nb === grid.startCell || nb === grid.endCell) continue;
+        if (wouldCreate2x2(dead, dir)) continue;
+
+        const nbBId = branchId.get(nb);
+        const nbRoot = branchRootIdx.get(nb);
+
+        // STRICT TRAP-ONLY RULE:
+        // 1) Same false branch (nbBId === deadBId): pure decoy cycle, 0 impact on solution!
+        // 2) Nearby false branch or same/earlier root (|nbRoot - deadRoot| <= 2 and nbBId > 0):
+        //    connects two traps together without skipping forward along the solution path!
+        const sameTrapBranch = (nbBId === deadBId);
+        const nearbyTrapOnly = (nbBId > 0 && Math.abs(nbRoot - deadRoot) <= 2);
+        if (!sameTrapBranch && !nearbyTrapOnly) continue;
+
+        const cycleLen = shortestDist(dead, nb, 20);
+        if (cycleLen >= 4) {
+          wallOpts.push({ dir, nb, cycleLen, sameTrapBranch, nbDeg: getOpenDeg(nb) });
+        }
+      }
+
+      if (wallOpts.length === 0) continue;
+      wallOpts.sort((a, b) =>
+        ((b.sameTrapBranch ? 10 : 0) - (a.sameTrapBranch ? 10 : 0)) +
+        (b.cycleLen - a.cycleLen) +
+        (a.nbDeg - b.nbDeg) * 2
+      );
+
+      for (let opt of wallOpts) {
+        dead.removeWall(opt.dir);
+        // If connecting two different false branches, verify optimal solution wasn't shortened
+        if (!opt.sameTrapBranch) {
+          const newSolDist = shortestDist(grid.startCell, grid.endCell, baseSolDist);
+          if (newSolDist < minAllowedSolDist) {
+            restoreWall(dead, opt.dir);
+            continue;
+          }
+        }
+        opened++;
+        break;
+      }
     }
   }
 

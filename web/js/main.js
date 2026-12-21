@@ -17,6 +17,7 @@ class App {
     this.grid = null;
     this.playerCell = null;
     this.pathHistory = [];
+    this.visitedSegments = [];
     this.visualPlayerPos = null;
     this.visualWaypoints = [];
     this.animFrameId = null;
@@ -32,7 +33,7 @@ class App {
     this.itemsTotal = 0;
 
     this.storyConfig = { chapter: 1, level: 1, size: 6, itemCount: 1, seed: '1266974_ch1_lvl1' };
-    this.customConfig = { shape: 'square', angle: '90', style: 'balanced', size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', angle: '90', style: 'balanced', challenge: 50, loops: false, fog: false, fogTrace: 'none', size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initProfileManager();
@@ -84,7 +85,12 @@ class App {
       (cfg) => {
         this.customConfig = cfg;
         this.renderer.setAngleStyle(cfg.angle);
-        if (this.mode === 'custom') this.startNewMaze();
+        this.renderer.setFog(Boolean(cfg.fog));
+        this.renderer.setFogTraceMode(cfg.fogTrace || 'none');
+        if (this.mode === 'custom') {
+          if (cfg.visualOnly) this.render();
+          else this.startNewMaze();
+        }
       },
       () => this.startNewMaze(),
       () => this.resetMaze()
@@ -114,6 +120,7 @@ class App {
       panelCustom.classList.remove('hidden');
       panelStory.classList.add('hidden');
       document.getElementById('hudItemsContainer').style.display = 'none';
+      this.renderer.setFog(Boolean(this.customConfig.fog));
       this.startNewMaze();
     });
 
@@ -124,6 +131,7 @@ class App {
       panelStory.classList.remove('hidden');
       panelCustom.classList.add('hidden');
       document.getElementById('hudItemsContainer').style.display = 'block';
+      this.renderer.setFog(false);
       this.startNewMaze();
     });
 
@@ -176,6 +184,8 @@ class App {
     let items = 0;
     let seed = '1266974';
     let style = 'balanced';
+    let challenge = 50;
+    let loops = false;
 
     if (this.mode === 'custom') {
       shape = this.customConfig.shape;
@@ -183,19 +193,25 @@ class App {
       items = 0;
       seed = this.customConfig.seed;
       style = this.customConfig.style || 'balanced';
+      challenge = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+      loops = Boolean(this.customConfig.loops);
     } else {
       shape = 'square';
       size = this.storyConfig.size;
       items = this.storyConfig.itemCount;
       seed = this.storyConfig.seed;
       style = 'balanced';
+      challenge = Math.min(85, 10 + (this.storyConfig.level - 1) * 8);
+      loops = false;
     }
 
+    this.activeMazeHasLoops = loops;
     this.grid = new Grid(shape, size);
-    MazeGenerator.generate(this.grid, items, seed, style);
+    MazeGenerator.generate(this.grid, items, seed, style, challenge, loops);
 
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
+    this.visitedSegments = [];
     this.stopPlayerAnimation();
     this.moves = 0;
     this.resets = 0;
@@ -223,6 +239,7 @@ class App {
     sound.playReset();
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
+    this.visitedSegments = [];
     this.stopPlayerAnimation();
     this.moves = 0;
     this.resets++;
@@ -479,13 +496,22 @@ class App {
       this.visualPlayerPos = this.renderer.getCellScreenPos(prevCell, this.grid);
     }
 
+    if (prevCell && prevCell !== cell) {
+      this.visitedSegments.push({ from: prevCell, to: cell });
+    }
+
     const isBacktrack = (this.pathHistory.length >= 2 && cell === this.pathHistory[this.pathHistory.length - 2]);
+    const loopIdx = (!isBacktrack && this.activeMazeHasLoops) ? this.pathHistory.indexOf(cell) : -1;
     this.playerCell = cell;
 
-    // Immediate backtrack check: pop last cell if returning to immediate previous cell
+    // Immediate backtrack or closed loop cleanup
     if (isBacktrack) {
       this.pathHistory.pop();
       // Drop any pending forward waypoints so backtrack glides cleanly without detouring
+      this.visualWaypoints = [cell];
+    } else if (loopIdx !== -1) {
+      // Player walked full circle around a loop back onto their own trail: trim the redundant loop
+      this.pathHistory = this.pathHistory.slice(0, loopIdx + 1);
       this.visualWaypoints = [cell];
     } else if (this.pathHistory[this.pathHistory.length - 1] !== cell) {
       this.pathHistory.push(cell);
@@ -668,7 +694,7 @@ class App {
 
   render() {
     if (this.renderer && this.grid) {
-      this.renderer.render(this.grid, this.playerCell, this.pathHistory, this.visualPlayerPos);
+      this.renderer.render(this.grid, this.playerCell, this.pathHistory, this.visualPlayerPos, this.visitedSegments);
     }
   }
 }

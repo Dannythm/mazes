@@ -281,6 +281,115 @@ html, body {
   font-weight: 700;
 }
 
+.control-label-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.loops-toggle {
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+.loops-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.loops-toggle-pill {
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 2px solid #dfe6e9;
+  background: #fff;
+  color: #636e72;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.loops-toggle input:checked + .loops-toggle-pill {
+  border-color: var(--primary-color);
+  background: var(--primary-color);
+  color: #fff;
+  box-shadow: var(--shadow-sm);
+}
+
+.modifier-toggles {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.modifier-toggles .loops-toggle {
+  flex: 1;
+}
+
+.modifier-toggles .loops-toggle-pill {
+  width: 100%;
+  text-align: center;
+  padding: 5px 10px;
+}
+
+.fog-trace-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.fog-trace-row.hidden {
+  display: none;
+}
+
+.fog-trace-label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.fog-trace-group {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+}
+
+.fog-trace-btn {
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 2px solid #dfe6e9;
+  background: #fff;
+  color: #636e72;
+  font-family: var(--font-family);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.fog-trace-btn.active {
+  border-color: var(--primary-color);
+  background: var(--primary-color);
+  color: #fff;
+}
+
+#challengeValue {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--primary-color);
+  white-space: nowrap;
+}
+
 .btn-group {
   display: flex;
   flex-wrap: wrap;

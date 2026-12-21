@@ -369,8 +369,21 @@ export class Grid {
     this.endCell = cellMap.get(`0,${radius}`) || this.cells[this.cells.length - 1];
   }
 
-  randomizeStartAndGoal(rng) {
+  randomizeStartAndGoal(rng, challenge = 50) {
     if (!this.cells || this.cells.length < 2) return;
+
+    // Accept both numeric slider (0..100) and legacy string presets
+    const normalizeChallenge = (val) => {
+      if (typeof val === 'number' && !Number.isNaN(val)) {
+        return Math.min(100, Math.max(0, val));
+      }
+      const map = { easy: 15, normal: 50, hard: 78, tricky: 95 };
+      return map[val] ?? 50;
+    };
+
+    const chal = normalizeChallenge(challenge);
+    const x = chal / 100;
+    const exp = Math.pow(x, 1.85); // Exponential difficulty curve: gentle for kids, fierce at top end
 
     const randFloat = () => (rng && typeof rng.nextFloat === 'function' ? rng.nextFloat() : Math.random());
     const pickRandom = (arr) => arr[Math.floor(randFloat() * arr.length)];
@@ -427,13 +440,23 @@ export class Grid {
 
     if (diameter <= 0) return;
 
-    // 2. Compute exact eccentricity of every cell in the tree: ecc(c) = max(dist(c, u), dist(c, v))
+    // 2. Compute exact eccentricity of every cell: ecc(c) = max(dist(c, u), dist(c, v))
     const fromV = bfsMetrics(v);
-    const minDist = Math.max(Math.min(diameter, 4), Math.floor(diameter * 0.62));
 
-    // Any cell whose farthest reachable cell is >= minDist is eligible to be Start
-    // (covers interior rooms, corridors, edges, corners, and adjacent-across-wall traps)
-    let startCandidates = [];
+    // True exponential distance curve:
+    // 0..30% (Kids): 22%..31% of diameter (short, clear paths)
+    // 50% (Normal): 43%..67% of diameter
+    // 75% (Hard): 66%..90% of diameter
+    // 90..100% (Nightmare): 82%..100% of diameter (long, winding full-board span)
+    const minRatio = 0.22 + 0.72 * Math.pow(x, 1.75);
+    const maxRatio = chal < 75 ? Math.min(1.0, minRatio + 0.22) : 1.0;
+
+    const minDist = Math.max(Math.min(diameter, 3), Math.floor(diameter * minRatio));
+    const maxDist = maxRatio < 1.0
+      ? Math.max(minDist + 2, Math.floor(diameter * maxRatio))
+      : Infinity;
+
+    const startCandidates = [];
     for (let i = 0; i < this.cells.length; i++) {
       const c = this.cells[i];
       const dU = fromU.distMap.get(c);
@@ -450,35 +473,106 @@ export class Grid {
       return;
     }
 
-    let chosenStart = pickRandom(startCandidates);
+    // At high challenge (>=75), test several high-eccentricity starts and pick the most deceptive pair
+    const startTrials = chal >= 85 ? 5 : (chal >= 70 ? 3 : 1);
+    const preferLowForks = chal < 32;
+    const forkRatio = Math.min(0.92, 0.35 + 0.57 * exp);
+    const useGoalTraps = chal >= 60;
 
-    // 3. From chosenStart, gather all reachable goal cells with path length >= minDist
-    const fromStart = bfsMetrics(chosenStart);
-    let goalCandidates = [];
-    let maxForks = 0;
+    let bestPair = null;
+    let bestPairScore = -Infinity;
 
-    for (let [cell, dist] of fromStart.distMap.entries()) {
-      if (cell !== chosenStart && dist >= minDist) {
-        const forks = fromStart.forkMap.get(cell) || 0;
-        if (forks > maxForks) maxForks = forks;
-        goalCandidates.push({ cell, dist, forks });
+    for (let trial = 0; trial < startTrials; trial++) {
+      const candidateStart = (trial === 0 && chal >= 90)
+        ? (randFloat() < 0.5 ? u : v)
+        : pickRandom(startCandidates);
+
+      const fromStart = bfsMetrics(candidateStart);
+      let goalCandidates = [];
+      let maxForks = 0;
+      let minForksSeen = Infinity;
+
+      for (let [cell, dist] of fromStart.distMap.entries()) {
+        if (cell !== candidateStart && dist >= minDist && dist <= maxDist) {
+          const forks = fromStart.forkMap.get(cell) || 0;
+          if (forks > maxForks) maxForks = forks;
+          if (forks < minForksSeen) minForksSeen = forks;
+          goalCandidates.push({ cell, dist, forks });
+        }
+      }
+
+      if (goalCandidates.length === 0) {
+        for (let [cell, dist] of fromStart.distMap.entries()) {
+          if (cell !== candidateStart && dist >= minDist) {
+            const forks = fromStart.forkMap.get(cell) || 0;
+            if (forks > maxForks) maxForks = forks;
+            if (forks < minForksSeen) minForksSeen = forks;
+            goalCandidates.push({ cell, dist, forks });
+          }
+        }
+      }
+
+      if (goalCandidates.length === 0) continue;
+
+      let pool;
+      if (preferLowForks) {
+        const ceiling = minForksSeen + Math.ceil((maxForks - minForksSeen) * (0.25 + x));
+        pool = goalCandidates.filter(g => g.forks <= ceiling);
+      } else {
+        const minForks = Math.floor(maxForks * forkRatio);
+        pool = goalCandidates.filter(g => g.forks >= minForks);
+      }
+      if (pool.length === 0) pool = goalCandidates;
+
+      let pickedGoal;
+      let pairScore = 0;
+
+      if (useGoalTraps) {
+        const scored = pool.map(g => {
+          let trapBonus = 0;
+          for (let [dir, nb] of g.cell.neighbors.entries()) {
+            if (nb && g.cell.walls.get(dir) !== false) {
+              const nbDist = fromStart.distMap.get(nb);
+              if (nbDist !== undefined) {
+                const diff = Math.abs(g.dist - nbDist);
+                if (diff >= Math.max(6, Math.floor(diameter * 0.28))) {
+                  trapBonus += 1 + diff / Math.max(1, diameter);
+                }
+              }
+            }
+          }
+          const sc = g.dist * (0.7 + 0.5 * exp) + g.forks * (2.5 + 2.0 * exp) + trapBonus * (12 + 16 * exp);
+          return { ...g, sc };
+        }).sort((a, b) => b.sc - a.sc);
+
+        const topSlice = chal >= 90
+          ? Math.max(1, Math.min(3, Math.ceil(scored.length * 0.1)))
+          : Math.max(2, Math.min(8, Math.ceil(scored.length * 0.25)));
+        const chosen = pickRandom(scored.slice(0, topSlice));
+        pickedGoal = chosen.cell;
+        pairScore = chosen.sc;
+      } else {
+        const chosen = pickRandom(pool);
+        pickedGoal = chosen.cell;
+        pairScore = chosen.dist + chosen.forks;
+      }
+
+      if (pairScore > bestPairScore) {
+        bestPairScore = pairScore;
+        bestPair = { start: candidateStart, end: pickedGoal };
       }
     }
 
-    if (goalCandidates.length === 0) {
-      this.startCell = chosenStart;
-      this.endCell = fromStart.farthestCell;
+    if (!bestPair) {
+      this.startCell = u;
+      this.endCell = v;
       return;
     }
 
-    // 4. Filter to complex/confusing paths with ample branching junctions
-    const minForks = Math.floor(maxForks * 0.6);
-    const complexGoals = goalCandidates.filter(g => g.forks >= minForks);
-    const finalPool = complexGoals.length > 0 ? complexGoals : goalCandidates;
+    let chosenStart = bestPair.start;
+    let chosenEnd = bestPair.end;
 
-    let chosenEnd = pickRandom(finalPool).cell;
-
-    // 5. Randomly flip Start <-> Goal so neither endpoint has directional bias
+    // Randomly flip Start <-> Goal so neither endpoint has directional bias
     if (randFloat() < 0.5) {
       const tmp = chosenStart;
       chosenStart = chosenEnd;
