@@ -3126,7 +3126,7 @@ export class Renderer2D {
       chalNum = Math.min(100, Math.max(0, challenge));
     } else {
       const legacy = { easy: 15, normal: 50, hard: 78, tricky: 95 };
-      chalNum = legacy[challenge] ?? 50;
+      chalNum = legacy[challenge] !== undefined ? legacy[challenge] : 50;
     }
 
     // Exponential difficulty curve: gentle in kid zone (0..35%), ramps sharply toward 70..100%

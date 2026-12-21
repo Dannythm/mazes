@@ -13,23 +13,23 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=1.0.2">
-  <link rel="stylesheet" href="css/theme.css?v=1.0.2">
+  <link rel="stylesheet" href="css/style.css?v=2.0.0">
+  <link rel="stylesheet" href="css/theme.css?v=2.0.0">
 </head>
 <body class="theme-magic">
 
   <!-- Main Menu Welcome Screen -->
-  <div id="mainMenu" class="main-menu-overlay">
+  <div id="mainMenu" class="main-menu-overlay is-loading">
     <div class="menu-card">
       <h1 class="menu-title">🧩 Kid Maze Explorer 🧩</h1>
-      <p class="menu-subtitle">Pick your explorer to start playing!</p>
+      <p class="menu-subtitle" id="menuSubtitle">Loading explorers...</p>
 
       <div class="menu-profiles-list" id="menuProfilesList">
         <!-- Rendered dynamically -->
       </div>
 
-      <div class="menu-actions">
-        <button id="btnMenuNewProfile" class="btn btn-success btn-large">➕ New Player</button>
+      <div class="menu-actions hidden" id="menuActions">
+        <button type="button" id="btnMenuNewProfile" class="btn btn-success btn-large">➕ New Player</button>
       </div>
     </div>
   </div>
@@ -255,15 +255,15 @@
     <div id="profileModal" class="modal hidden">
       <div class="modal-content">
         <div class="modal-header">
-          <h2>Player Profiles 👥</h2>
-          <button class="btn-close" id="btnCloseProfileModal">✖</button>
+          <h2 id="profileModalTitle">Player Profiles 👥</h2>
+          <button type="button" class="btn-close" id="btnCloseProfileModal">✖</button>
         </div>
 
         <div class="profiles-list" id="profilesList">
           <!-- Rendered dynamically -->
         </div>
 
-        <div class="create-profile-box">
+        <div class="create-profile-box" id="createProfileBox">
           <h3>Create New Explorer ✨</h3>
           <div class="form-row">
             <input type="text" id="newProfileName" placeholder="Enter Name / Nick..." maxlength="16">
@@ -357,7 +357,30 @@
 
   </div>
 
+  <!-- Lightweight diagnostic banner (stays invisible unless an uncaught JS error occurs on a device without DevTools) -->
+  <script>
+    (function () {
+      function showErr(msg) {
+        var el = document.getElementById('jsDiagBanner');
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'jsDiagBanner';
+          el.style.cssText = 'position:fixed;bottom:8px;left:8px;right:8px;z-index:99999;background:#d63031;color:#fff;padding:10px 14px;border-radius:10px;font:700 13px/1.35 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+          document.body.appendChild(el);
+        }
+        el.textContent = '⚠️ App error: ' + msg;
+      }
+      window.addEventListener('error', function (e) {
+        showErr((e && e.message) ? e.message : String(e));
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e && e.reason;
+        showErr(r && r.message ? r.message : String(r));
+      });
+    })();
+  </script>
+
   <!-- JavaScript Modules -->
-  <script type="module" src="js/main.js?v=1.0.2"></script>
+  <script type="module" src="js/main.js?v=2.0.0"></script>
 </body>
 </html>

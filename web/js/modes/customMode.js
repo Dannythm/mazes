@@ -1,4 +1,4 @@
-import { Renderer2D } from '../engine/renderer2d.js';
+import { Renderer2D } from '../engine/renderer2d.js?v=2.0.0';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -157,7 +157,7 @@ export class CustomMode {
         this.fog = Boolean(e.target.checked);
         syncFogTraceUI();
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 
@@ -179,7 +179,7 @@ export class CustomMode {
       shiftingToggle.addEventListener('change', (e) => {
         this.shifting = Boolean(e.target.checked);
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 
@@ -190,7 +190,7 @@ export class CustomMode {
       catMouseToggle.addEventListener('change', (e) => {
         this.catMouse = Boolean(e.target.checked);
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 
@@ -201,7 +201,7 @@ export class CustomMode {
       snakeToggle.addEventListener('change', (e) => {
         this.snake = Boolean(e.target.checked);
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 
@@ -264,7 +264,7 @@ export class CustomMode {
         }
         syncExclusiveModifiers();
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 
@@ -287,7 +287,7 @@ export class CustomMode {
         if (this.slitherWalls) this.sliding = false;
         syncExclusiveModifiers();
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 
@@ -299,7 +299,7 @@ export class CustomMode {
         if (this.turnstiles) this.sliding = false;
         syncExclusiveModifiers();
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
     syncExclusiveModifiers();
@@ -311,7 +311,7 @@ export class CustomMode {
       rotatingToggle.addEventListener('change', (e) => {
         this.rotating = Boolean(e.target.checked);
         this.updateDifficulty();
-        this.triggerChange({ visualOnly: true });
+        this.triggerChange();
       });
     }
 

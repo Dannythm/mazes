@@ -1,4 +1,4 @@
-import { APIClient } from './api.js';
+import { APIClient } from './api.js?v=2.0.0';
 
 export class ProfileManager {
   constructor(onProfileChanged, onOpenMainMenu) {
@@ -6,6 +6,7 @@ export class ProfileManager {
     this.onOpenMainMenu = onOpenMainMenu;
     this.profiles = [];
     this.activeProfile = null;
+    this._openedCreateFromMenu = false;
 
     this.initUI();
   }
@@ -25,9 +26,15 @@ export class ProfileManager {
       this.profiles = [this.activeProfile];
     }
 
+    this.updateHeader();
     this.renderProfilesList();
     this.renderMainMenuProfiles();
-    this.updateHeader();
+    const menuEl = document.getElementById('mainMenu');
+    const subEl = document.getElementById('menuSubtitle');
+    const actEl = document.getElementById('menuActions');
+    if (subEl) subEl.textContent = 'Pick your explorer to start playing!';
+    if (actEl) actEl.classList.remove('hidden');
+    if (menuEl) menuEl.classList.remove('is-loading');
     if (this.onProfileChanged) this.onProfileChanged(this.activeProfile);
   }
 
@@ -61,8 +68,9 @@ export class ProfileManager {
     });
 
     document.getElementById('btnMenuNewProfile').addEventListener('click', () => {
+      this._openedCreateFromMenu = true;
       document.getElementById('mainMenu').classList.add('hidden');
-      this.openModal();
+      this.openModal(true);
     });
 
     // New Avatar selector
@@ -89,13 +97,34 @@ export class ProfileManager {
     this.saveEditBtn.addEventListener('click', () => this.handleSaveEdit());
   }
 
-  openModal() {
-    this.renderProfilesList();
+  openModal(createOnly = false) {
+    const listEl = document.getElementById('profilesList');
+    const titleEl = document.getElementById('profileModalTitle');
+    const createBox = document.getElementById('createProfileBox');
+    if (createOnly) {
+      if (listEl) listEl.classList.add('hidden');
+      if (createBox) createBox.classList.add('solo');
+      if (titleEl) titleEl.textContent = 'Create New Explorer ✨';
+    } else {
+      this._openedCreateFromMenu = false;
+      this.renderProfilesList();
+      if (listEl) listEl.classList.remove('hidden');
+      if (createBox) createBox.classList.remove('solo');
+      if (titleEl) titleEl.textContent = 'Player Profiles 👥';
+    }
     this.modalEl.classList.remove('hidden');
+    if (createOnly && this.nameInput) {
+      setTimeout(() => this.nameInput.focus(), 50);
+    }
   }
 
-  closeModal() {
+  closeModal(createdProfile = false) {
     this.modalEl.classList.add('hidden');
+    if (this._openedCreateFromMenu && !createdProfile) {
+      const menuEl = document.getElementById('mainMenu');
+      if (menuEl) menuEl.classList.remove('hidden');
+    }
+    this._openedCreateFromMenu = false;
   }
 
   openEditModal() {
@@ -171,7 +200,7 @@ export class ProfileManager {
     this.renderProfilesList();
     this.renderMainMenuProfiles();
     this.updateHeader();
-    this.closeModal();
+    this.closeModal(true);
     if (this.onProfileChanged) this.onProfileChanged(this.activeProfile);
   }
 
@@ -187,9 +216,10 @@ export class ProfileManager {
 
     this.profiles.forEach(p => {
       const card = document.createElement('div');
-      card.className = `profile-card ${p.id === this.activeProfile?.id ? 'active' : ''}`;
+      const isAct = Boolean(this.activeProfile && p.id === this.activeProfile.id);
+      card.className = `profile-card ${isAct ? 'active' : ''}`;
       
-      const totalStars = p.story_progress?.total_stars || 0;
+      const totalStars = (p.story_progress && p.story_progress.total_stars) ? p.story_progress.total_stars : 0;
       const solved = p.total_solved || 0;
 
       card.innerHTML = `
@@ -200,7 +230,7 @@ export class ProfileManager {
             <div class="profile-card-stats">⭐ ${totalStars} Stars | 🧩 ${solved} Solved</div>
           </div>
         </div>
-        <button class="btn btn-secondary btn-sm">Select</button>
+        <button type="button" class="btn btn-secondary btn-sm">Select</button>
       `;
 
       card.addEventListener('click', () => {
@@ -228,8 +258,10 @@ export class ProfileManager {
     this.profiles.forEach(p => {
       const item = document.createElement('div');
       item.className = 'menu-profile-item';
+      item.setAttribute('role', 'button');
+      item.setAttribute('tabindex', '0');
 
-      const totalStars = p.story_progress?.total_stars || 0;
+      const totalStars = (p.story_progress && p.story_progress.total_stars) ? p.story_progress.total_stars : 0;
       const solved = p.total_solved || 0;
 
       item.innerHTML = `
@@ -240,15 +272,21 @@ export class ProfileManager {
             <div class="menu-profile-stats">⭐ ${totalStars} Stars | 🧩 ${solved} Solved</div>
           </div>
         </div>
-        <button class="btn btn-primary">Play ▶️</button>
+        <button type="button" class="btn btn-primary">Play ▶️</button>
       `;
 
-      item.addEventListener('click', () => {
+      const selectProfile = (e) => {
+        if (e) e.stopPropagation();
         this.activeProfile = p;
-        document.getElementById('mainMenu').classList.add('hidden');
+        const menuEl = document.getElementById('mainMenu');
+        if (menuEl) menuEl.classList.add('hidden');
         this.updateHeader();
         if (this.onProfileChanged) this.onProfileChanged(this.activeProfile);
-      });
+      };
+
+      item.addEventListener('click', selectProfile);
+      const playBtn = item.querySelector('button');
+      if (playBtn) playBtn.addEventListener('click', selectProfile);
 
       container.appendChild(item);
     });
@@ -264,7 +302,8 @@ export class ProfileManager {
 
     document.getElementById('headerAvatar').textContent = avatarIcons[this.activeProfile.avatar] || '🦄';
     document.getElementById('headerName').textContent = this.activeProfile.name;
-    document.getElementById('headerStars').textContent = this.activeProfile.story_progress?.total_stars || 0;
+    const starCount = (this.activeProfile.story_progress && this.activeProfile.story_progress.total_stars) ? this.activeProfile.story_progress.total_stars : 0;
+    document.getElementById('headerStars').textContent = starCount;
 
     document.body.className = `theme-${this.activeProfile.theme || 'magic'}`;
   }

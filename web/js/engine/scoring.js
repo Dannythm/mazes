@@ -1,4 +1,4 @@
-import { Renderer2D } from './renderer2d.js';
+import { Renderer2D } from './renderer2d.js?v=2.0.0';
 
 // Abramowitz & Stegun 7.1.26 rational approximation for standard normal CDF Phi(z) (max error < 1.5e-7)
 function normalCDF(z) {
@@ -47,7 +47,8 @@ export function analyzeMazeBaseline(grid) {
       }
     }
   }
-  const directSteps = Math.max(1, directDist.get(grid.endCell) ?? 1);
+  const endDirect = directDist.get(grid.endCell);
+  const directSteps = Math.max(1, endDirect !== undefined ? endDirect : 1);
 
   const parent = new Map([[grid.startCell, null]]);
   const parentDir = new Map([[grid.startCell, null]]);

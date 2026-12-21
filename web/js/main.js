@@ -1,13 +1,13 @@
-import { Grid } from './engine/grid.js';
-import { MazeGenerator } from './engine/generator.js';
-import { Renderer2D } from './engine/renderer2d.js';
-import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js';
-import { InputHandler } from './input.js';
-import { sound } from './audio.js';
-import { ProfileManager } from './profiles.js';
-import { CustomMode } from './modes/customMode.js';
-import { StoryMode } from './modes/storyMode.js';
-import { APIClient } from './api.js';
+import { Grid } from './engine/grid.js?v=2.0.0';
+import { MazeGenerator } from './engine/generator.js?v=2.0.0';
+import { Renderer2D } from './engine/renderer2d.js?v=2.0.0';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.0';
+import { InputHandler } from './input.js?v=2.0.0';
+import { sound } from './audio.js?v=2.0.0';
+import { ProfileManager } from './profiles.js?v=2.0.0';
+import { CustomMode } from './modes/customMode.js?v=2.0.0';
+import { StoryMode } from './modes/storyMode.js?v=2.0.0';
+import { APIClient } from './api.js?v=2.0.0';
 
 class App {
   constructor() {
@@ -61,8 +61,8 @@ class App {
     this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slitherWalls: false, turnstiles: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
 
     this.initCanvas();
-    this.initProfileManager();
     this.initModes();
+    this.initProfileManager();
     this.initNavigation();
     this.initVictoryModal();
     this.initGameOverModal();
@@ -94,7 +94,7 @@ class App {
         if (p) {
           this.renderer.setTheme(p.theme || 'magic');
           this.renderer.setAvatar(p.avatar || 'unicorn');
-          this.storyMode.setProfile(p);
+          if (this.storyMode) this.storyMode.setProfile(p);
         }
         this.render();
       },
@@ -116,7 +116,8 @@ class App {
         this.renderer.setFog(Boolean(cfg.fog));
         this.renderer.setFogTraceMode(cfg.fogTrace || 'none');
         this.renderer.setCatMouse(Boolean(cfg.catMouse));
-        this.renderer.setSnake(Boolean(cfg.snake), (cfg.challenge ?? 50) >= 50);
+        const cfgChal = typeof cfg.challenge === 'number' ? cfg.challenge : 50;
+        this.renderer.setSnake(Boolean(cfg.snake), cfgChal >= 50);
         this.renderer.setShifting(Boolean(cfg.shifting));
         this.renderer.setSliding(Boolean(cfg.sliding));
         this.renderer.setSlitherWalls(Boolean(cfg.slitherWalls));
@@ -197,7 +198,8 @@ class App {
       document.getElementById('hudItemsContainer').style.display = 'none';
       this.renderer.setFog(Boolean(this.customConfig.fog));
       this.renderer.setCatMouse(Boolean(this.customConfig.catMouse));
-      this.renderer.setSnake(Boolean(this.customConfig.snake), (this.customConfig.challenge ?? 50) >= 50);
+      const curChal = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
+      this.renderer.setSnake(Boolean(this.customConfig.snake), curChal >= 50);
       this.renderer.setShifting(Boolean(this.customConfig.shifting));
       this.renderer.setSliding(Boolean(this.customConfig.sliding));
       this.renderer.setSlitherWalls(Boolean(this.customConfig.slitherWalls));
@@ -288,6 +290,8 @@ class App {
     let loops = false;
     let weave = false;
 
+    let modeOptions = null;
+
     if (this.mode === 'custom') {
       shape = this.customConfig.shape;
       mesh = this.customConfig.mesh || 'auto';
@@ -298,7 +302,27 @@ class App {
       challenge = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
       loops = Boolean(this.customConfig.loops);
       weave = Boolean(this.customConfig.weave);
+      modeOptions = {
+        fog: Boolean(this.customConfig.fog),
+        shifting: Boolean(this.customConfig.shifting),
+        catMouse: Boolean(this.customConfig.catMouse),
+        snake: Boolean(this.customConfig.snake),
+        sliding: Boolean(this.customConfig.sliding),
+        slitherWalls: Boolean(this.customConfig.slitherWalls),
+        turnstiles: Boolean(this.customConfig.turnstiles),
+        rotating: Boolean(this.customConfig.rotating)
+      };
       this.renderer.setWallStyle(this.customConfig.wallStyle || 'crisp');
+      this.renderer.setFog(modeOptions.fog);
+      this.renderer.setFogTraceMode(this.customConfig.fogTrace || 'none');
+      this.renderer.setCatMouse(modeOptions.catMouse);
+      this.renderer.setSnake(modeOptions.snake, challenge >= 50);
+      this.renderer.setShifting(modeOptions.shifting);
+      this.renderer.setSliding(modeOptions.sliding);
+      this.renderer.setSlitherWalls(modeOptions.slitherWalls);
+      this.renderer.setTurnstiles(modeOptions.turnstiles);
+      this.renderer.setPaintSwirl(Boolean(this.customConfig.paintSwirl));
+      this.renderer.setRotating(modeOptions.rotating);
     } else {
       shape = 'square';
       mesh = 'auto';
@@ -314,7 +338,7 @@ class App {
 
     this.activeMazeHasLoops = loops;
     this.grid = new Grid(shape, size, mesh);
-    MazeGenerator.generate(this.grid, items, seed, style, challenge, loops, weave);
+    MazeGenerator.generate(this.grid, items, seed, style, challenge, loops, weave, modeOptions);
     this.mazeBaseline = analyzeMazeBaseline(this.grid);
     this.mouseEscapeSteps = 0;
     this.snakeRespawns = 0;
@@ -340,7 +364,7 @@ class App {
     this.fluidLaneTick = 0;
     if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
       this.grid.initSlidingLanes(this.customConfig.challenge);
-    } else if (this.mode === 'custom' && this.customConfig.turnstiles && this.grid) {
+    } else if (this.mode === 'custom' && this.customConfig.turnstiles && this.grid && (!this.grid.turnstiles || this.grid.turnstiles.length === 0)) {
       this.grid.initTurnstiles(this.customConfig.challenge);
     }
     this.stopDynamicModes();

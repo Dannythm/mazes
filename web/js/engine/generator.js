@@ -60,11 +60,29 @@ export class MazeGenerator {
       return Math.min(100, Math.max(0, Math.round(challenge)));
     }
     const map = { easy: 15, normal: 50, hard: 78, tricky: 95 };
-    return map[challenge] ?? 50;
+    return map[challenge] !== undefined ? map[challenge] : 50;
   }
 
-  static generate(grid, itemCount = 0, seed = '1266974', style = 'balanced', challenge = 50, loops = false, weave = false) {
+  static buildModeSignature(modeOptions) {
+    if (!modeOptions) return '';
+    const keys = [];
+    if (modeOptions.fog) keys.push('fg');
+    if (modeOptions.shifting) keys.push('sh');
+    if (modeOptions.catMouse) keys.push('cm');
+    if (modeOptions.snake) keys.push('sn');
+    if (modeOptions.sliding) keys.push('sl');
+    if (modeOptions.slitherWalls) keys.push('sw');
+    if (modeOptions.turnstiles) keys.push('ts');
+    if (modeOptions.rotating) keys.push('rt');
+    return keys.join('_');
+  }
+
+  static generate(grid, itemCount = 0, seed = '1266974', style = 'balanced', challenge = 50, loops = false, weave = false, modeOptions = null) {
     if (!grid || !grid.cells || grid.cells.length === 0) return;
+
+    const mods = modeOptions || {};
+    const modeSig = MazeGenerator.buildModeSignature(mods);
+    const effectiveSeed = modeSig ? `${seed}_m_${modeSig}` : seed;
 
     const chal = MazeGenerator.normalizeChallenge(challenge);
     const x = chal / 100;
@@ -73,17 +91,20 @@ export class MazeGenerator {
     const largeGrid = grid.cells.length > 1500;
     const maxCandidates = largeGrid ? 6 : 18;
     // Exponential candidate count: 1 (0..38%), 2 (50%), 5 (70%), 10 (85%), 18 (100%)
-    // When Weave is active at >= 35%, test at least 3 candidates so bridges actively shape the solution!
+    // When Weave or structural gameplay modes are active, test at least 3 candidates so the
+    // generated maze genuinely exploits the selected mode's capabilities!
     const baseCandidates = chal < 40
       ? 1
       : Math.min(maxCandidates, Math.max(2, Math.round(1 + exp * (maxCandidates - 1))));
-    const candidateCount = (weave && chal >= 35)
+    const structuralModes = Boolean(weave || mods.turnstiles || mods.sliding || mods.fog || mods.catMouse || mods.snake || mods.shifting || mods.slitherWalls || mods.rotating);
+    const candidateCount = (structuralModes && (chal >= 25 || mods.turnstiles || mods.sliding))
       ? Math.min(maxCandidates, Math.max(3, baseCandidates))
       : baseCandidates;
 
     // Blend growing-tree long-corridor candidates with Wilson candidates (capped at 25% so
-    // high-challenge mazes retain huge full-board diameters alongside Wilson's visual entropy)
-    const wilsonShare = (chal >= 70 && style !== 'winding')
+    // high-challenge mazes retain huge full-board diameters alongside Wilson's visual entropy).
+    // Skip Wilson when Sliding lane structure is active so lanes keep clean flow!
+    const wilsonShare = (chal >= 70 && style !== 'winding' && !mods.sliding)
       ? Math.min(0.25, Math.pow((chal - 65) / 35, 1.4) * 0.25)
       : 0;
 
@@ -98,35 +119,34 @@ export class MazeGenerator {
       if (weave && typeof grid.restoreBaseTopology === 'function') {
         grid.restoreBaseTopology();
       }
-      const attemptSeed = attempt === 0 ? seed : `${seed}_ch_${chal}_${attempt}`;
+      const attemptSeed = attempt === 0 ? effectiveSeed : `${effectiveSeed}_ch_${chal}_${attempt}`;
       const rng = new SeededRandom(attemptSeed);
 
       // When Weave is enabled, carve tunnels LIVE during Growing Tree generation so the
       // entire maze grows organically as a braided 3D non-planar labyrinth at the selected size!
-      // (Mix slightly varied Growing Tree parameters across candidates for rich diversity.)
       if (weave) {
         grid.startCell = null;
         grid.endCell = null;
-        const liveBridges = MazeGenerator.carveSpanningTree(grid, rng, style, chal, true);
+        const liveBridges = MazeGenerator.carveSpanningTree(grid, rng, style, chal, true, mods);
         if (liveBridges < 2) {
           const weaveRng = new SeededRandom(`${attemptSeed}_weave_topup_${chal}`);
           grid.applyWeaveBridges(weaveRng, chal);
         }
       } else {
-        // Mix Wilson's Uniform Spanning Tree candidates with long-branch Growing Tree candidates
+        // Mix Wilson's Uniform Spanning Tree candidates with mode-aware Growing Tree candidates
         const useWilson = candidateCount > 1 && wilsonShare > 0 && ((attempt + 0.5) / candidateCount) <= wilsonShare;
         if (useWilson) {
           MazeGenerator.carveWilsonUniformTree(grid, rng);
         } else {
-          MazeGenerator.carveSpanningTree(grid, rng, style, chal, false);
+          MazeGenerator.carveSpanningTree(grid, rng, style, chal, false, mods);
         }
       }
 
-      grid.randomizeStartAndGoal(rng, chal);
+      grid.randomizeStartAndGoal(rng, chal, mods);
 
       if (candidateCount === 1) break;
 
-      const score = MazeGenerator.evaluateCognitiveDifficulty(grid, chal);
+      const score = MazeGenerator.evaluateCognitiveDifficulty(grid, chal, mods);
       if (score > bestScore) {
         bestScore = score;
         bestSnapshot = MazeGenerator.snapshotGrid(grid);
@@ -137,11 +157,23 @@ export class MazeGenerator {
       MazeGenerator.restoreSnapshot(grid, bestSnapshot);
     }
 
-    const postRng = new SeededRandom(`${seed}_post_${style}_${chal}`);
+    const postRng = new SeededRandom(`${effectiveSeed}_post_${style}_${chal}`);
 
     // Optional strategic long-cycle braiding (Loops toggle)
     if (loops) {
       MazeGenerator.applyStrategicLoops(grid, postRng, chal);
+    } else if ((mods.catMouse || mods.snake) && !mods.sliding) {
+      // Tactical chase loops for Cat & Mouse / Snake so chases involve cutting off & juking
+      // rather than trivial dead-end traps, while keeping Start->Goal depth intact!
+      MazeGenerator.applyChaseLoops(grid, postRng, chal, mods);
+    }
+
+    // Initialize structural dynamic-wall state directly as part of maze generation
+    if (mods.turnstiles && !mods.sliding && typeof grid.initTurnstiles === 'function') {
+      grid.initTurnstiles(chal);
+    }
+    if (mods.slitherWalls && !mods.sliding && typeof grid.initLivingWallSnakes === 'function') {
+      grid.initLivingWallSnakes();
     }
 
     // Place collectible items spread across distinct side branches / dead-end alcoves
@@ -226,7 +258,8 @@ export class MazeGenerator {
     }
   }
 
-  static carveSpanningTree(grid, rng, style = 'balanced', chal = 50, weave = false) {
+  static carveSpanningTree(grid, rng, style = 'balanced', chal = 50, weave = false, modeOptions = null) {
+    const mods = modeOptions || {};
     const styleMap = GENERATION_PROFILES[style] || GENERATION_PROFILES.balanced;
     const baseProfile = styleMap[grid.shape] || styleMap.square;
     const isPolar = (grid.meshType === 'polar_circle' || grid.meshType === 'polar_star');
@@ -239,6 +272,22 @@ export class MazeGenerator {
     if (highFactor > 0) {
       newestProb = Math.min(0.90, Math.max(0.68, baseProfile.newestProb + (0.86 - baseProfile.newestProb) * 0.65 * highFactor));
       midPickProb = (1 - newestProb) * (0.50 + 0.40 * highFactor);
+    }
+
+    // Mode-aware carving personality tuning:
+    // - Fog: deeper competing false branches so every flashlight junction is deceptive
+    // - Cat & Mouse / Snake: higher multi-way junction density for tactical herding & juking
+    // - Slither Walls: longer continuous wall chains for richer 3..6 segment living wall-snakes
+    if (mods.fog) {
+      newestProb = Math.max(0.42, newestProb - 0.10);
+      midPickProb = Math.min(0.45, midPickProb + 0.14);
+    }
+    if ((mods.catMouse || mods.snake) && style !== 'winding') {
+      newestProb = Math.max(0.32, newestProb * 0.85);
+      midPickProb = Math.min(0.42, midPickProb + 0.10);
+    }
+    if (mods.slitherWalls && !mods.sliding) {
+      newestProb = Math.min(0.94, newestProb + 0.06);
     }
 
     // Live Weave budget & carving attraction scale smoothly with board size and Challenge!
@@ -270,9 +319,11 @@ export class MazeGenerator {
       let totalWeight = 0;
       const weights = new Array(unvisited.length);
 
-      // At high challenge, discourage long straight runs even more to boost visual tortuosity
-      const straightLim = Math.max(2, Math.round(baseProfile.straightLimit - highFactor * 2));
-      const straightPen = Math.max(0.28, baseProfile.straightPenalty - highFactor * 0.25);
+      // At high challenge (or with Turnstiles/Fog), tighten straight runs to pack more corners & junctions!
+      const cornerTighten = (mods.turnstiles || mods.fog) ? 1 : 0;
+      const straightLim = Math.max(2, Math.round(baseProfile.straightLimit - highFactor * 2) - cornerTighten);
+      const straightPen = Math.max(0.22, (baseProfile.straightPenalty - highFactor * 0.25) * (mods.turnstiles ? 0.72 : 1.0));
+      const slideLaneBias = Boolean(mods.sliding && !grid.isCustomMesh && !weave);
 
       for (let i = 0; i < unvisited.length; i++) {
         const cand = unvisited[i];
@@ -280,7 +331,13 @@ export class MazeGenerator {
         let w = cand.isWeaveTunnel ? weaveWeight : 1.0;
 
         if (!cand.isWeaveTunnel) {
-          if (isPolar) {
+          if (slideLaneBias) {
+            // Sliding mode: carve strongly along counter-flowing lane directions & sparse cross-lane seams
+            const isIntraLane = isPolar
+              ? (dir === 'cw' || dir === 'ccw')
+              : (dir === 'left' || dir === 'right');
+            w *= isIntraLane ? 2.4 : 0.52;
+          } else if (isPolar) {
             const isRadial = (dir === 'in' || dir.startsWith('out'));
             const isArc = (dir === 'cw' || dir === 'ccw');
             if (isRadial) {
@@ -454,9 +511,10 @@ export class MazeGenerator {
     grid.endCell = snap.endCell;
   }
 
-  // Scores a candidate maze by real human top-down solving difficulty:
-  // long twisting solution + deep sub-branching decoys + visual traps near the goal - obvious short stubs
-  static evaluateCognitiveDifficulty(grid, chal = 50) {
+  // Scores a candidate maze by real human top-down solving difficulty,
+  // dynamically incorporating active gameplay mode objectives!
+  static evaluateCognitiveDifficulty(grid, chal = 50, modeOptions = null) {
+    const mods = modeOptions || {};
     const parent = new Map([[grid.startCell, null]]);
     const parentDir = new Map([[grid.startCell, null]]);
     const distFromStart = new Map([[grid.startCell, 0]]);
@@ -624,19 +682,153 @@ export class MazeGenerator {
         decoyBridgeCrossings * (14 + 22 * exp);
     }
 
+    // Mode-specific structural quality bonuses so candidate selection actively picks
+    // the richest maze for every enabled gameplay mode!
+    let modeScore = 0;
+    const antiAdjacent = Boolean(mods.shifting || mods.slitherWalls);
+
+    if (mods.turnstiles && !mods.sliding && typeof grid.initTurnstiles === 'function') {
+      grid.initTurnstiles(chal);
+      let solTurnstiles = 0;
+      for (const ts of (grid.turnstiles || [])) {
+        if (ts.edges.some(e => solSet.has(e.u) || solSet.has(e.v))) {
+          solTurnstiles++;
+        }
+      }
+      modeScore += solTurnstiles * (24 + 36 * exp) + (grid.turnstiles ? grid.turnstiles.length : 0) * 4;
+    }
+
+    if (mods.sliding && !grid.isCustomMesh && !grid.hasWeave) {
+      const laneOf = (c) => (grid.shape === 'hexagon' ? (c.r || 0) : (c.row || 0));
+      let minL = Infinity, maxL = -Infinity;
+      for (let i = 0; i < grid.cells.length; i++) {
+        const l = laneOf(grid.cells[i]);
+        if (l < minL) minL = l;
+        if (l > maxL) maxL = l;
+      }
+      const laneFrac = Math.abs(laneOf(grid.startCell) - laneOf(grid.endCell)) / Math.max(1, maxL - minL);
+      modeScore += laneFrac * (95 + 110 * exp);
+    }
+
+    if (antiAdjacent || mods.catMouse || mods.snake || mods.rotating) {
+      const ps = grid.getNormalizedCellCoords(grid.startCell);
+      const pe = grid.getNormalizedCellCoords(grid.endCell);
+      const eDist = Math.hypot(ps.nx - pe.nx, ps.ny - pe.ny);
+      modeScore += eDist * (55 + 75 * exp);
+      if (eDist < 0.35) modeScore -= 60;
+    }
+
+    if (mods.catMouse || mods.snake) {
+      let totalJunctions = 0;
+      for (let i = 0; i < grid.cells.length; i++) {
+        const c = grid.cells[i];
+        let deg = 0;
+        for (const [d, nb] of c.neighbors.entries()) {
+          if (nb && c.walls.get(d) === false) deg++;
+        }
+        if (deg >= 3) totalJunctions++;
+      }
+      modeScore += Math.min(totalJunctions, 60) * (2.5 + 3.0 * exp);
+    }
+
+    const fogMult = mods.fog ? 1.4 : 1.0;
+    const rotMult = mods.rotating ? 1.5 : 1.0;
+    const trapWeight = antiAdjacent ? 0 : (26 + 34 * exp);
+
     return (
       solLen * (1.8 + 1.4 * exp) +
-      solTurns * (1.0 + 1.2 * exp) +
-      regionsVisited.size * (18 + 30 * exp) +
-      deepDecoys * 20 +
-      megaDecoys * (28 + 30 * exp) +
-      totalDecoyDepth * 1.1 +
-      decoySubForks * (8 + 6 * exp) +
-      goalTraps * (26 + 34 * exp) +
+      solTurns * (1.0 + 1.2 * exp) * Math.max(fogMult, rotMult) +
+      regionsVisited.size * (18 + 30 * exp) * rotMult +
+      deepDecoys * 20 * fogMult +
+      megaDecoys * (28 + 30 * exp) * fogMult +
+      totalDecoyDepth * 1.1 * fogMult +
+      decoySubForks * (8 + 6 * exp) * fogMult +
+      goalTraps * trapWeight +
       Math.min(earlyDecoyBonus, 4) * 16 +
-      weaveBonus -
+      weaveBonus +
+      modeScore -
       shortStubs * (3.0 + 2.0 * exp)
     );
+  }
+
+  // Tactical Chase Loops for Cat & Mouse and Maze Snake:
+  // Opens a controlled number of long circuit bypasses (cycleLen >= 5) from dead-end alcoves
+  // while strictly preserving >= 88% of Start->Goal path depth so chases reward herding,
+  // cutting off the Mouse, and juking the Snake instead of trivial dead-end traps!
+  static applyChaseLoops(grid, rng, chal = 50, modeOptions = null) {
+    const mods = modeOptions || {};
+    const exp = Math.pow(chal / 100, 1.2);
+    const ratio = (mods.catMouse && mods.snake)
+      ? (0.14 + 0.14 * exp)
+      : (0.10 + 0.12 * exp);
+
+    const shortestDist = (a, b, limit = Infinity) => {
+      if (a === b) return 0;
+      const dist = new Map([[a, 0]]);
+      const q = [a];
+      for (let i = 0; i < q.length; i++) {
+        const cur = q[i];
+        const d = dist.get(cur);
+        if (d >= limit) continue;
+        for (const [dir, n] of cur.neighbors.entries()) {
+          if (n && cur.walls.get(dir) === false && !dist.has(n)) {
+            if (n === b) return d + 1;
+            dist.set(n, d + 1);
+            q.push(n);
+          }
+        }
+      }
+      return Infinity;
+    };
+
+    const getOpenDeg = (c) => {
+      let deg = 0;
+      for (const [dir, n] of c.neighbors.entries()) {
+        if (n && c.walls.get(dir) === false) deg++;
+      }
+      return deg;
+    };
+
+    const baseSolDist = shortestDist(grid.startCell, grid.endCell);
+    if (!Number.isFinite(baseSolDist) || baseSolDist < 5) return;
+    const minAllowedSolDist = Math.max(baseSolDist - 3, Math.floor(baseSolDist * 0.88));
+
+    const deadEnds = [];
+    for (let i = 0; i < grid.cells.length; i++) {
+      const c = grid.cells[i];
+      if (c !== grid.startCell && c !== grid.endCell && !c.isOver && !c.isUnder && getOpenDeg(c) === 1) {
+        deadEnds.push(c);
+      }
+    }
+    for (let i = deadEnds.length - 1; i > 0; i--) {
+      const j = Math.floor(rng.nextFloat() * (i + 1));
+      [deadEnds[i], deadEnds[j]] = [deadEnds[j], deadEnds[i]];
+    }
+
+    const target = Math.max(1, Math.min(28, Math.round(deadEnds.length * ratio)));
+    let opened = 0;
+    for (let i = 0; i < deadEnds.length && opened < target; i++) {
+      const dead = deadEnds[i];
+      if (getOpenDeg(dead) !== 1) continue;
+      let bestDir = null;
+      let bestCycle = 0;
+      for (const [dir, nb] of dead.neighbors.entries()) {
+        if (!nb || nb.isOver || nb.isUnder || dead.walls.get(dir) === false) continue;
+        if (nb === grid.startCell || nb === grid.endCell) continue;
+        const cl = shortestDist(dead, nb, 16);
+        if (cl >= 5 && cl > bestCycle) {
+          bestCycle = cl;
+          bestDir = dir;
+        }
+      }
+      if (!bestDir) continue;
+      dead.removeWall(bestDir);
+      if (shortestDist(grid.startCell, grid.endCell, baseSolDist) < minAllowedSolDist) {
+        grid.restoreWall(dead, bestDir);
+      } else {
+        opened++;
+      }
+    }
   }
 
   // Trap-Only Strategic Loops:
@@ -917,7 +1109,8 @@ export class MazeGenerator {
 
       for (let i = 0; i < pool.length; i++) {
         const c = pool[i];
-        const d = distMap.get(c) ?? 0;
+        const dVal = distMap.get(c);
+        const d = dVal !== undefined ? dVal : 0;
         const prev = minDistToChosen.has(c) ? minDistToChosen.get(c) : Infinity;
         if (d < prev) minDistToChosen.set(c, d);
       }

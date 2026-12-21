@@ -611,8 +611,45 @@ export class Grid {
     this.hasWeave = false;
   }
 
-  randomizeStartAndGoal(rng, challenge = 50) {
+  randomizeStartAndGoal(rng, challenge = 50, modeOptions = null) {
     if (!this.cells || this.cells.length < 2) return;
+
+    const mods = modeOptions || {};
+    const wantLaneSpread = Boolean(mods.sliding && !this.isCustomMesh && !this.hasWeave);
+    const wantAntiAdjacent = Boolean(mods.shifting || mods.slitherWalls || wantLaneSpread);
+    const wantPhysicalSpread = Boolean(wantAntiAdjacent || mods.catMouse || mods.snake || mods.rotating);
+    const wantFogSpread = Boolean(mods.fog);
+    const wantTurnstiles = Boolean(mods.turnstiles && !mods.sliding);
+
+    const getLaneCoord = (c) => {
+      if (!c) return 0;
+      if (this.shape === 'hexagon') return c.r || 0;
+      return c.row || 0;
+    };
+    let minLane = Infinity, maxLane = -Infinity;
+    if (wantLaneSpread) {
+      for (let i = 0; i < this.cells.length; i++) {
+        const l = getLaneCoord(this.cells[i]);
+        if (l < minLane) minLane = l;
+        if (l > maxLane) maxLane = l;
+      }
+    }
+    const laneSpanTotal = Math.max(1, maxLane - minLane);
+
+    const normPosCache = new Map();
+    const getNormPos = (c) => {
+      let p = normPosCache.get(c);
+      if (!p) {
+        p = this.getNormalizedCellCoords(c);
+        normPosCache.set(c, p);
+      }
+      return p;
+    };
+    const euclidDist = (a, b) => {
+      const pa = getNormPos(a);
+      const pb = getNormPos(b);
+      return Math.hypot(pa.nx - pb.nx, pa.ny - pb.ny);
+    };
 
     // Accept both numeric slider (0..100) and legacy string presets
     const normalizeChallenge = (val) => {
@@ -620,7 +657,7 @@ export class Grid {
         return Math.min(100, Math.max(0, val));
       }
       const map = { easy: 15, normal: 50, hard: 78, tricky: 95 };
-      return map[val] ?? 50;
+      return map[val] !== undefined ? map[val] : 50;
     };
 
     const chal = normalizeChallenge(challenge);
@@ -701,7 +738,7 @@ export class Grid {
     const maxRatio = chal < 75 ? Math.min(1.0, minRatio + 0.22) : 1.0;
 
     const minDist = Math.max(Math.min(diameter, 3), Math.floor(diameter * minRatio));
-    const maxDist = maxRatio < 1.0
+    const maxDist = (maxRatio < 1.0 && !wantLaneSpread)
       ? Math.max(minDist + 2, Math.floor(diameter * maxRatio))
       : Infinity;
 
@@ -723,19 +760,34 @@ export class Grid {
       return;
     }
 
-    // At high challenge (>=75) or with Weave bridges, test several starts to pick the richest path!
-    const startTrials = chal >= 85 ? 6 : (chal >= 65 || (this.hasWeave && chal >= 40) ? 4 : (this.hasWeave ? 2 : 1));
-    const preferLowForks = chal < 32;
+    // At high challenge (>=75), with Weave bridges, or active gameplay modes, test several starts!
+    const hasActiveModes = wantLaneSpread || wantPhysicalSpread || wantFogSpread || wantTurnstiles;
+    const baseTrials = chal >= 85 ? 6 : (chal >= 65 || (this.hasWeave && chal >= 40) ? 4 : (this.hasWeave ? 2 : 1));
+    const startTrials = hasActiveModes ? Math.max(4, baseTrials) : baseTrials;
+    const preferLowForks = chal < 32 && !wantFogSpread;
     const forkRatio = Math.min(0.92, 0.35 + 0.57 * exp);
-    const useGoalTraps = chal >= 55 || (this.hasWeave && chal >= 35);
+    const useGoalTraps = chal >= 55 || (this.hasWeave && chal >= 35) || hasActiveModes;
 
     let bestPair = null;
     let bestPairScore = -Infinity;
 
+    const outerLaneStarts = wantLaneSpread
+      ? startCandidates.filter(c => {
+          const l = getLaneCoord(c);
+          const pos = (l - minLane) / laneSpanTotal;
+          return pos <= 0.25 || pos >= 0.75;
+        })
+      : [];
+
     for (let trial = 0; trial < startTrials; trial++) {
-      const candidateStart = (trial === 0 && chal >= 90 && !u.isOver && !u.isUnder && !v.isOver && !v.isUnder)
-        ? (randFloat() < 0.5 ? u : v)
-        : pickRandom(startCandidates);
+      let candidateStart;
+      if (wantLaneSpread && outerLaneStarts.length > 0 && trial < Math.ceil(startTrials * 0.75)) {
+        candidateStart = pickRandom(outerLaneStarts);
+      } else if (trial === 0 && chal >= 90 && !u.isOver && !u.isUnder && !v.isOver && !v.isUnder) {
+        candidateStart = randFloat() < 0.5 ? u : v;
+      } else {
+        candidateStart = pickRandom(startCandidates);
+      }
 
       const fromStart = bfsMetrics(candidateStart);
       let goalCandidates = [];
@@ -767,7 +819,9 @@ export class Grid {
       if (goalCandidates.length === 0) continue;
 
       let pool;
-      if (preferLowForks) {
+      if (wantLaneSpread) {
+        pool = goalCandidates;
+      } else if (preferLowForks) {
         const ceiling = minForksSeen + Math.ceil((maxForks - minForksSeen) * (0.25 + x));
         pool = goalCandidates.filter(g => g.forks <= ceiling);
       } else {
@@ -780,18 +834,36 @@ export class Grid {
       let pairScore = 0;
 
       if (useGoalTraps) {
+        const startLane = wantLaneSpread ? getLaneCoord(candidateStart) : 0;
         const scored = pool.map(g => {
           let trapBonus = 0;
-          for (let [dir, nb] of g.cell.neighbors.entries()) {
-            if (nb && g.cell.walls.get(dir) !== false) {
-              const nbDist = fromStart.distMap.get(nb);
-              if (nbDist !== undefined) {
-                const diff = Math.abs(g.dist - nbDist);
-                if (diff >= Math.max(6, Math.floor(diameter * 0.28))) {
-                  trapBonus += 1 + diff / Math.max(1, diameter);
+          if (!wantAntiAdjacent) {
+            for (let [dir, nb] of g.cell.neighbors.entries()) {
+              if (nb && g.cell.walls.get(dir) !== false) {
+                const nbDist = fromStart.distMap.get(nb);
+                if (nbDist !== undefined) {
+                  const diff = Math.abs(g.dist - nbDist);
+                  if (diff >= Math.max(6, Math.floor(diameter * 0.28))) {
+                    trapBonus += 1 + diff / Math.max(1, diameter);
+                  }
                 }
               }
             }
+          }
+          // Mode-aware spatial & lane separation bonuses
+          let modeBonus = 0;
+          if (wantLaneSpread) {
+            const laneFrac = Math.abs(getLaneCoord(g.cell) - startLane) / laneSpanTotal;
+            modeBonus += laneFrac * (85 + 95 * exp);
+            if (laneFrac < 0.45) modeBonus -= 55;
+          }
+          if (wantPhysicalSpread) {
+            const eDist = euclidDist(candidateStart, g.cell);
+            modeBonus += eDist * (42 + 50 * exp);
+            if (eDist < 0.32) modeBonus -= 45;
+          }
+          if (wantFogSpread) {
+            modeBonus += g.forks * (1.8 + 1.5 * exp) + euclidDist(candidateStart, g.cell) * 18;
           }
           // Reward Weave paths that force crossing multiple bridges (and especially self-crossing bridges!)
           let weaveBonus = 0;
@@ -814,11 +886,11 @@ export class Grid {
               weaveBonus += selfCross * (32 + 68 * exp);
             }
           }
-          const sc = g.dist * (0.7 + 0.5 * exp) + g.forks * (2.5 + 2.0 * exp) + trapBonus * (12 + 16 * exp) + weaveBonus;
+          const sc = g.dist * (0.7 + 0.5 * exp) + g.forks * (2.5 + 2.0 * exp) + trapBonus * (12 + 16 * exp) + weaveBonus + modeBonus;
           return { ...g, sc };
         }).sort((a, b) => b.sc - a.sc);
 
-        const topSlice = chal >= 90
+        const topSlice = (chal >= 90 || wantLaneSpread)
           ? Math.max(1, Math.min(3, Math.ceil(scored.length * 0.1)))
           : Math.max(2, Math.min(8, Math.ceil(scored.length * 0.25)));
         const chosen = pickRandom(scored.slice(0, topSlice));
@@ -1949,7 +2021,8 @@ export class Grid {
       // Cross-ring INWARD (r -> r-1): check MY 'in' doorway & align to Ring r-1's current angle!
       if (cell.walls.get('in') === false) {
         if (r === 1) {
-          const hub = ringsMap.get(0)?.[0];
+          const ring0 = ringsMap.get(0);
+          const hub = ring0 ? ring0[0] : null;
           if (hub) pushUnique(hub, 'in');
         } else {
           const innerRing = ringsMap.get(r - 1);
@@ -3180,8 +3253,10 @@ export class Grid {
           pick = strikeTarget;
         } else if (solving && corridorDist && Math.random() < solveProb) {
           const sorted = openOpts.slice().sort((a, b) => {
-            const da = corridorDist.get(a.neighbor) ?? 9999;
-            const db = corridorDist.get(b.neighbor) ?? 9999;
+            const daVal = corridorDist.get(a.neighbor);
+            const dbVal = corridorDist.get(b.neighbor);
+            const da = daVal !== undefined ? daVal : 9999;
+            const db = dbVal !== undefined ? dbVal : 9999;
             if (da !== db) return da - db;
             const aback = a.neighbor === this.prevOriginCell ? 1 : 0;
             const bback = b.neighbor === this.prevOriginCell ? 1 : 0;
@@ -3306,8 +3381,10 @@ export class Grid {
         const wouldCutTrail = (!isOpen && oldOut)
           ? trailEdgeKeys.has(nb.id < oldOut.to.id ? `${nb.id}|${oldOut.to.id}` : `${oldOut.to.id}|${nb.id}`)
           : false;
-        const tDist = distToTarget ? (distToTarget.get(nb) ?? 999) : 999;
-        const cDist = corridorDistToTarget ? (corridorDistToTarget.get(nb) ?? 999) : 999;
+        const tDistVal = distToTarget ? distToTarget.get(nb) : undefined;
+        const cDistVal = corridorDistToTarget ? corridorDistToTarget.get(nb) : undefined;
+        const tDist = tDistVal !== undefined ? tDistVal : 999;
+        const cDist = cDistVal !== undefined ? cDistVal : 999;
         candidates.push({ dir, nb, isOpen, oldOut, isPrev, sameDir, recentlyInSnake, wouldCutTrail, tDist, cDist });
       }
 
@@ -3332,12 +3409,15 @@ export class Grid {
       } else if (carveStrike) {
         pick = carveStrike;
       } else if (distToTarget && Math.random() < huntProb) {
-        const curCorrD = corridorDistToTarget ? (corridorDistToTarget.get(origin) ?? 999) : 999;
+        const curCorrVal = corridorDistToTarget ? corridorDistToTarget.get(origin) : undefined;
+        const curCorrD = curCorrVal !== undefined ? curCorrVal : 999;
+        const curTargetVal = distToTarget.get(origin);
+        const curTargetD = curTargetVal !== undefined ? curTargetVal : 0;
         const bestOpen = openCands.length > 0
           ? openCands.slice().sort((a, b) => a.cDist - b.cDist)[0]
           : null;
         // On a carve step, only smash through a closed wall if open corridors are a real detour (or blocked)
-        const preferCarve = canCarveThisStep && (!bestOpen || bestOpen.cDist >= curCorrD || (curCorrD - (distToTarget.get(origin) ?? 0)) >= 3);
+        const preferCarve = canCarveThisStep && (!bestOpen || bestOpen.cDist >= curCorrD || (curCorrD - curTargetD) >= 3);
         const sorted = pool.slice().sort((a, b) => {
           if (preferCarve) {
             const sa = a.tDist + (a.isOpen ? 0 : 0.35);
@@ -4345,13 +4425,18 @@ export class Grid {
       const pool = nonBack.length > 0 ? nonBack : openNeighbors;
       chosen = pool[Math.floor(Math.random() * pool.length)];
     } else {
-      const currDist = distFromPlayer.get(currGoal) ?? 0;
-      const currSnakeDist = distFromSnake ? (distFromSnake.get(currGoal) ?? 99) : 99;
-      const currSnakeGrid = gridDistFromSnake ? (gridDistFromSnake.get(currGoal) ?? 99) : 99;
+      const getOr = (map, k, fb) => {
+        if (!map) return fb;
+        const v = map.get(k);
+        return v !== undefined ? v : fb;
+      };
+      const currDist = getOr(distFromPlayer, currGoal, 0);
+      const currSnakeDist = getOr(distFromSnake, currGoal, 99);
+      const currSnakeGrid = getOr(gridDistFromSnake, currGoal, 99);
       const scored = openNeighbors.map(nb => {
-        const d = distFromPlayer.get(nb) ?? 0;
-        const ds = distFromSnake ? (distFromSnake.get(nb) ?? 99) : 99;
-        const dg = gridDistFromSnake ? (gridDistFromSnake.get(nb) ?? 99) : 99;
+        const d = getOr(distFromPlayer, nb, 0);
+        const ds = getOr(distFromSnake, nb, 99);
+        const dg = getOr(gridDistFromSnake, nb, 99);
 
         let openDeg = 0;
         let twoStepReach = 0;

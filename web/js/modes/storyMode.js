@@ -42,14 +42,15 @@ export class StoryMode {
       titleEl.textContent = worldNames[this.currentChapter] || `World ${this.currentChapter}`;
     }
 
-    const totalStars = this.activeProfile?.story_progress?.total_stars || 0;
+    const prog = (this.activeProfile && this.activeProfile.story_progress) ? this.activeProfile.story_progress : null;
+    const totalStars = (prog && prog.total_stars) ? prog.total_stars : 0;
     const reqStars = this.currentChapter * 25;
     if (gateEl) {
       gateEl.textContent = `Gather 25 ⭐ to unlock World ${this.currentChapter + 1} (Current: ${totalStars}/${reqStars} ⭐)`;
     }
 
-    const unlockedLvl = this.activeProfile?.story_progress?.unlocked_level || 1;
-    const levelStarsMap = this.activeProfile?.story_progress?.level_stars || {};
+    const unlockedLvl = (prog && prog.unlocked_level) ? prog.unlocked_level : 1;
+    const levelStarsMap = (prog && prog.level_stars) ? prog.level_stars : {};
 
     for (let i = 1; i <= 10; i++) {
       const card = document.createElement('div');

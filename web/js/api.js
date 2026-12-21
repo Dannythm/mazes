@@ -1,7 +1,5 @@
 // REST API Client for Go Backend Server
 export class APIClient {
-  static baseUrl = '/api';
-
   static async getProfiles() {
     try {
       const res = await fetch(`${this.baseUrl}/profiles`);
@@ -58,3 +56,5 @@ export class APIClient {
     }
   }
 }
+
+APIClient.baseUrl = '/api';
