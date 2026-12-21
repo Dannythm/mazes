@@ -17,6 +17,10 @@ class App {
     this.grid = null;
     this.playerCell = null;
     this.pathHistory = [];
+    this.visualPlayerPos = null;
+    this.visualWaypoints = [];
+    this.animFrameId = null;
+    this.lastAnimTime = 0;
     
     this.moves = 0;
     this.startTime = null;
@@ -38,6 +42,7 @@ class App {
     this.initStartOverlay();
 
     window.addEventListener('resize', () => {
+      this.stopPlayerAnimation();
       this.renderer.resize();
       this.render();
     });
@@ -191,6 +196,7 @@ class App {
 
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
+    this.stopPlayerAnimation();
     this.moves = 0;
     this.resets = 0;
     this.itemsGot = 0;
@@ -217,6 +223,7 @@ class App {
     sound.playReset();
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
+    this.stopPlayerAnimation();
     this.moves = 0;
     this.resets++;
 
@@ -270,38 +277,135 @@ class App {
   }
 
   handlePointerDrag(pointerX, pointerY) {
-    if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) return;
+    if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) return false;
 
     let stepCount = 0;
     const maxStepsPerFrame = 4;
+    const visitedThisTick = new Set([this.playerCell]);
 
     while (stepCount < maxStepsPerFrame) {
       const currentPos = this.renderer.getCellScreenPos(this.playerCell, this.grid);
       const currDist = Math.hypot(pointerX - currentPos.x, pointerY - currentPos.y);
 
-      if (currDist < 10) break;
+      if (currDist < 8) break;
 
-      let bestNeighbor = null;
-      let bestDist = currDist;
-
+      const openNeighbors = [];
+      let sumStep = 0;
       for (let [dir, neighbor] of this.playerCell.neighbors.entries()) {
         if (neighbor && this.playerCell.walls.get(dir) === false) {
           const pos = this.renderer.getCellScreenPos(neighbor, this.grid);
-          const dist = Math.hypot(pointerX - pos.x, pointerY - pos.y);
-          if (dist < bestDist - 2) {
-            bestDist = dist;
-            bestNeighbor = neighbor;
+          const stepLen = Math.hypot(pos.x - currentPos.x, pos.y - currentPos.y);
+          sumStep += stepLen;
+          // Normalized scalar projection t of pointer onto segment (currentPos -> neighborPos):
+          // t > 0.5 is mathematically equivalent to dist(pointer, neighbor) < dist(pointer, current).
+          // Requiring t > 0.56 (0.62 for backtrack) creates a hysteresis deadband that makes
+          // frame-to-frame A <-> B oscillation / jitter mathematically impossible.
+          const segDx = pos.x - currentPos.x;
+          const segDy = pos.y - currentPos.y;
+          const projT = stepLen > 1
+            ? ((pointerX - currentPos.x) * segDx + (pointerY - currentPos.y) * segDy) / (stepLen * stepLen)
+            : 0;
+          const dot = (stepLen > 1 && currDist > 0)
+            ? ((pointerX - currentPos.x) * segDx + (pointerY - currentPos.y) * segDy) / (stepLen * currDist)
+            : 0;
+          openNeighbors.push({
+            neighbor,
+            pos,
+            stepLen,
+            projT,
+            dot,
+            distToPointer: Math.hypot(pointerX - pos.x, pointerY - pos.y),
+            isPrev: (this.pathHistory.length >= 2 && neighbor === this.pathHistory[this.pathHistory.length - 2])
+          });
+        }
+      }
+      if (openNeighbors.length === 0) break;
+
+      const avgStep = Math.max(12, sumStep / openNeighbors.length);
+      const fwdHysteresis = Math.max(4, avgStep * 0.14);
+      const backHysteresis = Math.max(6, avgStep * 0.22);
+      let nextStep = null;
+
+      // Stage 1: Bounded local open-path pursuit (smoothly rounds corners & star tips
+      // up to 4 open hops away whenever the finger is clearly closer to a reachable cell ahead)
+      const maxLookahead = 4;
+      const bfsQueue = [{ cell: this.playerCell, pos: currentPos, depth: 0, pathPx: 0, firstStep: null }];
+      const bfsSeen = new Set([this.playerCell]);
+      let bfsHead = 0;
+      let bestLocal = null;
+
+      while (bfsHead < bfsQueue.length) {
+        const node = bfsQueue[bfsHead++];
+        if (node.depth > 0) {
+          const dPtr = Math.hypot(pointerX - node.pos.x, pointerY - node.pos.y);
+          if (!bestLocal || dPtr < bestLocal.dPtr) {
+            bestLocal = { ...node, dPtr };
+          }
+        }
+        if (node.depth >= maxLookahead) continue;
+
+        for (let [dir, nb] of node.cell.neighbors.entries()) {
+          if (nb && node.cell.walls.get(dir) === false && !bfsSeen.has(nb)) {
+            bfsSeen.add(nb);
+            const nbPos = this.renderer.getCellScreenPos(nb, this.grid);
+            const segPx = Math.hypot(nbPos.x - node.pos.x, nbPos.y - node.pos.y);
+            bfsQueue.push({
+              cell: nb,
+              pos: nbPos,
+              depth: node.depth + 1,
+              pathPx: node.pathPx + segPx,
+              firstStep: node.firstStep || nb
+            });
           }
         }
       }
 
-      if (bestNeighbor) {
-        this.moveToCell(bestNeighbor);
+      if (bestLocal && bestLocal.firstStep && !visitedThisTick.has(bestLocal.firstStep)) {
+        const firstIsPrev = (this.pathHistory.length >= 2 && bestLocal.firstStep === this.pathHistory[this.pathHistory.length - 2]);
+        const neededMargin = firstIsPrev ? backHysteresis : fwdHysteresis;
+        const captureRadius = Math.max(20, avgStep * 0.95);
+        const chordPx = Math.hypot(bestLocal.pos.x - currentPos.x, bestLocal.pos.y - currentPos.y);
+        const efficientPath = bestLocal.pathPx <= Math.max(avgStep * 2.5, chordPx * 2.4 + avgStep);
+        if (bestLocal.dPtr < currDist - neededMargin && bestLocal.dPtr <= captureRadius && efficientPath) {
+          nextStep = bestLocal.firstStep;
+        }
+      }
+
+      // Stage 2: Hysteresis-locked directional corridor glide
+      // Only advances when projection t > 0.56 (0.62 for backtrack), guaranteeing the pointer
+      // is strictly closer to the target cell than the current cell (zero jitter/bounce).
+      if (!nextStep) {
+        let bestDirCandidate = null;
+        let bestScore = -Infinity;
+
+        for (let item of openNeighbors) {
+          if (visitedThisTick.has(item.neighbor) || item.stepLen < 1) continue;
+          const minT = item.isPrev ? 0.62 : 0.56;
+          if (item.projT <= minT) continue;
+          // Prefer best directional alignment; tie-break slightly against immediate backtrack
+          const score = item.dot - (item.isPrev ? 0.08 : 0);
+          if (score > bestScore) {
+            bestScore = score;
+            bestDirCandidate = item;
+          }
+        }
+
+        if (bestDirCandidate && bestDirCandidate.dot > 0.20) {
+          nextStep = bestDirCandidate.neighbor;
+        }
+      }
+
+      if (nextStep) {
+        visitedThisTick.add(nextStep);
+        this.moveToCell(nextStep);
         stepCount++;
+        if (!this.gameStarted) break; // Victory reached
       } else {
         break;
       }
     }
+
+    return stepCount > 0;
   }
 
   handleDirection(rawDir, hexDir) {
@@ -370,13 +474,25 @@ class App {
   }
 
   moveToCell(cell) {
+    const prevCell = this.playerCell;
+    if (prevCell && !this.visualPlayerPos && this.renderer && this.grid) {
+      this.visualPlayerPos = this.renderer.getCellScreenPos(prevCell, this.grid);
+    }
+
+    const isBacktrack = (this.pathHistory.length >= 2 && cell === this.pathHistory[this.pathHistory.length - 2]);
     this.playerCell = cell;
 
     // Immediate backtrack check: pop last cell if returning to immediate previous cell
-    if (this.pathHistory.length >= 2 && cell === this.pathHistory[this.pathHistory.length - 2]) {
+    if (isBacktrack) {
       this.pathHistory.pop();
+      // Drop any pending forward waypoints so backtrack glides cleanly without detouring
+      this.visualWaypoints = [cell];
     } else if (this.pathHistory[this.pathHistory.length - 1] !== cell) {
       this.pathHistory.push(cell);
+      this.visualWaypoints.push(cell);
+      if (this.visualWaypoints.length > 6) {
+        this.visualWaypoints = this.visualWaypoints.slice(-6);
+      }
     }
 
     this.moves++;
@@ -389,11 +505,79 @@ class App {
     }
 
     this.updateHUD();
-    this.render();
+    this.startPlayerAnimation();
 
     if (cell === this.grid.endCell) {
+      this.stopPlayerAnimation();
+      this.render();
       this.handleVictory();
     }
+  }
+
+  stopPlayerAnimation() {
+    if (this.animFrameId) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = null;
+    }
+    this.visualPlayerPos = null;
+    this.visualWaypoints = [];
+  }
+
+  startPlayerAnimation() {
+    if (!this.renderer || !this.grid || !this.playerCell) {
+      this.render();
+      return;
+    }
+    if (!this.visualPlayerPos) {
+      this.render();
+      return;
+    }
+    if (this.animFrameId) return; // Already running; it will follow queued waypoints
+
+    this.lastAnimTime = performance.now();
+    const tick = (now) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastAnimTime) / 1000));
+      this.lastAnimTime = now;
+
+      if (!this.grid || !this.playerCell || !this.visualPlayerPos) {
+        this.animFrameId = null;
+        return;
+      }
+
+      const targetCell = this.visualWaypoints.length > 0 ? this.visualWaypoints[0] : this.playerCell;
+      const target = this.renderer.getCellScreenPos(targetCell, this.grid);
+      const dx = target.x - this.visualPlayerPos.x;
+      const dy = target.y - this.visualPlayerPos.y;
+      const dist = Math.hypot(dx, dy);
+
+      // Faster glide when chasing multiple queued cells so avatar stays responsive to fast drags
+      const speed = 28 + Math.max(0, this.visualWaypoints.length - 1) * 18;
+      const stepFactor = 1 - Math.exp(-dt * speed);
+
+      if (dist < 1.2 || (this.visualWaypoints.length > 1 && dist < 4.0)) {
+        this.visualPlayerPos = { x: target.x, y: target.y };
+        if (this.visualWaypoints.length > 0) {
+          this.visualWaypoints.shift();
+        }
+        if (this.visualWaypoints.length === 0 && targetCell === this.playerCell) {
+          this.visualPlayerPos = null;
+          this.animFrameId = null;
+          this.render();
+          return;
+        }
+      } else {
+        this.visualPlayerPos = {
+          x: this.visualPlayerPos.x + dx * stepFactor,
+          y: this.visualPlayerPos.y + dy * stepFactor
+        };
+      }
+
+      this.render();
+      this.animFrameId = requestAnimationFrame(tick);
+    };
+
+    this.render();
+    this.animFrameId = requestAnimationFrame(tick);
   }
 
   updateHUD() {
@@ -484,7 +668,7 @@ class App {
 
   render() {
     if (this.renderer && this.grid) {
-      this.renderer.render(this.grid, this.playerCell, this.pathHistory);
+      this.renderer.render(this.grid, this.playerCell, this.pathHistory, this.visualPlayerPos);
     }
   }
 }

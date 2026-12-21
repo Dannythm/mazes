@@ -197,21 +197,23 @@ export class Grid {
     this.endCell = lastRing[Math.floor(lastRing.length / 2)];
   }
 
-  // --- 100% SYMMETRIC 5-POINT STAR CONCENTRIC POLAR GRID ---
+  // --- 100% SYMMETRIC 5-POINT STAR CONCENTRIC POLAR GRID (TIP-CENTERED) ---
   buildStarGrid() {
     this.cells = [];
-    const rings = Math.max(3, Math.floor(this.size / 2));
+    const rings = Math.max(3, Math.round(this.size * 0.3) + 2);
     this.rings = rings;
     const ringCells = [];
 
-    // Ring 0: Center Cell
+    // Ring 0: Center Star Hub
     const centerCell = new Cell(`c_0_0`, 0, 0, 'star');
     centerCell.numSectors = 1;
     ringCells[0] = [centerCell];
     this.cells.push(centerCell);
 
-    // Rings 1 to rings-1:
-    const sectorCounts = [1, 5, 10, 10, 20, 20, 40, 40, 40];
+    // Tip-centered 5 -> 15 -> 30 sector progression:
+    // Ring 1 (5) places one sector in each star arm; Rings 2-6 (15) give 3 sectors
+    // per arm with the middle sector centered cleanly on every star tip (no tip-splitting walls).
+    const sectorCounts = [1, 5, 15, 15, 15, 15, 15, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30];
     for (let r = 1; r < rings; r++) {
       const numSectors = sectorCounts[Math.min(r, sectorCounts.length - 1)];
       ringCells[r] = [];

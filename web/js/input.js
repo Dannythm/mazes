@@ -6,6 +6,7 @@ export class InputHandler {
     this.onPointerDrag = onPointerDragCallback;
 
     this.isDragging = false;
+    this.dragMovedPlayer = false;
     this.touchStartX = 0;
     this.touchStartY = 0;
     this.mouseStartX = 0;
@@ -30,10 +31,13 @@ export class InputHandler {
     this.canvas.addEventListener('touchstart', (e) => {
       if (e.touches.length > 0) {
         this.isDragging = true;
+        this.dragMovedPlayer = false;
         this.touchStartX = e.touches[0].clientX;
         this.touchStartY = e.touches[0].clientY;
         const coords = this.getCanvasCoords(e);
-        if (this.onPointerDrag) this.onPointerDrag(coords.x, coords.y);
+        if (this.onPointerDrag && this.onPointerDrag(coords.x, coords.y)) {
+          this.dragMovedPlayer = true;
+        }
       }
     }, { passive: false });
 
@@ -41,13 +45,17 @@ export class InputHandler {
       e.preventDefault();
       if (this.isDragging && e.touches.length > 0) {
         const coords = this.getCanvasCoords(e);
-        if (this.onPointerDrag) this.onPointerDrag(coords.x, coords.y);
+        if (this.onPointerDrag && this.onPointerDrag(coords.x, coords.y)) {
+          this.dragMovedPlayer = true;
+        }
       }
     }, { passive: false });
 
     this.canvas.addEventListener('touchend', (e) => {
+      const moved = this.dragMovedPlayer;
       this.isDragging = false;
-      if (e.changedTouches.length > 0) {
+      this.dragMovedPlayer = false;
+      if (!moved && e.changedTouches.length > 0) {
         const endX = e.changedTouches[0].clientX;
         const endY = e.changedTouches[0].clientY;
         this.handleSwipe(this.touchStartX, this.touchStartY, endX, endY);
@@ -57,23 +65,32 @@ export class InputHandler {
     // Mouse Drag Events for PC
     this.canvas.addEventListener('mousedown', (e) => {
       this.isDragging = true;
+      this.dragMovedPlayer = false;
       this.mouseStartX = e.clientX;
       this.mouseStartY = e.clientY;
       const coords = this.getCanvasCoords(e);
-      if (this.onPointerDrag) this.onPointerDrag(coords.x, coords.y);
+      if (this.onPointerDrag && this.onPointerDrag(coords.x, coords.y)) {
+        this.dragMovedPlayer = true;
+      }
     });
 
     this.canvas.addEventListener('mousemove', (e) => {
       if (this.isDragging) {
         const coords = this.getCanvasCoords(e);
-        if (this.onPointerDrag) this.onPointerDrag(coords.x, coords.y);
+        if (this.onPointerDrag && this.onPointerDrag(coords.x, coords.y)) {
+          this.dragMovedPlayer = true;
+        }
       }
     });
 
     window.addEventListener('mouseup', (e) => {
       if (this.isDragging) {
+        const moved = this.dragMovedPlayer;
         this.isDragging = false;
-        this.handleSwipe(this.mouseStartX, this.mouseStartY, e.clientX, e.clientY);
+        this.dragMovedPlayer = false;
+        if (!moved) {
+          this.handleSwipe(this.mouseStartX, this.mouseStartY, e.clientX, e.clientY);
+        }
       }
     });
 

@@ -9,6 +9,7 @@ export class Renderer2D {
 
     this.playerCell = null;
     this.pathHistory = [];
+    this.visualPlayerPos = null;
   }
 
   setTheme(theme) {
@@ -39,7 +40,7 @@ export class Renderer2D {
     this.ctx.scale(dpr, dpr);
   }
 
-  render(grid, playerCell, pathHistory = []) {
+  render(grid, playerCell, pathHistory = [], visualPlayerPos = null) {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     if (width === 0 || height === 0) return;
@@ -49,6 +50,7 @@ export class Renderer2D {
 
     this.playerCell = playerCell;
     this.pathHistory = pathHistory;
+    this.visualPlayerPos = visualPlayerPos;
 
     switch (grid.shape) {
       case 'circle':
@@ -260,8 +262,8 @@ export class Renderer2D {
     this.ctx.stroke();
 
     if (this.playerCell) {
-      const px = offsetX + (this.playerCell.col + 0.5) * cellSize;
-      const py = offsetY + (this.playerCell.row + 0.5) * cellSize;
+      const px = this.visualPlayerPos ? this.visualPlayerPos.x : offsetX + (this.playerCell.col + 0.5) * cellSize;
+      const py = this.visualPlayerPos ? this.visualPlayerPos.y : offsetY + (this.playerCell.row + 0.5) * cellSize;
       this.drawAvatar(px, py, cellSize * 0.42);
     }
   }
@@ -312,7 +314,7 @@ export class Renderer2D {
       this.drawMarker(pt.x, pt.y, hexR * 0.5, '🏆', 'rgba(255, 118, 117, 0.3)');
     }
     if (this.playerCell) {
-      const pt = this.getAxialHexCenter(this.playerCell.q, this.playerCell.r, hexR, centerX, centerY);
+      const pt = this.visualPlayerPos || this.getAxialHexCenter(this.playerCell.q, this.playerCell.r, hexR, centerX, centerY);
       this.drawAvatar(pt.x, pt.y, hexR * 0.5);
     }
   }
@@ -428,7 +430,7 @@ export class Renderer2D {
       this.drawMarker(pt.x, pt.y, side * 0.38, '🏆', 'rgba(255, 118, 117, 0.3)');
     }
     if (this.playerCell) {
-      const pt = this.getTrueTriCentroid(this.playerCell.row, this.playerCell.col, side, centerX, topY);
+      const pt = this.visualPlayerPos || this.getTrueTriCentroid(this.playerCell.row, this.playerCell.col, side, centerX, topY);
       this.drawAvatar(pt.x, pt.y, side * 0.35);
     }
   }
@@ -442,7 +444,7 @@ export class Renderer2D {
   }
 
   getStarRadius(angle, outerR) {
-    const innerR = outerR * 0.5;
+    const innerR = outerR * 0.58;
     const alpha = Math.PI / 5; // 36 degrees
     const sectorAngle = (2 * Math.PI) / 5; // 72 degrees
 
@@ -457,10 +459,35 @@ export class Renderer2D {
     return numerator / denominator;
   }
 
+  getStarAngleOffset() {
+    // Starts at Valley 4 (-126 deg) so Ring 1's 5 sectors and Ring 2-6's middle sectors
+    // sit symmetrically centered on all 5 star tips with zero needle-splitting tip walls.
+    return -Math.PI / 2 - Math.PI / 5;
+  }
+
+  getStarContourAngles(startAngle, endAngle) {
+    // Include any exact star tip or valley vertex (-pi/2 + k*pi/5) strictly between start & end
+    const step = Math.PI / 5;
+    const base = -Math.PI / 2;
+    const dir = endAngle >= startAngle ? 1 : -1;
+    const lo = Math.min(startAngle, endAngle);
+    const hi = Math.max(startAngle, endAngle);
+    const eps = 1e-6;
+    const kStart = Math.ceil((lo - base + eps) / step);
+    const kEnd = Math.floor((hi - base - eps) / step);
+
+    const midAngles = [];
+    for (let k = kStart; k <= kEnd; k++) {
+      midAngles.push(base + k * step);
+    }
+    if (dir < 0) midAngles.reverse();
+    return [startAngle, ...midAngles, endAngle];
+  }
+
   getStarCoords(c, cx, cy, totalRings, outerR) {
     if (!c || c.row === 0) return { x: cx, y: cy };
     const numS = c.numSectors || 1;
-    const angle = ((c.col + 0.5) / numS) * 2 * Math.PI - Math.PI / 2;
+    const angle = ((c.col + 0.5) / numS) * 2 * Math.PI + this.getStarAngleOffset();
     const starR = this.getStarRadius(angle, outerR);
     const r = ((c.row + 0.5) / totalRings) * starR;
     return {
@@ -474,11 +501,12 @@ export class Renderer2D {
 
     const totalRings = grid.rings || 4;
     const isStar = grid.shape === 'star';
+    const angleOffset = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
 
     const getCellAngle = (c) => {
       if (c.row === 0) return -Math.PI / 2;
       const numS = c.numSectors || 1;
-      return ((c.col + 0.5) / numS) * 2 * Math.PI - Math.PI / 2;
+      return ((c.col + 0.5) / numS) * 2 * Math.PI + angleOffset;
     };
 
     const getCellRadiusRatio = (c) => {
@@ -493,6 +521,28 @@ export class Renderer2D {
         x: centerX + r * Math.cos(angle),
         y: centerY + r * Math.sin(angle)
       };
+    };
+
+    const traceArcSegment = (ctx, rRatio, aStart, aEnd) => {
+      let dAngle = aEnd - aStart;
+      while (dAngle > Math.PI) dAngle -= 2 * Math.PI;
+      while (dAngle < -Math.PI) dAngle += 2 * Math.PI;
+      if (Math.abs(dAngle) < 1e-4) return;
+
+      if (isStar) {
+        const verts = this.getStarContourAngles(aStart, aStart + dAngle);
+        for (let k = 1; k < verts.length; k++) {
+          const pt = getPointAt(rRatio, verts[k]);
+          ctx.lineTo(pt.x, pt.y);
+        }
+      } else {
+        const steps = Math.max(4, Math.ceil(Math.abs(dAngle) / (Math.PI / 18)));
+        for (let s = 1; s <= steps; s++) {
+          const a = aStart + (s / steps) * dAngle;
+          const pt = getPointAt(rRatio, a);
+          ctx.lineTo(pt.x, pt.y);
+        }
+      }
     };
 
     const tracePath = (ctx) => {
@@ -510,27 +560,37 @@ export class Renderer2D {
         const a2 = getCellAngle(cNext);
 
         if (cCurr.row === cNext.row && cCurr.row > 0) {
-          let dAngle = a2 - a1;
-          while (dAngle > Math.PI) dAngle -= 2 * Math.PI;
-          while (dAngle < -Math.PI) dAngle += 2 * Math.PI;
-
-          const steps = Math.max(4, Math.ceil(Math.abs(dAngle) / (Math.PI / 18)));
-          for (let s = 1; s <= steps; s++) {
-            const a = a1 + (s / steps) * dAngle;
-            const pt = getPointAt(r1, a);
-            ctx.lineTo(pt.x, pt.y);
-          }
-        } else {
+          traceArcSegment(ctx, r1, a1, a2);
+        } else if (cCurr.row === 0 || cNext.row === 0) {
           const pt2 = getPointAt(r2, a2);
           ctx.lineTo(pt2.x, pt2.y);
+        } else {
+          // Route radially through the narrower sector's angle so transitions across
+          // sector-doubling/tripling boundaries pass dead-center through the doorway.
+          const doorAngle = (cNext.numSectors >= cCurr.numSectors) ? a2 : a1;
+          const borderRatio = Math.max(cCurr.row, cNext.row) / totalRings;
+          if (cNext.numSectors > cCurr.numSectors) {
+            traceArcSegment(ctx, r1, a1, doorAngle);
+          }
+          const doorPt = getPointAt(borderRatio, doorAngle);
+          ctx.lineTo(doorPt.x, doorPt.y);
+          if (cNext.numSectors < cCurr.numSectors) {
+            const pEndRing = getPointAt(r2, doorAngle);
+            ctx.lineTo(pEndRing.x, pEndRing.y);
+            traceArcSegment(ctx, r2, doorAngle, a2);
+          } else {
+            const pt2 = getPointAt(r2, a2);
+            ctx.lineTo(pt2.x, pt2.y);
+          }
         }
       }
     };
 
-    const brushWidth = Math.max(6, (outerR / totalRings) * 0.35);
+    const effectiveRingStep = isStar ? (outerR * 0.58) / totalRings : outerR / totalRings;
+    const brushWidth = Math.max(3.5, Math.min(14, effectiveRingStep * 0.42));
 
     // Pass 1: Soft Translucent Outer Glow
-    this.ctx.lineWidth = brushWidth * 1.4;
+    this.ctx.lineWidth = brushWidth * 1.3;
     this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
@@ -552,67 +612,74 @@ export class Renderer2D {
     const centerY = height / 2;
     const outerR = Math.min(width, height) / 2 - 36;
     const totalRings = grid.rings || 4;
+    const angleOffset = this.getStarAngleOffset();
+    const valleyRingStep = (outerR * 0.58) / totalRings;
 
     this.ctx.beginPath();
-    this.ctx.lineWidth = 6;
+    this.ctx.lineWidth = Math.max(3.5, Math.min(6, valleyRingStep * 0.28));
     this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+    this.ctx.lineCap = 'round';
+    this.ctx.lineJoin = 'round';
     this.drawStarBoundary(centerX, centerY, outerR, 5);
     this.ctx.stroke();
 
     this.drawPolarTrail(this.pathHistory, grid, centerX, centerY, outerR);
 
-    this.ctx.lineWidth = 3;
+    this.ctx.lineWidth = Math.max(1.5, Math.min(3.5, valleyRingStep * 0.16));
     this.ctx.strokeStyle = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
+    this.ctx.lineCap = 'round';
+    this.ctx.lineJoin = 'round';
 
+    this.ctx.beginPath();
     grid.cells.forEach(c => {
       if (c.row === 0) return;
 
       const r = c.row;
       const s = c.col;
       const numS = c.numSectors || 1;
-      const startAngle = (s / numS) * 2 * Math.PI - Math.PI / 2;
-      const endAngle = ((s + 1) / numS) * 2 * Math.PI - Math.PI / 2;
+      const startAngle = (s / numS) * 2 * Math.PI + angleOffset;
+      const endAngle = ((s + 1) / numS) * 2 * Math.PI + angleOffset;
 
       const starREnd = this.getStarRadius(endAngle, outerR);
       const rInnerEnd = (r / totalRings) * starREnd;
       const rOuterEnd = ((r + 1) / totalRings) * starREnd;
 
-      // Draw Inner Star Contour Arc Wall
+      // Draw exact sharp-vertex Inner Star Contour Wall
       if (c.walls.get('in') !== false) {
-        this.ctx.beginPath();
-        const steps = 6;
-        for (let i = 0; i <= steps; i++) {
-          const a = startAngle + (i / steps) * (endAngle - startAngle);
+        const verts = this.getStarContourAngles(startAngle, endAngle);
+        for (let i = 0; i < verts.length; i++) {
+          const a = verts[i];
           const rad = (r / totalRings) * this.getStarRadius(a, outerR);
           const px = centerX + rad * Math.cos(a);
           const py = centerY + rad * Math.sin(a);
           if (i === 0) this.ctx.moveTo(px, py);
           else this.ctx.lineTo(px, py);
         }
-        this.ctx.stroke();
       }
 
       // Draw Clockwise Radial Wall
       if (c.walls.get('cw') !== false) {
-        this.ctx.beginPath();
         this.ctx.moveTo(centerX + rInnerEnd * Math.cos(endAngle), centerY + rInnerEnd * Math.sin(endAngle));
         this.ctx.lineTo(centerX + rOuterEnd * Math.cos(endAngle), centerY + rOuterEnd * Math.sin(endAngle));
-        this.ctx.stroke();
       }
     });
+    this.ctx.stroke();
+
+    const markerR = Math.max(5.5, Math.min(18, valleyRingStep * 0.44));
+    const avatarR = Math.max(6.5, Math.min(20, valleyRingStep * 0.48));
 
     if (grid.startCell) {
       const sPt = this.getStarCoords(grid.startCell, centerX, centerY, totalRings, outerR);
-      this.drawMarker(sPt.x, sPt.y, (outerR / totalRings) * 0.4, '🏁', 'rgba(0, 184, 148, 0.3)');
+      this.drawMarker(sPt.x, sPt.y, markerR, '🏁', 'rgba(0, 184, 148, 0.3)');
     }
     if (grid.endCell) {
       const ePt = this.getStarCoords(grid.endCell, centerX, centerY, totalRings, outerR);
-      this.drawMarker(ePt.x, ePt.y, (outerR / totalRings) * 0.4, '🏆', 'rgba(255, 234, 167, 0.4)');
+      this.drawMarker(ePt.x, ePt.y, markerR, '🏆', 'rgba(255, 234, 167, 0.4)');
     }
 
     if (this.playerCell) {
-      const pPt = this.getStarCoords(this.playerCell, centerX, centerY, totalRings, outerR);
-      this.drawAvatar(pPt.x, pPt.y, (outerR / totalRings) * 0.45);
+      const pPt = this.visualPlayerPos || this.getStarCoords(this.playerCell, centerX, centerY, totalRings, outerR);
+      this.drawAvatar(pPt.x, pPt.y, avatarR);
     }
   }
 
@@ -671,13 +738,13 @@ export class Renderer2D {
     }
 
     if (this.playerCell) {
-      const pPt = this.getPolarCoords(this.playerCell, centerX, centerY, ringSpacing);
+      const pPt = this.visualPlayerPos || this.getPolarCoords(this.playerCell, centerX, centerY, ringSpacing);
       this.drawAvatar(pPt.x, pPt.y, ringSpacing * 0.45);
     }
   }
 
   drawStarBoundary(cx, cy, outerR, points = 5) {
-    const innerR = outerR * 0.5;
+    const innerR = outerR * 0.58;
     for (let i = 0; i < points * 2; i++) {
       const r = (i % 2 === 0) ? outerR : innerR;
       const angle = (i * Math.PI) / points - Math.PI / 2;
@@ -792,8 +859,9 @@ export class Renderer2D {
         case 'triangle':
           return Math.max(4, Math.floor(s * 0.9));
         case 'circle':
-        case 'star':
           return Math.max(3, Math.floor(s / 2));
+        case 'star':
+          return Math.max(3, Math.round(s * 0.3) + 2);
         case 'square':
         default:
           return s;
