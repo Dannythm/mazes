@@ -73,9 +73,13 @@ export class MazeGenerator {
     const largeGrid = grid.cells.length > 1500;
     const maxCandidates = largeGrid ? 6 : 18;
     // Exponential candidate count: 1 (0..38%), 2 (50%), 5 (70%), 10 (85%), 18 (100%)
-    const candidateCount = chal < 40
+    // When Weave is active at >= 35%, test at least 3 candidates so bridges actively shape the solution!
+    const baseCandidates = chal < 40
       ? 1
       : Math.min(maxCandidates, Math.max(2, Math.round(1 + exp * (maxCandidates - 1))));
+    const candidateCount = (weave && chal >= 35)
+      ? Math.min(maxCandidates, Math.max(3, baseCandidates))
+      : baseCandidates;
 
     // Blend growing-tree long-corridor candidates with Wilson candidates (capped at 25% so
     // high-challenge mazes retain huge full-board diameters alongside Wilson's visual entropy)
@@ -83,19 +87,39 @@ export class MazeGenerator {
       ? Math.min(0.25, Math.pow((chal - 65) / 35, 1.4) * 0.25)
       : 0;
 
+    if (weave && typeof grid.captureBaseTopology === 'function') {
+      grid.captureBaseTopology();
+    }
+
     let bestSnapshot = null;
     let bestScore = -Infinity;
 
     for (let attempt = 0; attempt < candidateCount; attempt++) {
+      if (weave && typeof grid.restoreBaseTopology === 'function') {
+        grid.restoreBaseTopology();
+      }
       const attemptSeed = attempt === 0 ? seed : `${seed}_ch_${chal}_${attempt}`;
       const rng = new SeededRandom(attemptSeed);
 
-      // Mix Wilson's Uniform Spanning Tree candidates with long-branch Growing Tree candidates
-      const useWilson = candidateCount > 1 && wilsonShare > 0 && ((attempt + 0.5) / candidateCount) <= wilsonShare;
-      if (useWilson) {
-        MazeGenerator.carveWilsonUniformTree(grid, rng);
+      // When Weave is enabled, carve tunnels LIVE during Growing Tree generation so the
+      // entire maze grows organically as a braided 3D non-planar labyrinth at the selected size!
+      // (Mix slightly varied Growing Tree parameters across candidates for rich diversity.)
+      if (weave) {
+        grid.startCell = null;
+        grid.endCell = null;
+        const liveBridges = MazeGenerator.carveSpanningTree(grid, rng, style, chal, true);
+        if (liveBridges < 2) {
+          const weaveRng = new SeededRandom(`${attemptSeed}_weave_topup_${chal}`);
+          grid.applyWeaveBridges(weaveRng, chal);
+        }
       } else {
-        MazeGenerator.carveSpanningTree(grid, rng, style, chal);
+        // Mix Wilson's Uniform Spanning Tree candidates with long-branch Growing Tree candidates
+        const useWilson = candidateCount > 1 && wilsonShare > 0 && ((attempt + 0.5) / candidateCount) <= wilsonShare;
+        if (useWilson) {
+          MazeGenerator.carveWilsonUniformTree(grid, rng);
+        } else {
+          MazeGenerator.carveSpanningTree(grid, rng, style, chal, false);
+        }
       }
 
       grid.randomizeStartAndGoal(rng, chal);
@@ -114,11 +138,6 @@ export class MazeGenerator {
     }
 
     const postRng = new SeededRandom(`${seed}_post_${style}_${chal}`);
-
-    // Optional 3D-feeling Over-Under Weave Bridges (on Square mesh)
-    if (weave && grid.meshType === 'square') {
-      grid.applyWeaveBridges(postRng, chal);
-    }
 
     // Optional strategic long-cycle braiding (Loops toggle)
     if (loops) {
@@ -207,10 +226,10 @@ export class MazeGenerator {
     }
   }
 
-  static carveSpanningTree(grid, rng, style = 'balanced', chal = 50) {
+  static carveSpanningTree(grid, rng, style = 'balanced', chal = 50, weave = false) {
     const styleMap = GENERATION_PROFILES[style] || GENERATION_PROFILES.balanced;
     const baseProfile = styleMap[grid.shape] || styleMap.square;
-    const isPolar = (grid.shape === 'circle' || grid.shape === 'star');
+    const isPolar = (grid.meshType === 'polar_circle' || grid.meshType === 'polar_star');
 
     // At high challenge, boost newestProb slightly even in Branchy so the diameter stays huge,
     // while using mid-list picks to grow deep competing false subtrees rather than short stubs.
@@ -221,6 +240,15 @@ export class MazeGenerator {
       newestProb = Math.min(0.90, Math.max(0.68, baseProfile.newestProb + (0.86 - baseProfile.newestProb) * 0.65 * highFactor));
       midPickProb = (1 - newestProb) * (0.50 + 0.40 * highFactor);
     }
+
+    // Live Weave budget & carving attraction scale smoothly with board size and Challenge!
+    const x = chal / 100;
+    const baseDensity = grid.meshType === 'triangle'
+      ? (0.025 + 0.038 * x)
+      : (grid.meshType === 'hexagon' ? (0.045 + 0.065 * x) : (0.055 + 0.085 * x));
+    const maxLiveBridges = weave ? Math.max(3, Math.min(56, Math.round(grid.cells.length * baseDensity))) : 0;
+    const weaveWeight = 0.65 + 2.6 * Math.pow(x, 1.25);
+    let liveBridges = 0;
 
     MazeGenerator.resetWalls(grid);
 
@@ -247,19 +275,22 @@ export class MazeGenerator {
       const straightPen = Math.max(0.28, baseProfile.straightPenalty - highFactor * 0.25);
 
       for (let i = 0; i < unvisited.length; i++) {
-        const dir = unvisited[i].dir;
-        let w = 1.0;
+        const cand = unvisited[i];
+        const dir = cand.dir;
+        let w = cand.isWeaveTunnel ? weaveWeight : 1.0;
 
-        if (isPolar) {
-          const isRadial = (dir === 'in' || dir.startsWith('out'));
-          const isArc = (dir === 'cw' || dir === 'ccw');
-          if (isRadial) {
-            w *= baseProfile.radialBoost + highFactor * 0.25;
-          } else if (isArc && prevDir === dir && streak >= Math.max(2, baseProfile.arcStreakLimit - Math.round(highFactor))) {
-            w *= Math.max(0.25, baseProfile.arcPenalty - highFactor * 0.15);
+        if (!cand.isWeaveTunnel) {
+          if (isPolar) {
+            const isRadial = (dir === 'in' || dir.startsWith('out'));
+            const isArc = (dir === 'cw' || dir === 'ccw');
+            if (isRadial) {
+              w *= baseProfile.radialBoost + highFactor * 0.25;
+            } else if (isArc && prevDir === dir && streak >= Math.max(2, baseProfile.arcStreakLimit - Math.round(highFactor))) {
+              w *= Math.max(0.25, baseProfile.arcPenalty - highFactor * 0.15);
+            }
+          } else if (prevDir === dir && streak >= straightLim) {
+            w *= straightPen;
           }
-        } else if (prevDir === dir && streak >= straightLim) {
-          w *= straightPen;
         }
 
         weights[i] = w;
@@ -290,6 +321,13 @@ export class MazeGenerator {
 
       const current = active[activeIdx];
 
+      // Never branch sideways off an existing overpass bridge cell (keeps strict degree-2 crossings!)
+      if (current.isOver || current.isUnder) {
+        if (activeIdx === active.length - 1) active.pop();
+        else active.splice(activeIdx, 1);
+        continue;
+      }
+
       const unvisitedNeighbors = [];
       for (let [dir, neighbor] of current.neighbors.entries()) {
         if (neighbor && !neighbor.visited) {
@@ -297,17 +335,35 @@ export class MazeGenerator {
         }
       }
 
+      // Live Weave: if current faces an already-carved straight corridor with an unvisited cell
+      // on the far side, offer diving right underneath it as a live bridge tunnel!
+      if (weave && liveBridges < maxLiveBridges && typeof grid.findLiveWeaveOptions === 'function') {
+        const weaveOpts = grid.findLiveWeaveOptions(current);
+        for (let k = 0; k < weaveOpts.length; k++) {
+          unvisitedNeighbors.push(weaveOpts[k]);
+        }
+      }
+
       if (unvisitedNeighbors.length > 0) {
-        const { dir, cell: nextCell } = pickWeightedNeighbor(current, unvisitedNeighbors);
+        const picked = pickWeightedNeighbor(current, unvisitedNeighbors);
+        const dir = picked.dir;
+        let nextCell = picked.cell;
 
-        current.removeWall(dir);
+        if (picked.isWeaveTunnel) {
+          nextCell = grid.executeLiveWeaveTunnel(picked.weavePlan);
+          liveBridges++;
+        } else {
+          current.removeWall(dir);
+        }
 
-        nextCell.visited = true;
-        const prevDir = entryDir.get(current);
-        const prevStreak = runStreak.get(current) || 0;
-        entryDir.set(nextCell, dir);
-        runStreak.set(nextCell, prevDir === dir ? prevStreak + 1 : 1);
-        active.push(nextCell);
+        if (nextCell) {
+          nextCell.visited = true;
+          const prevDir = entryDir.get(current);
+          const prevStreak = runStreak.get(current) || 0;
+          entryDir.set(nextCell, dir);
+          runStreak.set(nextCell, prevDir === dir ? prevStreak + 1 : 1);
+          active.push(nextCell);
+        }
       } else {
         if (activeIdx === active.length - 1) {
           active.pop();
@@ -316,25 +372,84 @@ export class MazeGenerator {
         }
       }
     }
+
+    // Safety sweep: if a rare perimeter cell was left unvisited behind a closed hex bridge wall,
+    // connect it cleanly to any visited non-bridge neighbor so 100% connectivity is guaranteed.
+    if (weave) {
+      let progress = true;
+      while (progress) {
+        progress = false;
+        for (let i = 0; i < grid.cells.length; i++) {
+          const c = grid.cells[i];
+          if (c.visited) continue;
+          for (const [dir, nb] of c.neighbors.entries()) {
+            if (nb && nb.visited && !nb.isOver && !nb.isUnder) {
+              c.removeWall(dir);
+              c.visited = true;
+              progress = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    return liveBridges;
   }
 
   static snapshotGrid(grid) {
-    const walls = grid.cells.map(c => {
-      const m = new Map();
-      for (let [dir, val] of c.walls.entries()) m.set(dir, val);
-      return m;
-    });
-    return { walls, startCell: grid.startCell, endCell: grid.endCell };
+    const cells = grid.cells.slice();
+    const walls = cells.map(c => new Map(c.walls));
+    const neighbors = grid.hasWeave ? cells.map(c => new Map(c.neighbors)) : null;
+    const bridgeMeta = grid.hasWeave
+      ? cells.map(c => (c.isOver || c.isUnder) ? {
+          isOver: c.isOver,
+          isUnder: c.isUnder,
+          overAxis: c.overAxis,
+          underAxis: c.underAxis,
+          overDirs: c.overDirs ? c.overDirs.slice() : undefined,
+          underDirs: c.underDirs ? c.underDirs.slice() : undefined,
+          bridgeOver: c.bridgeOver,
+          bridgeUnder: c.bridgeUnder,
+          isTriBridgePrimary: c.isTriBridgePrimary,
+          bridgePartner: c.bridgePartner,
+          bridgeOverEnds: c.bridgeOverEnds ? c.bridgeOverEnds.slice() : undefined,
+          bridgeUnderEnds: c.bridgeUnderEnds ? c.bridgeUnderEnds.slice() : undefined,
+          bridgeHiddenDir: c.bridgeHiddenDir,
+          bridgeT1: c.bridgeT1,
+          bridgeT2: c.bridgeT2
+        } : null)
+      : null;
+    return {
+      cells,
+      walls,
+      neighbors,
+      bridgeMeta,
+      hasWeave: Boolean(grid.hasWeave),
+      startCell: grid.startCell,
+      endCell: grid.endCell
+    };
   }
 
   static restoreSnapshot(grid, snap) {
+    if (snap.hasWeave && typeof grid.restoreBaseTopology === 'function') {
+      grid.restoreBaseTopology();
+    }
+    grid.cells = snap.cells.slice();
     for (let i = 0; i < grid.cells.length; i++) {
       const c = grid.cells[i];
-      const saved = snap.walls[i];
-      for (let [dir, val] of saved.entries()) {
-        c.walls.set(dir, val);
+      if (snap.neighbors) {
+        c.neighbors = new Map(snap.neighbors[i]);
+      }
+      c.walls = new Map(snap.walls[i]);
+      if (snap.bridgeMeta && snap.bridgeMeta[i]) {
+        const bm = snap.bridgeMeta[i];
+        Object.keys(bm).forEach(k => {
+          if (bm[k] !== undefined) c[k] = bm[k];
+        });
       }
     }
+    grid.hasWeave = Boolean(snap.hasWeave);
     grid.startCell = snap.startCell;
     grid.endCell = snap.endCell;
   }
@@ -469,7 +584,46 @@ export class MazeGenerator {
       }
     }
 
+    // Weave non-planar difficulty metrics:
+    // - Reward solutions that actively traverse BOTH overpasses and under-tunnels,
+    // - Strongly reward SELF-CROSSING bridges (where the true solution goes OVER a bridge
+    //   and later loops back to dive UNDER that exact same bridge!),
+    // - Reward decoy bridge crossings (where a deep false branch crosses over/under the solution).
+    let weaveBonus = 0;
     const exp = Math.pow(chal / 100, 1.8);
+    if (grid.hasWeave) {
+      const solOverBridges = new Set();
+      const solUnderBridges = new Set();
+      for (let i = 0; i < solPath.length; i++) {
+        const c = solPath[i];
+        if (c.isUnder && c.bridgeOver) {
+          solUnderBridges.add(c.bridgeOver);
+        } else if (c.isOver) {
+          const keyBridge = (c.bridgePartner && !c.isTriBridgePrimary) ? c.bridgePartner : c;
+          solOverBridges.add(keyBridge);
+        }
+      }
+      let selfCrossCount = 0;
+      for (const ov of solUnderBridges) {
+        if (solOverBridges.has(ov)) selfCrossCount++;
+      }
+      let decoyBridgeCrossings = 0;
+      for (const ov of solOverBridges) {
+        if (!solUnderBridges.has(ov) && ov.bridgeUnder) decoyBridgeCrossings++;
+      }
+      for (const ov of solUnderBridges) {
+        if (!solOverBridges.has(ov)) decoyBridgeCrossings++;
+      }
+
+      const solBridges = solOverBridges.size + solUnderBridges.size;
+      const balancedLayers = Math.min(solOverBridges.size, solUnderBridges.size);
+      weaveBonus =
+        solBridges * (16 + 32 * exp) +
+        balancedLayers * (20 + 36 * exp) +
+        selfCrossCount * (55 + 110 * exp) +
+        decoyBridgeCrossings * (14 + 22 * exp);
+    }
+
     return (
       solLen * (1.8 + 1.4 * exp) +
       solTurns * (1.0 + 1.2 * exp) +
@@ -479,7 +633,8 @@ export class MazeGenerator {
       totalDecoyDepth * 1.1 +
       decoySubForks * (8 + 6 * exp) +
       goalTraps * (26 + 34 * exp) +
-      Math.min(earlyDecoyBonus, 4) * 16 -
+      Math.min(earlyDecoyBonus, 4) * 16 +
+      weaveBonus -
       shortStubs * (3.0 + 2.0 * exp)
     );
   }

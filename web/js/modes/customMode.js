@@ -42,10 +42,6 @@ export class CustomMode {
         shapeBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.shape = btn.dataset.shape;
-        // If Weave is active on a non-square outer shape, keep Square mesh active so bridges stay orthogonal
-        if (this.weave && this.shape !== 'square' && this.shape !== 'rectangle' && this.mesh !== 'square') {
-          this.setMeshUI('square');
-        }
         this.updateDifficulty();
         this.triggerChange();
       });
@@ -61,13 +57,6 @@ export class CustomMode {
       btn.addEventListener('click', () => {
         const nextMesh = btn.dataset.mesh || 'auto';
         this.setMeshUI(nextMesh);
-        // Selecting a non-square mesh turns Weave off cleanly (Weave uses orthogonal crossings)
-        const effSquare = (nextMesh === 'square') || (nextMesh === 'auto' && (this.shape === 'square' || this.shape === 'rectangle'));
-        if (!effSquare && this.weave) {
-          this.weave = false;
-          const wt = document.getElementById('weaveToggle');
-          if (wt) wt.checked = false;
-        }
         this.updateDifficulty();
         this.triggerChange();
       });
@@ -140,17 +129,12 @@ export class CustomMode {
       });
     }
 
-    // Weave (3D Over-Under Bridges & Tunnels) toggle
+    // Weave (3D Over-Under Bridges & Tunnels — natively supports ALL 6 shapes & ALL meshes!)
     const weaveToggle = document.getElementById('weaveToggle');
     if (weaveToggle) {
       weaveToggle.checked = this.weave;
       weaveToggle.addEventListener('change', (e) => {
         this.weave = Boolean(e.target.checked);
-        // If turning Weave ON while on Circle/Star/Hex/Tri with non-square mesh, switch to Square mesh inside that shape!
-        const effSquare = (this.mesh === 'square') || (this.mesh === 'auto' && (this.shape === 'square' || this.shape === 'rectangle'));
-        if (this.weave && !effSquare && this.setMeshUI) {
-          this.setMeshUI('square');
-        }
         this.updateDifficulty();
         this.triggerChange();
       });

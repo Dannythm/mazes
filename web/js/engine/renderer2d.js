@@ -1562,6 +1562,257 @@ export class Renderer2D {
     }
   }
 
+  // True Hexagonal 3D Weave Overpass Deck:
+  // Preserves 100% native 6-sided honeycomb geometry (NO rectangles cutting across hexagons!):
+  // - Roadbed fills the exact hexagon (V[0..5]), masking the under-tunnel + under-trail beneath.
+  // - Drop shadows cast strictly outward from the 2 open underDirs hex edges into the 2 tunnel neighbors.
+  // - The 2 underDirs edges render as raised mint/purple bridge guardrails; the 2 closedDirs edges remain
+  //   regular solid walls; the 2 overDirs edges stay completely open!
+  drawHexBridgeDeck(c, ctr, hexR, baseWallW, grid, width, height) {
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const isSwirl = this.isPaintSwirlActive();
+    const floorColor = isSpace ? '#1e272e' : '#ffffff';
+    const shadowColor = isSpace ? 'rgba(0, 0, 0, 0.60)' : 'rgba(45, 25, 80, 0.28)';
+    const deckTint = isSpace ? 'rgba(0, 206, 201, 0.14)' : 'rgba(155, 89, 182, 0.13)';
+    const wallColor = isSpace ? '#81ecec' : '#6c5ce7';
+    const railColor = isSpace ? '#55efc4' : '#8e44ad';
+
+    const ALL_DIRS = ['right', 'down-right', 'down-left', 'left', 'up-left', 'up-right'];
+    const underSet = new Set(c.underDirs || []);
+    const overSet = new Set(c.overDirs || []);
+
+    // Exact 6 vertices V[0..5] of hexagon M (matching traceAxialHexWalls!)
+    const V = [];
+    for (let k = 0; k < 6; k++) {
+      const ang = (k * 60 - 30) * (Math.PI / 180);
+      V.push({ x: ctr.x + hexR * Math.cos(ang), y: ctr.y + hexR * Math.sin(ang) });
+    }
+    const warp = (p) => (isSwirl ? this.warpLiquidPoint(p.x, p.y, grid, width, height) : p);
+
+    const fillPoly = (pts, fill) => {
+      ctx.beginPath();
+      for (let k = 0; k < pts.length; k++) {
+        const w = warp(pts[k]);
+        if (k === 0) ctx.moveTo(w.x, w.y);
+        else ctx.lineTo(w.x, w.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+
+    // Pass 1: Drop shadows cast outward from the 2 underDirs hex edges directly into the 2 tunnel neighbors
+    for (let k = 0; k < 6; k++) {
+      if (!underSet.has(ALL_DIRS[k])) continue;
+      const a = V[k], b = V[(k + 1) % 6];
+      const ex = b.x - a.x, ey = b.y - a.y;
+      const len = Math.hypot(ex, ey);
+      if (len < 2) continue;
+      let nx = -ey / len, ny = ex / len;
+      const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+      if ((mx - ctr.x) * nx + (my - ctr.y) * ny < 0) { nx = -nx; ny = -ny; }
+      const shDepth = hexR * 0.30;
+      const inset = 0.10;
+      const aIn = { x: a.x + ex * inset, y: a.y + ey * inset };
+      const bIn = { x: b.x - ex * inset, y: b.y - ey * inset };
+      fillPoly([
+        aIn,
+        bIn,
+        { x: bIn.x + nx * shDepth, y: bIn.y + ny * shDepth },
+        { x: aIn.x + nx * shDepth, y: aIn.y + ny * shDepth }
+      ], shadowColor);
+    }
+
+    // Pass 2: Full hexagonal overpass roadbed (V[0..5]) masking the under-tunnel + under-trail beneath
+    fillPoly(V, floorColor);
+    fillPoly(V, deckTint);
+
+    // Pass 3: Re-stroke the 2 regular closed non-tunnel hex walls cleanly along the hexagon perimeter
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      const dir = ALL_DIRS[k];
+      if (!overSet.has(dir) && !underSet.has(dir)) {
+        const p1 = V[k], p2 = V[(k + 1) % 6];
+        this.traceWallSegment(ctx, p1.x, p1.y, p2.x, p2.y, grid, width, height, 4);
+      }
+    }
+    this.strokeStyledWalls(baseWallW, wallColor);
+
+    // Pass 4: Raised mint/purple bridge guardrails along the exact 2 underDirs hex edges!
+    ctx.beginPath();
+    for (let k = 0; k < 6; k++) {
+      if (!underSet.has(ALL_DIRS[k])) continue;
+      const p1 = V[k], p2 = V[(k + 1) % 6];
+      this.traceWallSegment(ctx, p1.x, p1.y, p2.x, p2.y, grid, width, height, 4);
+    }
+    this.strokeStyledWalls(Math.max(3.6, baseWallW * 1.25), railColor);
+  }
+
+  // Specialized 3D Triangle Rhombus Weave Overpass Deck:
+  // Locks 100% vertex-to-vertex onto the exact 4 corners of the 2-triangle diamond (T1 U T2)!
+  // The two raised guardrails lie directly on the 2 hidden tunnel-entrance triangle edges,
+  // joining seamlessly with all surrounding triangle maze walls (zero floating detached bars!).
+  drawTriRhombusBridgeDeck(edge1, edge2, baseWallW, grid, width, height) {
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const isSwirl = this.isPaintSwirlActive();
+    const floorColor = isSpace ? '#1e272e' : '#ffffff';
+    const shadowColor = isSpace ? 'rgba(0, 0, 0, 0.58)' : 'rgba(45, 25, 80, 0.26)';
+    const deckTint = isSpace ? 'rgba(0, 206, 201, 0.13)' : 'rgba(155, 89, 182, 0.12)';
+
+    let [p1, p2] = edge1;
+    let [q1, q2] = edge2;
+    // Align edge1 and edge2 in the same parallel direction so (p1, p2, q2, q1) is a non-self-intersecting rhombus
+    const dot = (p2.x - p1.x) * (q2.x - q1.x) + (p2.y - p1.y) * (q2.y - q1.y);
+    if (dot < 0) {
+      const tmp = q1; q1 = q2; q2 = tmp;
+    }
+
+    const warp = (x, y) => (isSwirl ? this.warpLiquidPoint(x, y, grid, width, height) : { x, y });
+    const fillQuadPts = (a, b, d, e, fill) => {
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.lineTo(e.x, e.y);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+
+    const cx = (p1.x + p2.x + q1.x + q2.x) * 0.25;
+    const cy = (p1.y + p2.y + q1.y + q2.y) * 0.25;
+
+    // Pass 1: Drop shadows cast outward from each guardrail edge directly into the 2 under-tunnel triangles
+    const drawEdgeShadow = (a, b) => {
+      const ex = b.x - a.x, ey = b.y - a.y;
+      const len = Math.hypot(ex, ey);
+      if (len < 2) return;
+      let nx = -ey / len, ny = ex / len;
+      const mx = (a.x + b.x) * 0.5, my = (a.y + b.y) * 0.5;
+      if ((mx - cx) * nx + (my - cy) * ny < 0) { nx = -nx; ny = -ny; }
+      const shDepth = len * 0.24;
+      const inset = 0.14;
+      const aIn = { x: a.x + ex * inset, y: a.y + ey * inset };
+      const bIn = { x: b.x - ex * inset, y: b.y - ey * inset };
+      fillQuadPts(
+        warp(aIn.x, aIn.y),
+        warp(bIn.x, bIn.y),
+        warp(bIn.x + nx * shDepth, bIn.y + ny * shDepth),
+        warp(aIn.x + nx * shDepth, aIn.y + ny * shDepth),
+        shadowColor
+      );
+    };
+    drawEdgeShadow(p1, p2);
+    drawEdgeShadow(q1, q2);
+
+    // Pass 2: Solid rhombus roadbed masking the under-tunnel + under-trail + dimmed under-avatar
+    const w1 = warp(p1.x, p1.y);
+    const w2 = warp(p2.x, p2.y);
+    const w3 = warp(q2.x, q2.y);
+    const w4 = warp(q1.x, q1.y);
+    fillQuadPts(w1, w2, w3, w4, floorColor);
+    fillQuadPts(w1, w2, w3, w4, deckTint);
+
+    // Pass 3: Vertex-locked raised guardrails directly along the exact 2 triangle tunnel edges!
+    ctx.beginPath();
+    this.traceWallSegment(ctx, p1.x, p1.y, p2.x, p2.y, grid, width, height, 4);
+    this.traceWallSegment(ctx, q1.x, q1.y, q2.x, q2.y, grid, width, height, 4);
+    this.strokeStyledWalls(Math.max(3.2, baseWallW * 1.15), isSpace ? '#55efc4' : '#8e44ad');
+  }
+
+  // Shared 3D-feeling curved Polar overpass deck (used natively by Circle AND 5-Point Star Weave bridges!)
+  drawPolarBridgeDeck(c, grid, cx, cy, outerR, totalRings, isStar, baseWallW, width, height) {
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const isSwirl = this.isPaintSwirlActive();
+    const floorColor = isSpace ? '#1e272e' : '#ffffff';
+    const shadowColor = isSpace ? 'rgba(0, 0, 0, 0.58)' : 'rgba(45, 25, 80, 0.24)';
+    const deckTint = isSpace ? 'rgba(0, 206, 201, 0.12)' : 'rgba(155, 89, 182, 0.11)';
+
+    const r = c.row;
+    const s = c.col;
+    const numS = c.numSectors || 1;
+    const angleOffset = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+    const aStart = (s / numS) * 2 * Math.PI + angleOffset;
+    const aEnd = ((s + 1) / numS) * 2 * Math.PI + angleOffset;
+    const rInFrac = r / totalRings;
+    const rOutFrac = (r + 1) / totalRings;
+
+    const ptAt = (rFrac, ang) => {
+      const baseR = isStar ? this.getStarRadius(ang, outerR) : outerR;
+      const rad = rFrac * baseR;
+      const rx = cx + rad * Math.cos(ang);
+      const ry = cy + rad * Math.sin(ang);
+      return isSwirl ? this.warpLiquidPoint(rx, ry, grid, width, height) : { x: rx, y: ry };
+    };
+
+    const sampleAngles = (a0, a1) => {
+      if (isStar) return this.getStarContourAngles(a0, a1);
+      const steps = 8;
+      const arr = [];
+      for (let i = 0; i <= steps; i++) arr.push(a0 + (i / steps) * (a1 - a0));
+      return arr;
+    };
+
+    const fillPolarBand = (r0, r1, a0, a1, fill) => {
+      const angs = sampleAngles(a0, a1);
+      ctx.beginPath();
+      for (let i = 0; i < angs.length; i++) {
+        const p = ptAt(r0, angs[i]);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      for (let i = angs.length - 1; i >= 0; i--) {
+        const p = ptAt(r1, angs[i]);
+        ctx.lineTo(p.x, p.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+
+    if (c.overAxis === 'ring') {
+      const dA = aEnd - aStart;
+      const extA = dA * 0.12;
+      const shR = 0.20 / totalRings;
+      fillPolarBand(Math.max(0.05, rInFrac - shR), Math.min(0.99, rOutFrac + shR), aStart + dA * 0.08, aEnd - dA * 0.08, shadowColor);
+      fillPolarBand(rInFrac, rOutFrac, aStart - extA, aEnd + extA, floorColor);
+      fillPolarBand(rInFrac, rOutFrac, aStart - extA, aEnd + extA, deckTint);
+      const angs = sampleAngles(aStart - extA, aEnd + extA);
+      ctx.beginPath();
+      for (let i = 0; i < angs.length; i++) {
+        const p = ptAt(rInFrac, angs[i]);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      for (let i = 0; i < angs.length; i++) {
+        const p = ptAt(rOutFrac, angs[i]);
+        if (i === 0) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+      }
+      this.strokeStyledWalls(Math.max(2.8, baseWallW * 1.15), isSpace ? '#55efc4' : '#8e44ad');
+    } else {
+      const dA = aEnd - aStart;
+      const extR = 0.10 / totalRings;
+      const shA = dA * 0.22;
+      const r0 = Math.max(0.05, rInFrac - extR);
+      const r1 = Math.min(0.99, rOutFrac + extR);
+      fillPolarBand(rInFrac + 0.06 / totalRings, rOutFrac - 0.06 / totalRings, aStart - shA, aEnd + shA, shadowColor);
+      fillPolarBand(r0, r1, aStart, aEnd, floorColor);
+      fillPolarBand(r0, r1, aStart, aEnd, deckTint);
+      const pA0 = ptAt(r0, aStart), pA1 = ptAt(r1, aStart);
+      const pB0 = ptAt(r0, aEnd), pB1 = ptAt(r1, aEnd);
+      ctx.beginPath();
+      ctx.moveTo(pA0.x, pA0.y);
+      ctx.lineTo(pA1.x, pA1.y);
+      ctx.moveTo(pB0.x, pB0.y);
+      ctx.lineTo(pB1.x, pB1.y);
+      this.strokeStyledWalls(Math.max(2.8, baseWallW * 1.15), isSpace ? '#55efc4' : '#8e44ad');
+    }
+  }
+
   // Computes exact hexR, centerX, centerY for both native Hexagon AND custom hex-masked shapes
   getHexLayout(grid, width, height) {
     const padding = 40;
@@ -1610,7 +1861,7 @@ export class Renderer2D {
       this.ctx.stroke();
     }
 
-    const isSliding = this.slidingEnabled && !grid.isCustomMesh;
+    const isSliding = this.slidingEnabled && !grid.isCustomMesh && !grid.hasWeave;
     const slideP = isSliding ? this.slideProgress : 0;
     const hexStepX = hexR * 1.732;
     const isSwirl = this.isPaintSwirlActive();
@@ -1623,11 +1874,41 @@ export class Renderer2D {
       return pt;
     };
 
-    const trailPts = this.pathHistory.map(c => {
-      const pt = getHexSlidCenter(c);
-      return isSwirl ? this.warpLiquidPoint(pt.x, pt.y, grid, width, height) : pt;
-    });
-    this.drawSmoothBrushTrail(trailPts, hexR * 0.4);
+    const drawHexTrailSlice = (cells, dimmed = false) => {
+      if (!cells || cells.length < 2) return;
+      const pts = cells.map(c => {
+        const pt = getHexSlidCenter(c);
+        return isSwirl ? this.warpLiquidPoint(pt.x, pt.y, grid, width, height) : pt;
+      });
+      if (dimmed) {
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.55;
+        this.drawSmoothBrushTrail(pts, hexR * 0.4);
+        this.ctx.restore();
+      } else {
+        this.drawSmoothBrushTrail(pts, hexR * 0.4);
+      }
+    };
+
+    if (grid.hasWeave && this.pathHistory.length >= 2) {
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if (a.isUnder || b.isUnder) drawHexTrailSlice([a, b], true);
+      }
+      let run = [];
+      for (let i = 0; i < this.pathHistory.length; i++) {
+        const c = this.pathHistory[i];
+        if (c.isOver || c.isUnder) {
+          if (run.length >= 2) drawHexTrailSlice(run, false);
+          run = [];
+        } else {
+          run.push(c);
+        }
+      }
+      if (run.length >= 2) drawHexTrailSlice(run, false);
+    } else {
+      drawHexTrailSlice(this.pathHistory, false);
+    }
 
     this.ctx.save();
     if (isSliding) {
@@ -1640,6 +1921,7 @@ export class Renderer2D {
     this.ctx.beginPath();
 
     grid.cells.forEach(c => {
+      if (c.isUnder) return;
       const baseCenter = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
       if (isSliding) {
         const dir = grid.getSlidingLaneDir(c);
@@ -1666,7 +1948,32 @@ export class Renderer2D {
       const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(baseE.x, baseE.y, grid, width, height) : baseE;
       this.drawGoalMarker(ePt.x, ePt.y, hexR * 0.5, 'rgba(255, 118, 117, 0.3)');
     }
-    if (this.playerCell) {
+
+    if (this.playerCell && this.playerCell.isUnder) {
+      const basePt = this.visualPlayerPos || getHexSlidCenter(this.playerCell);
+      const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(basePt.x, basePt.y, grid, width, height) : basePt;
+      this.ctx.save();
+      this.ctx.globalAlpha = 0.55;
+      this.drawAvatar(pPt.x, pPt.y, hexR * 0.46);
+      this.ctx.restore();
+    }
+
+    if (grid.hasWeave) {
+      grid.cells.forEach(c => {
+        if (!c.isOver || !c.overDirs) return;
+        const ctr = getHexSlidCenter(c);
+        this.drawHexBridgeDeck(c, ctr, hexR, baseWallW, grid, width, height);
+      });
+
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if ((a.isOver || b.isOver) && !a.isUnder && !b.isUnder) {
+          drawHexTrailSlice([a, b], false);
+        }
+      }
+    }
+
+    if (this.playerCell && !this.playerCell.isUnder) {
       const basePt = this.visualPlayerPos || getHexSlidCenter(this.playerCell);
       const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(basePt.x, basePt.y, grid, width, height) : basePt;
       this.drawAvatar(pPt.x, pPt.y, hexR * 0.5);
@@ -1684,6 +1991,9 @@ export class Renderer2D {
     for (let i = 0; i < 6; i++) {
       const dir = dirs[i];
       if (skipOuterLeft && !cell.neighbors.has(dir) && (dir === 'left' || dir === 'up-left' || dir === 'down-left')) {
+        continue;
+      }
+      if (cell.isOver && cell.underDirs && (dir === cell.underDirs[0] || dir === cell.underDirs[1])) {
         continue;
       }
       if (cell.walls.get(dir) !== false && !this.isGrowingHeadEdge(cell, cell.neighbors.get(dir))) {
@@ -1716,6 +2026,11 @@ export class Renderer2D {
   }
 
   getTriCellCentroid(c, side, centerX, topY) {
+    if (c.isUnder && c.bridgeT1 && c.bridgeT2) {
+      const p1 = this.getTriCellCentroid(c.bridgeT1, side, centerX, topY);
+      const p2 = this.getTriCellCentroid(c.bridgeT2, side, centerX, topY);
+      return { x: (p1.x + p2.x) * 0.5, y: (p1.y + p2.y) * 0.5 };
+    }
     const h = side * 0.866;
     const y = topY + (c.row + 0.5) * h;
     if (c.customTriCols) {
@@ -1741,7 +2056,7 @@ export class Renderer2D {
       this.ctx.stroke();
     }
 
-    const isSliding = this.slidingEnabled && !grid.isCustomMesh;
+    const isSliding = this.slidingEnabled && !grid.isCustomMesh && !grid.hasWeave;
     const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
 
@@ -1753,14 +2068,42 @@ export class Renderer2D {
       return pt;
     };
 
-    if (isSwirl || isSliding || grid.isCustomMesh) {
-      const wPts = this.pathHistory.map(c => {
+    const drawTriTrailSlice = (cells, dimmed = false) => {
+      if (!cells || cells.length < 2) return;
+      const wPts = cells.map(c => {
         const raw = getTriSlidCenter(c);
         return isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw;
       });
-      this.drawSmoothBrushTrail(wPts, side * 0.3);
+      if (dimmed) {
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.55;
+        this.drawSmoothBrushTrail(wPts, side * 0.3);
+        this.ctx.restore();
+      } else if (isSwirl || isSliding || grid.isCustomMesh || grid.hasWeave) {
+        this.drawSmoothBrushTrail(wPts, side * 0.3);
+      } else {
+        this.drawTriangleBrushTrail(cells, side, centerX, topY, side * 0.3);
+      }
+    };
+
+    if (grid.hasWeave && this.pathHistory.length >= 2) {
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if (a.isUnder || b.isUnder) drawTriTrailSlice([a, b], true);
+      }
+      let run = [];
+      for (let i = 0; i < this.pathHistory.length; i++) {
+        const c = this.pathHistory[i];
+        if (c.isOver || c.isUnder) {
+          if (run.length >= 2) drawTriTrailSlice(run, false);
+          run = [];
+        } else {
+          run.push(c);
+        }
+      }
+      if (run.length >= 2) drawTriTrailSlice(run, false);
     } else {
-      this.drawTriangleBrushTrail(this.pathHistory, side, centerX, topY, side * 0.3);
+      drawTriTrailSlice(this.pathHistory, false);
     }
 
     this.ctx.save();
@@ -1774,9 +2117,11 @@ export class Renderer2D {
     this.ctx.beginPath();
 
     grid.cells.forEach(c => {
+      if (c.isUnder) return;
       const r = c.row;
       const col = c.col;
       const isUpright = c.isUpright;
+      const hideDir = c.isOver ? c.bridgeHiddenDir : null;
 
       const yTop = topY + r * h;
       const yBot = yTop + h;
@@ -1802,13 +2147,13 @@ export class Renderer2D {
             xA = xL + side * 0.5;
           }
 
-          if (c.walls.get('right') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('right'))) {
+          if (hideDir !== 'right' && c.walls.get('right') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('right'))) {
             this.traceWallSegment(this.ctx, xA, yTop, xR, yBot, grid, width, height, 4);
           }
-          if (c.walls.get('down') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('down'))) {
+          if (hideDir !== 'down' && c.walls.get('down') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('down'))) {
             this.traceWallSegment(this.ctx, xL, yBot, xR, yBot, grid, width, height, 4);
           }
-          if (c.walls.get('left') !== false && !(isSliding && col === 0) && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
+          if (hideDir !== 'left' && c.walls.get('left') !== false && !(isSliding && col === 0) && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
             this.traceWallSegment(this.ctx, xL, yBot, xA, yTop, grid, width, height, 4);
           }
         } else {
@@ -1826,13 +2171,13 @@ export class Renderer2D {
             xBA = xTL + side * 0.5;
           }
 
-          if (c.walls.get('right') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('right'))) {
+          if (hideDir !== 'right' && c.walls.get('right') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('right'))) {
             this.traceWallSegment(this.ctx, xTR, yTop, xBA, yBot, grid, width, height, 4);
           }
-          if (c.walls.get('up') !== false && !isSliding && !this.isGrowingHeadEdge(c, c.neighbors.get('up'))) {
+          if (hideDir !== 'up' && c.walls.get('up') !== false && !isSliding && !this.isGrowingHeadEdge(c, c.neighbors.get('up'))) {
             this.traceWallSegment(this.ctx, xTL, yTop, xTR, yTop, grid, width, height, 4);
           }
-          if (c.walls.get('left') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
+          if (hideDir !== 'left' && c.walls.get('left') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
             this.traceWallSegment(this.ctx, xTL, yTop, xBA, yBot, grid, width, height, 4);
           }
         }
@@ -1852,7 +2197,74 @@ export class Renderer2D {
       const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(rawE.x, rawE.y, grid, width, height) : rawE;
       this.drawGoalMarker(ePt.x, ePt.y, side * 0.38, 'rgba(255, 118, 117, 0.3)');
     }
-    if (this.playerCell) {
+
+    if (this.playerCell && this.playerCell.isUnder) {
+      const basePt = this.visualPlayerPos || getTriSlidCenter(this.playerCell);
+      const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(basePt.x, basePt.y, grid, width, height) : basePt;
+      this.ctx.save();
+      this.ctx.globalAlpha = 0.55;
+      this.drawAvatar(pPt.x, pPt.y, side * 0.32);
+      this.ctx.restore();
+    }
+
+    if (grid.hasWeave) {
+      const getTriEdgePts = (cell, dirName) => {
+        const r = cell.row, col = cell.col;
+        const yTop = topY + r * h;
+        const yBot = yTop + h;
+        if (cell.isUpright) {
+          let xL, xR, xA;
+          if (cell.customTriCols) {
+            const mid = (cell.customTriCols - 1) / 2;
+            xA = centerX + (col - mid) * side * 0.5;
+            xL = xA - side * 0.5;
+            xR = xA + side * 0.5;
+          } else {
+            const rowLeft = centerX - (r + 1) * side * 0.5;
+            const k = col / 2;
+            xL = rowLeft + k * side;
+            xR = xL + side;
+            xA = xL + side * 0.5;
+          }
+          if (dirName === 'right') return [{ x: xA, y: yTop }, { x: xR, y: yBot }];
+          if (dirName === 'down') return [{ x: xL, y: yBot }, { x: xR, y: yBot }];
+          return [{ x: xL, y: yBot }, { x: xA, y: yTop }];
+        } else {
+          let xTL, xTR, xBA;
+          if (cell.customTriCols) {
+            const mid = (cell.customTriCols - 1) / 2;
+            xBA = centerX + (col - mid) * side * 0.5;
+            xTL = xBA - side * 0.5;
+            xTR = xBA + side * 0.5;
+          } else {
+            const rowLeft = centerX - (r + 1) * side * 0.5;
+            const k = (col - 1) / 2;
+            xTL = rowLeft + (k + 0.5) * side;
+            xTR = xTL + side;
+            xBA = xTL + side * 0.5;
+          }
+          if (dirName === 'right') return [{ x: xTR, y: yTop }, { x: xBA, y: yBot }];
+          if (dirName === 'up') return [{ x: xTL, y: yTop }, { x: xTR, y: yTop }];
+          return [{ x: xTL, y: yTop }, { x: xBA, y: yBot }];
+        }
+      };
+
+      grid.cells.forEach(c => {
+        if (!c.isTriBridgePrimary || !c.bridgePartner || !c.bridgeHiddenDir || !c.bridgePartner.bridgeHiddenDir) return;
+        const edge1 = getTriEdgePts(c, c.bridgeHiddenDir);
+        const edge2 = getTriEdgePts(c.bridgePartner, c.bridgePartner.bridgeHiddenDir);
+        this.drawTriRhombusBridgeDeck(edge1, edge2, baseWallW, grid, width, height);
+      });
+
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if ((a.isOver || b.isOver) && !a.isUnder && !b.isUnder) {
+          drawTriTrailSlice([a, b], false);
+        }
+      }
+    }
+
+    if (this.playerCell && !this.playerCell.isUnder) {
       const basePt = this.visualPlayerPos || getTriSlidCenter(this.playerCell);
       const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(basePt.x, basePt.y, grid, width, height) : basePt;
       this.drawAvatar(pPt.x, pPt.y, side * 0.35);
@@ -2053,11 +2465,42 @@ export class Renderer2D {
     this.drawStarBoundary(centerX, centerY, outerR, 5);
     this.ctx.stroke();
 
-    const slideP = this.slidingEnabled ? this.slideProgress : 0;
+    const isSliding = this.slidingEnabled && !grid.hasWeave;
+    const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
-    const getRingSlide = (c) => (!this.slidingEnabled || !c || c.row === 0) ? 0 : (((c.row % 2 === 1) ? 1 : -1) * slideP);
+    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (((c.row % 2 === 1) ? 1 : -1) * slideP);
 
-    this.drawPolarTrail(this.pathHistory, grid, centerX, centerY, outerR, slideP, true);
+    const drawStarTrailSlice = (cells, dimmed = false) => {
+      if (!cells || cells.length < 2) return;
+      if (dimmed) {
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.55;
+        this.drawPolarTrail(cells, grid, centerX, centerY, outerR, slideP, true);
+        this.ctx.restore();
+      } else {
+        this.drawPolarTrail(cells, grid, centerX, centerY, outerR, slideP, true);
+      }
+    };
+
+    if (grid.hasWeave && this.pathHistory.length >= 2) {
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if (a.isUnder || b.isUnder) drawStarTrailSlice([a, b], true);
+      }
+      let run = [];
+      for (let i = 0; i < this.pathHistory.length; i++) {
+        const c = this.pathHistory[i];
+        if (c.isOver || c.isUnder) {
+          if (run.length >= 2) drawStarTrailSlice(run, false);
+          run = [];
+        } else {
+          run.push(c);
+        }
+      }
+      if (run.length >= 2) drawStarTrailSlice(run, false);
+    } else {
+      drawStarTrailSlice(this.pathHistory, false);
+    }
 
     this.ctx.lineWidth = Math.max(1.5, Math.min(3.5, valleyRingStep * 0.16));
     this.ctx.strokeStyle = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
@@ -2066,7 +2509,7 @@ export class Renderer2D {
 
     this.ctx.beginPath();
     grid.cells.forEach(c => {
-      if (c.row === 0) return;
+      if (c.row === 0 || c.isUnder) return;
 
       const r = c.row;
       const s = c.col;
@@ -2079,8 +2522,7 @@ export class Renderer2D {
       const rInnerEnd = (r / totalRings) * starREnd;
       const rOuterEnd = ((r + 1) / totalRings) * starREnd;
 
-      // Draw exact sharp-vertex Inner Star Contour Wall
-      if (c.walls.get('in') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('in'))) {
+      if (!(c.isOver && c.overAxis === 'ring') && c.walls.get('in') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('in'))) {
         const verts = this.getStarContourAngles(startAngle, endAngle);
         for (let i = 0; i < verts.length; i++) {
           const a = verts[i];
@@ -2093,8 +2535,7 @@ export class Renderer2D {
         }
       }
 
-      // Draw Clockwise Radial Wall
-      if (c.walls.get('cw') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('cw'))) {
+      if (!(c.isOver && c.overAxis === 'radial') && c.walls.get('cw') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('cw'))) {
         this.traceWallSegment(
           this.ctx,
           centerX + rInnerEnd * Math.cos(endAngle),
@@ -2126,7 +2567,29 @@ export class Renderer2D {
       this.drawGoalMarker(ePt.x, ePt.y, markerR, 'rgba(255, 234, 167, 0.4)');
     }
 
-    if (this.playerCell) {
+    if (this.playerCell && this.playerCell.isUnder) {
+      const rawP = this.visualPlayerPos || this.getStarCoords(this.playerCell, centerX, centerY, totalRings, outerR, getRingSlide(this.playerCell));
+      const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(rawP.x, rawP.y, grid, width, height) : rawP;
+      this.ctx.save();
+      this.ctx.globalAlpha = 0.55;
+      this.drawAvatar(pPt.x, pPt.y, avatarR * 0.9);
+      this.ctx.restore();
+    }
+
+    if (grid.hasWeave) {
+      grid.cells.forEach(c => {
+        if (!c.isOver) return;
+        this.drawPolarBridgeDeck(c, grid, centerX, centerY, outerR, totalRings, true, starWallW, width, height);
+      });
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if ((a.isOver || b.isOver) && !a.isUnder && !b.isUnder) {
+          drawStarTrailSlice([a, b], false);
+        }
+      }
+    }
+
+    if (this.playerCell && !this.playerCell.isUnder) {
       const rawP = this.visualPlayerPos || this.getStarCoords(this.playerCell, centerX, centerY, totalRings, outerR, getRingSlide(this.playerCell));
       const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(rawP.x, rawP.y, grid, width, height) : rawP;
       this.drawAvatar(pPt.x, pPt.y, avatarR);
@@ -2138,7 +2601,8 @@ export class Renderer2D {
     const centerX = width / 2;
     const centerY = height / 2;
     const maxRadius = Math.min(width, height) / 2 - 36;
-    const ringSpacing = maxRadius / (grid.rings || 4);
+    const totalRings = grid.rings || 4;
+    const ringSpacing = maxRadius / totalRings;
 
     this.ctx.beginPath();
     this.ctx.lineWidth = 6;
@@ -2146,18 +2610,49 @@ export class Renderer2D {
     this.ctx.arc(centerX, centerY, maxRadius, 0, Math.PI * 2);
     this.ctx.stroke();
 
-    const slideP = this.slidingEnabled ? this.slideProgress : 0;
+    const isSliding = this.slidingEnabled && !grid.hasWeave;
+    const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
-    const getRingSlide = (c) => (!this.slidingEnabled || !c || c.row === 0) ? 0 : (((c.row % 2 === 1) ? 1 : -1) * slideP);
+    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (((c.row % 2 === 1) ? 1 : -1) * slideP);
 
-    this.drawPolarTrail(this.pathHistory, grid, centerX, centerY, maxRadius, slideP, true);
+    const drawCircTrailSlice = (cells, dimmed = false) => {
+      if (!cells || cells.length < 2) return;
+      if (dimmed) {
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.55;
+        this.drawPolarTrail(cells, grid, centerX, centerY, maxRadius, slideP, true);
+        this.ctx.restore();
+      } else {
+        this.drawPolarTrail(cells, grid, centerX, centerY, maxRadius, slideP, true);
+      }
+    };
+
+    if (grid.hasWeave && this.pathHistory.length >= 2) {
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if (a.isUnder || b.isUnder) drawCircTrailSlice([a, b], true);
+      }
+      let run = [];
+      for (let i = 0; i < this.pathHistory.length; i++) {
+        const c = this.pathHistory[i];
+        if (c.isOver || c.isUnder) {
+          if (run.length >= 2) drawCircTrailSlice(run, false);
+          run = [];
+        } else {
+          run.push(c);
+        }
+      }
+      if (run.length >= 2) drawCircTrailSlice(run, false);
+    } else {
+      drawCircTrailSlice(this.pathHistory, false);
+    }
 
     const circWallW = isSwirl ? 3.5 : 3;
     const circWallColor = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
     this.ctx.beginPath();
 
     grid.cells.forEach(c => {
-      if (c.row === 0) return;
+      if (c.row === 0 || c.isUnder) return;
 
       const r = c.row;
       const s = c.col;
@@ -2168,8 +2663,7 @@ export class Renderer2D {
       const startAngle = ((s + rSlide) / numS) * 2 * Math.PI - Math.PI / 2;
       const endAngle = ((s + 1 + rSlide) / numS) * 2 * Math.PI - Math.PI / 2;
 
-      // Draw Inner Arc Wall at radius rInner
-      if (c.walls.get('in') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('in'))) {
+      if (!(c.isOver && c.overAxis === 'ring') && c.walls.get('in') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('in'))) {
         const arcSteps = isSwirl ? 6 : 10;
         for (let k = 0; k <= arcSteps; k++) {
           const a = startAngle + (k / arcSteps) * (endAngle - startAngle);
@@ -2181,8 +2675,7 @@ export class Renderer2D {
         }
       }
 
-      // Draw Clockwise Radial Wall at angle endAngle
-      if (c.walls.get('cw') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('cw'))) {
+      if (!(c.isOver && c.overAxis === 'radial') && c.walls.get('cw') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('cw'))) {
         this.traceWallSegment(
           this.ctx,
           centerX + rInner * Math.cos(endAngle),
@@ -2210,7 +2703,29 @@ export class Renderer2D {
       this.drawGoalMarker(ePt.x, ePt.y, ringSpacing * 0.4, 'rgba(255, 234, 167, 0.4)');
     }
 
-    if (this.playerCell) {
+    if (this.playerCell && this.playerCell.isUnder) {
+      const rawP = this.visualPlayerPos || this.getPolarCoords(this.playerCell, centerX, centerY, ringSpacing, getRingSlide(this.playerCell));
+      const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(rawP.x, rawP.y, grid, width, height) : rawP;
+      this.ctx.save();
+      this.ctx.globalAlpha = 0.55;
+      this.drawAvatar(pPt.x, pPt.y, ringSpacing * 0.40);
+      this.ctx.restore();
+    }
+
+    if (grid.hasWeave) {
+      grid.cells.forEach(c => {
+        if (!c.isOver) return;
+        this.drawPolarBridgeDeck(c, grid, centerX, centerY, maxRadius, totalRings, false, circWallW, width, height);
+      });
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if ((a.isOver || b.isOver) && !a.isUnder && !b.isUnder) {
+          drawCircTrailSlice([a, b], false);
+        }
+      }
+    }
+
+    if (this.playerCell && !this.playerCell.isUnder) {
       const rawP = this.visualPlayerPos || this.getPolarCoords(this.playerCell, centerX, centerY, ringSpacing, getRingSlide(this.playerCell));
       const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(rawP.x, rawP.y, grid, width, height) : rawP;
       this.drawAvatar(pPt.x, pPt.y, ringSpacing * 0.45);

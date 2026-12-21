@@ -575,6 +575,42 @@ export class Grid {
     this.endCell = cellMap.get(`0,${radius}`) || this.cells[this.cells.length - 1];
   }
 
+  // Saves the pristine planar cell graph before Weave injection so best-of-N Challenge
+  // candidates can cleanly inject, evaluate, and reset bridges on every attempt!
+  captureBaseTopology() {
+    this._baseCells = this.cells.slice();
+    this._baseNeighbors = this.cells.map(c => new Map(c.neighbors));
+  }
+
+  restoreBaseTopology() {
+    if (!this._baseCells || !this._baseNeighbors) return;
+    this.cells = this._baseCells.slice();
+    for (let i = 0; i < this.cells.length; i++) {
+      const c = this.cells[i];
+      c.neighbors = new Map(this._baseNeighbors[i]);
+      c.walls = new Map();
+      for (const dir of c.neighbors.keys()) {
+        c.walls.set(dir, true);
+      }
+      delete c.isOver;
+      delete c.isUnder;
+      delete c.overAxis;
+      delete c.underAxis;
+      delete c.overDirs;
+      delete c.underDirs;
+      delete c.bridgeOver;
+      delete c.bridgeUnder;
+      delete c.isTriBridgePrimary;
+      delete c.bridgePartner;
+      delete c.bridgeOverEnds;
+      delete c.bridgeUnderEnds;
+      delete c.bridgeHiddenDir;
+      delete c.bridgeT1;
+      delete c.bridgeT2;
+    }
+    this.hasWeave = false;
+  }
+
   randomizeStartAndGoal(rng, challenge = 50) {
     if (!this.cells || this.cells.length < 2) return;
 
@@ -594,15 +630,18 @@ export class Grid {
     const randFloat = () => (rng && typeof rng.nextFloat === 'function' ? rng.nextFloat() : Math.random());
     const pickRandom = (arr) => arr[Math.floor(randFloat() * arr.length)];
 
-    // O(N) BFS returning distances, decision-fork counts along each path, and farthest cell
+    // O(N) BFS returning distances, decision-fork counts, bridge-crossing counts, and farthest cell
     const bfsMetrics = (startNode) => {
       const distMap = new Map();
       const forkMap = new Map();
+      const bridgeMap = new Map();
+      const parentMap = new Map([[startNode, null]]);
       const queue = [startNode];
       let head = 0;
 
       distMap.set(startNode, 0);
       forkMap.set(startNode, 0);
+      bridgeMap.set(startNode, 0);
 
       let maxDist = -1;
       let farthestCell = startNode;
@@ -611,6 +650,7 @@ export class Grid {
         const curr = queue[head++];
         const d = distMap.get(curr);
         const f = forkMap.get(curr);
+        const b = bridgeMap.get(curr);
 
         if (d > maxDist) {
           maxDist = d;
@@ -627,14 +667,17 @@ export class Grid {
 
         for (let [dir, neighbor] of curr.neighbors.entries()) {
           if (neighbor && curr.walls.get(dir) === false && !distMap.has(neighbor)) {
+            const addBridge = (neighbor.isUnder || (neighbor.isOver && (!neighbor.bridgePartner || neighbor.isTriBridgePrimary))) ? 1 : 0;
             distMap.set(neighbor, d + 1);
             forkMap.set(neighbor, f + isFork);
+            bridgeMap.set(neighbor, b + addBridge);
+            parentMap.set(neighbor, curr);
             queue.push(neighbor);
           }
         }
       }
 
-      return { distMap, forkMap, farthestCell, maxDist };
+      return { distMap, forkMap, bridgeMap, parentMap, farthestCell, maxDist };
     };
 
     // 1. Find the maze's true diameter (u <-> v, length D) in 2 BFS passes
@@ -665,6 +708,7 @@ export class Grid {
     const startCandidates = [];
     for (let i = 0; i < this.cells.length; i++) {
       const c = this.cells[i];
+      if (c.isOver || c.isUnder) continue; // Keep Start flag off bridge decks & tunnels
       const dU = fromU.distMap.get(c);
       const dV = fromV.distMap.get(c);
       if (dU === undefined || dV === undefined) continue;
@@ -674,22 +718,22 @@ export class Grid {
     }
 
     if (startCandidates.length === 0) {
-      this.startCell = u;
-      this.endCell = v;
+      this.startCell = (!u.isOver && !u.isUnder) ? u : (this.cells.find(c => !c.isOver && !c.isUnder) || u);
+      this.endCell = (!v.isOver && !v.isUnder) ? v : (this.cells.find(c => c !== this.startCell && !c.isOver && !c.isUnder) || v);
       return;
     }
 
-    // At high challenge (>=75), test several high-eccentricity starts and pick the most deceptive pair
-    const startTrials = chal >= 85 ? 5 : (chal >= 70 ? 3 : 1);
+    // At high challenge (>=75) or with Weave bridges, test several starts to pick the richest path!
+    const startTrials = chal >= 85 ? 6 : (chal >= 65 || (this.hasWeave && chal >= 40) ? 4 : (this.hasWeave ? 2 : 1));
     const preferLowForks = chal < 32;
     const forkRatio = Math.min(0.92, 0.35 + 0.57 * exp);
-    const useGoalTraps = chal >= 60;
+    const useGoalTraps = chal >= 55 || (this.hasWeave && chal >= 35);
 
     let bestPair = null;
     let bestPairScore = -Infinity;
 
     for (let trial = 0; trial < startTrials; trial++) {
-      const candidateStart = (trial === 0 && chal >= 90)
+      const candidateStart = (trial === 0 && chal >= 90 && !u.isOver && !u.isUnder && !v.isOver && !v.isUnder)
         ? (randFloat() < 0.5 ? u : v)
         : pickRandom(startCandidates);
 
@@ -699,21 +743,23 @@ export class Grid {
       let minForksSeen = Infinity;
 
       for (let [cell, dist] of fromStart.distMap.entries()) {
-        if (cell !== candidateStart && dist >= minDist && dist <= maxDist) {
+        if (cell !== candidateStart && !cell.isOver && !cell.isUnder && dist >= minDist && dist <= maxDist) {
           const forks = fromStart.forkMap.get(cell) || 0;
+          const bridges = fromStart.bridgeMap.get(cell) || 0;
           if (forks > maxForks) maxForks = forks;
           if (forks < minForksSeen) minForksSeen = forks;
-          goalCandidates.push({ cell, dist, forks });
+          goalCandidates.push({ cell, dist, forks, bridges });
         }
       }
 
       if (goalCandidates.length === 0) {
         for (let [cell, dist] of fromStart.distMap.entries()) {
-          if (cell !== candidateStart && dist >= minDist) {
+          if (cell !== candidateStart && !cell.isOver && !cell.isUnder && dist >= minDist) {
             const forks = fromStart.forkMap.get(cell) || 0;
+            const bridges = fromStart.bridgeMap.get(cell) || 0;
             if (forks > maxForks) maxForks = forks;
             if (forks < minForksSeen) minForksSeen = forks;
-            goalCandidates.push({ cell, dist, forks });
+            goalCandidates.push({ cell, dist, forks, bridges });
           }
         }
       }
@@ -747,7 +793,28 @@ export class Grid {
               }
             }
           }
-          const sc = g.dist * (0.7 + 0.5 * exp) + g.forks * (2.5 + 2.0 * exp) + trapBonus * (12 + 16 * exp);
+          // Reward Weave paths that force crossing multiple bridges (and especially self-crossing bridges!)
+          let weaveBonus = 0;
+          if (this.hasWeave && g.bridges > 0) {
+            weaveBonus += g.bridges * (10 + 22 * exp);
+            if (chal >= 50 && g.bridges >= 2) {
+              // Fast check for self-crossing bridges (passing BOTH over and under the same bridge!)
+              const seenOver = new Set();
+              const seenUnder = new Set();
+              let cur = g.cell;
+              while (cur) {
+                if (cur.isUnder && cur.bridgeOver) seenUnder.add(cur.bridgeOver);
+                else if (cur.isOver) seenOver.add(cur.bridgePartner && !cur.isTriBridgePrimary ? cur.bridgePartner : cur);
+                cur = fromStart.parentMap.get(cur);
+              }
+              let selfCross = 0;
+              for (const ov of seenUnder) {
+                if (seenOver.has(ov)) selfCross++;
+              }
+              weaveBonus += selfCross * (32 + 68 * exp);
+            }
+          }
+          const sc = g.dist * (0.7 + 0.5 * exp) + g.forks * (2.5 + 2.0 * exp) + trapBonus * (12 + 16 * exp) + weaveBonus;
           return { ...g, sc };
         }).sort((a, b) => b.sc - a.sc);
 
@@ -2031,7 +2098,7 @@ export class Grid {
       }
     } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
       for (const c of this.cells) {
-        if (c.row === 0) continue;
+        if (c.row === 0 || c.isOver || c.isUnder) continue;
         const r = c.row;
         const s = c.col;
         const numS = c.numSectors || 1;
@@ -2039,13 +2106,13 @@ export class Grid {
         const tEnd = Math.round(((s + 1) / numS) * 3600) % 3600;
 
         const inNb = c.neighbors.get('in');
-        if (inNb) {
+        if (inNb && !inNb.isOver && !inNb.isUnder) {
           const vA = `pol_${r}_${tStart}`;
           const vB = `pol_${r}_${tEnd}`;
           registerEdge(c, 'in', inNb, vA, vB, { kind: 'pol_in', r, s, numS });
         }
         const cwNb = c.neighbors.get('cw');
-        if (cwNb) {
+        if (cwNb && !cwNb.isOver && !cwNb.isUnder) {
           const vA = `pol_${r}_${tEnd}`;
           const vB = `pol_${r + 1}_${tEnd}`;
           registerEdge(c, 'cw', cwNb, vA, vB, { kind: 'pol_cw', r, s, numS });
@@ -2054,12 +2121,13 @@ export class Grid {
     } else if (this.meshType === 'hexagon') {
       const dirs = ['right', 'down-right', 'down-left', 'left', 'up-left', 'up-right'];
       for (const c of this.cells) {
+        if (c.isOver || c.isUnder) continue;
         const cx = 1.7320508 * (c.q + c.r * 0.5);
         const cy = 1.5 * c.r;
         for (let i = 0; i < 6; i++) {
           const dir = dirs[i];
           const nb = c.neighbors.get(dir);
-          if (!nb) continue;
+          if (!nb || nb.isOver || nb.isUnder) continue;
           const a1 = (i * 60 - 30) * (Math.PI / 180);
           const a2 = ((i + 1) * 60 - 30) * (Math.PI / 180);
           const vx1 = cx + Math.cos(a1), vy1 = cy + Math.sin(a1);
@@ -2071,6 +2139,7 @@ export class Grid {
       }
     } else if (this.meshType === 'triangle') {
       for (const c of this.cells) {
+        if (c.isOver || c.isUnder) continue;
         const r = c.row;
         const col = c.col;
         if (c.isUpright) {
@@ -2089,15 +2158,15 @@ export class Grid {
           const yT = r, yB = r + 1;
           const vKey = (x, y) => `tri_${Math.round(x * 2)}_${y}`;
           const rNb = c.neighbors.get('right');
-          if (rNb) {
+          if (rNb && !rNb.isOver && !rNb.isUnder) {
             registerEdge(c, 'right', rNb, vKey(xA, yT), vKey(xR, yB), { kind: 'tri', x1: xA * 0.5, y1: yT, x2: xR * 0.5, y2: yB });
           }
           const dNb = c.neighbors.get('down');
-          if (dNb) {
+          if (dNb && !dNb.isOver && !dNb.isUnder) {
             registerEdge(c, 'down', dNb, vKey(xL, yB), vKey(xR, yB), { kind: 'tri', x1: xL * 0.5, y1: yB, x2: xR * 0.5, y2: yB });
           }
           const lNb = c.neighbors.get('left');
-          if (lNb) {
+          if (lNb && !lNb.isOver && !lNb.isUnder) {
             registerEdge(c, 'left', lNb, vKey(xL, yB), vKey(xA, yT), { kind: 'tri', x1: xL * 0.5, y1: yB, x2: xA * 0.5, y2: yT });
           }
         }
@@ -2789,6 +2858,9 @@ export class Grid {
           continue;
         }
         const isOpen = (origin.walls.get(dir) === false);
+        if (!isOpen && (origin.isOver || origin.isUnder || nb.isOver || nb.isUnder)) {
+          continue; // Never smash through Weave bridge walls; snake may still travel open bridge corridors!
+        }
         const oldOut = this.originOutEdge.get(nb);
         if (!isOpen && nb !== playerCell && oldOut && (nb === playerCell || oldOut.to === playerCell)) {
           continue;
@@ -2904,15 +2976,478 @@ export class Grid {
     };
   }
 
-  // --- WEAVE / OVER-UNDER BRIDGES (2D Overpass/Tunnel Crossings!) ---
-  // Injects cycle-preserving over/under bridges on orthogonal (square-mesh) grids while
-  // keeping 100% single spanning-tree connectivity (zero cheap shortcuts, zero ambiguity).
+  // --- LIVE WEAVE CARVING HELPERS (Native Ground-Up Weave Maze Generation!) ---
+  // Finds valid live under-tunnel moves from `current` underneath an already-visited straight
+  // corridor `M` (or 2-triangle diamond `(T1, T2)`) into an UNVISITED `farCell` on the opposite side.
+  // Because each tunnel adds 2 new nodes (M_under + farCell) and 2 edges, the maze grows as a
+  // 100% organic, non-planar exact spanning tree from cell #1 — never patched on afterward!
+  findLiveWeaveOptions(current) {
+    if (!current || current.isOver || current.isUnder) return [];
+
+    const touchBridge = (cell) => !cell || Boolean(cell.isOver || cell.isUnder);
+    const findDir = (fromCell, toCell) => {
+      if (!fromCell || !toCell) return null;
+      for (const [d, nb] of fromCell.neighbors.entries()) {
+        if (nb === toCell) return d;
+      }
+      return null;
+    };
+
+    const options = [];
+
+    // 1. SQUARE MESH
+    if (this.meshType === 'square') {
+      const opp = { up: 'down', down: 'up', left: 'right', right: 'left' };
+      for (const [dir, M] of current.neighbors.entries()) {
+        if (!M || !M.visited || touchBridge(M)) continue;
+        if (current.walls.get(dir) === false) continue;
+
+        const farCell = M.neighbors.get(dir);
+        if (!farCell || farCell.visited || touchBridge(farCell)) continue;
+
+        const isVertTunnel = (dir === 'up' || dir === 'down');
+        const overD1 = isVertTunnel ? 'left' : 'up';
+        const overD2 = isVertTunnel ? 'right' : 'down';
+        const underD1 = opp[dir]; // points from M back to current
+        const underD2 = dir;      // points from M to farCell
+
+        const overN1 = M.neighbors.get(overD1);
+        const overN2 = M.neighbors.get(overD2);
+        if (!overN1 || !overN2 || touchBridge(overN1) || touchBridge(overN2)) continue;
+
+        if (M.walls.get(overD1) === false && M.walls.get(overD2) === false &&
+            M.walls.get(underD1) !== false && M.walls.get(underD2) !== false) {
+          options.push({
+            dir,
+            cell: farCell,
+            isWeaveTunnel: true,
+            weavePlan: { kind: 'square', M, current, farCell, dirFromA: dir, dirFromB: opp[dir], overAxis: isVertTunnel ? 'horiz' : 'vert' }
+          });
+        }
+      }
+    }
+
+    // 2. HEXAGON MESH
+    else if (this.meshType === 'hexagon') {
+      const HEX_AXES = [
+        ['left', 'right'],
+        ['up-left', 'down-right'],
+        ['up-right', 'down-left']
+      ];
+      const ALL_HEX_DIRS = ['right', 'down-right', 'down-left', 'left', 'up-left', 'up-right'];
+      const oppHex = {
+        'right': 'left', 'left': 'right',
+        'down-right': 'up-left', 'up-left': 'down-right',
+        'down-left': 'up-right', 'up-right': 'down-left'
+      };
+
+      for (const [dir, M] of current.neighbors.entries()) {
+        if (!M || !M.visited || touchBridge(M)) continue;
+        if (current.walls.get(dir) === false) continue;
+
+        const farCell = M.neighbors.get(dir);
+        if (!farCell || farCell.visited || touchBridge(farCell)) continue;
+
+        // Require clean 1-cell breathing room around all 6 sides of M
+        let neighborBridge = false;
+        let wouldIsolateTip = false;
+        for (const [nd, nb] of M.neighbors.entries()) {
+          if (touchBridge(nb)) { neighborBridge = true; break; }
+          if (nb !== current && nb !== farCell && !nb.visited && nb.neighbors.size < 2) {
+            wouldIsolateTip = true; break;
+          }
+        }
+        if (neighborBridge || wouldIsolateTip) continue;
+
+        const underD1 = oppHex[dir]; // M -> current
+        const underD2 = dir;         // M -> farCell
+
+        // M must be a clean straight-through hex corridor on one of the OTHER 2 opposing axes
+        let matchedOver = null;
+        for (let a = 0; a < 3; a++) {
+          const [d1, d2] = HEX_AXES[a];
+          if (d1 === underD1 || d1 === underD2) continue;
+          if (M.walls.get(d1) === false && M.walls.get(d2) === false) {
+            const othersClosed = ALL_HEX_DIRS.every(d => d === d1 || d === d2 || M.walls.get(d) !== false);
+            if (othersClosed) {
+              matchedOver = [d1, d2];
+              break;
+            }
+          }
+        }
+        if (!matchedOver) continue;
+
+        options.push({
+          dir,
+          cell: farCell,
+          isWeaveTunnel: true,
+          weavePlan: {
+            kind: 'hexagon',
+            M,
+            current,
+            farCell,
+            dirFromA: dir,
+            dirFromB: oppHex[dir],
+            overDirs: matchedOver,
+            underDirs: [underD1, underD2]
+          }
+        });
+      }
+    }
+
+    // 3. POLAR CIRCLE & POLAR STAR
+    else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+      for (const [dir, M] of current.neighbors.entries()) {
+        if (!M || !M.visited || touchBridge(M)) continue;
+        if (current.walls.get(dir) === false) continue;
+        if (M.row < 1 || M.row >= (this.rings || 4) - 1) continue;
+        if (!M.outerCells || M.outerCells.length !== 1) continue;
+
+        const I = M.neighbors.get('in');
+        const O = M.neighbors.get('out_0');
+        const L = M.neighbors.get('ccw');
+        const R = M.neighbors.get('cw');
+        if (!I || !O || !L || !R || I === O || L === R) continue;
+        if (touchBridge(I) || touchBridge(O) || touchBridge(L) || touchBridge(R)) continue;
+
+        const dirFromMToCurrent = findDir(M, current);
+        if (!dirFromMToCurrent) continue;
+
+        let farDir, overAxis, underD1, underD2;
+        if (dirFromMToCurrent === 'in' || dirFromMToCurrent === 'out_0') {
+          if (!(M.walls.get('ccw') === false && M.walls.get('cw') === false && M.walls.get('in') !== false && M.walls.get('out_0') !== false)) continue;
+          farDir = (dirFromMToCurrent === 'in') ? 'out_0' : 'in';
+          overAxis = 'ring';
+          underD1 = dirFromMToCurrent;
+          underD2 = farDir;
+        } else if (dirFromMToCurrent === 'ccw' || dirFromMToCurrent === 'cw') {
+          if (!(M.walls.get('in') === false && M.walls.get('out_0') === false && M.walls.get('ccw') !== false && M.walls.get('cw') !== false)) continue;
+          farDir = (dirFromMToCurrent === 'ccw') ? 'cw' : 'ccw';
+          overAxis = 'radial';
+          underD1 = dirFromMToCurrent;
+          underD2 = farDir;
+        } else {
+          continue;
+        }
+
+        const farCell = M.neighbors.get(farDir);
+        if (!farCell || farCell.visited || touchBridge(farCell)) continue;
+        const dirFromB = findDir(farCell, M);
+        if (!dirFromB) continue;
+
+        options.push({
+          dir,
+          cell: farCell,
+          isWeaveTunnel: true,
+          weavePlan: {
+            kind: 'polar',
+            M,
+            current,
+            farCell,
+            dirFromA: dir,
+            dirFromB,
+            underD1,
+            underD2,
+            overAxis
+          }
+        });
+      }
+    }
+
+    // 4. TRIANGLE MESH (2-Triangle Rhombus Diamond Crossing!)
+    else if (this.meshType === 'triangle') {
+      const SHARED_DIRS = ['down', 'right', 'left'];
+      for (const [dir, entryTri] of current.neighbors.entries()) {
+        if (!entryTri || !entryTri.visited || touchBridge(entryTri)) continue;
+        if (current.walls.get(dir) === false) continue;
+
+        // Normalize upright T1 & inverted T2 sharing an open edge
+        const candidatesT1T2 = [];
+        if (entryTri.isUpright) {
+          for (const sd of SHARED_DIRS) {
+            if (entryTri.walls.get(sd) === false) {
+              const p = entryTri.neighbors.get(sd);
+              if (p && !p.isUpright && p.visited && !touchBridge(p)) {
+                candidatesT1T2.push({ T1: entryTri, T2: p, sharedDir: sd, enterViaT1: true });
+              }
+            }
+          }
+        } else {
+          for (const [nd, p] of entryTri.neighbors.entries()) {
+            if (p && p.isUpright && p.visited && !touchBridge(p) && entryTri.walls.get(nd) === false) {
+              const sd = findDir(p, entryTri);
+              if (sd && SHARED_DIRS.includes(sd)) {
+                candidatesT1T2.push({ T1: p, T2: entryTri, sharedDir: sd, enterViaT1: false });
+              }
+            }
+          }
+        }
+
+        for (const pair of candidatesT1T2) {
+          const { T1, T2, sharedDir, enterViaT1 } = pair;
+          let axes;
+          if (sharedDir === 'down') {
+            axes = [
+              { d1: 'left', c1: T1.neighbors.get('left'), d2: 'right', c2: T2.neighbors.get('right') },
+              { d1: 'right', c1: T1.neighbors.get('right'), d2: 'left', c2: T2.neighbors.get('left') }
+            ];
+          } else if (sharedDir === 'right') {
+            axes = [
+              { d1: 'left', c1: T1.neighbors.get('left'), d2: 'right', c2: T2.neighbors.get('right') },
+              { d1: 'down', c1: T1.neighbors.get('down'), d2: 'up', c2: T2.neighbors.get('up') }
+            ];
+          } else {
+            axes = [
+              { d1: 'right', c1: T1.neighbors.get('right'), d2: 'left', c2: T2.neighbors.get('left') },
+              { d1: 'down', c1: T1.neighbors.get('down'), d2: 'up', c2: T2.neighbors.get('up') }
+            ];
+          }
+
+          const a0 = axes[0], a1 = axes[1];
+          if (!a0.c1 || !a0.c2 || !a1.c1 || !a1.c2) continue;
+          if (touchBridge(a0.c1) || touchBridge(a0.c2) || touchBridge(a1.c1) || touchBridge(a1.c2)) continue;
+
+          // Keep clean 1-hop breathing room around the rhombus
+          const outerAdjTouch = [a0.c1, a0.c2, a1.c1, a1.c2].some(oc => {
+            for (const nb2 of oc.neighbors.values()) {
+              if (nb2 && nb2 !== T1 && nb2 !== T2 && touchBridge(nb2)) return true;
+            }
+            return false;
+          });
+          if (outerAdjTouch) continue;
+
+          let over = null, under = null;
+          if (T1.walls.get(a0.d1) === false && T2.walls.get(a0.d2) === false &&
+              T1.walls.get(a1.d1) !== false && T2.walls.get(a1.d2) !== false) {
+            over = a0; under = a1;
+          } else if (T1.walls.get(a1.d1) === false && T2.walls.get(a1.d2) === false &&
+                     T1.walls.get(a0.d1) !== false && T2.walls.get(a0.d2) !== false) {
+            over = a1; under = a0;
+          }
+          if (!over || !under) continue;
+
+          // Verify current matches one side of `under` and the opposite side `farCell` is UNVISITED!
+          let farCell = null;
+          if (enterViaT1 && under.c1 === current && !under.c2.visited) {
+            farCell = under.c2;
+          } else if (!enterViaT1 && under.c2 === current && !under.c1.visited) {
+            farCell = under.c1;
+          }
+          if (!farCell) continue;
+
+          const dirFromUnder1 = findDir(under.c1, T1);
+          const dirFromUnder2 = findDir(under.c2, T2);
+          if (!dirFromUnder1 || !dirFromUnder2) continue;
+
+          options.push({
+            dir,
+            cell: farCell,
+            isWeaveTunnel: true,
+            weavePlan: {
+              kind: 'triangle',
+              T1,
+              T2,
+              over,
+              under,
+              dirFromUnder1,
+              dirFromUnder2,
+              farCell
+            }
+          });
+        }
+      }
+    }
+
+    return options;
+  }
+
+  executeLiveWeaveTunnel(plan) {
+    if (!plan) return null;
+
+    if (plan.kind === 'square') {
+      const { M, current, farCell, dirFromA, dirFromB, overAxis } = plan;
+      const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
+      M_under.visited = true;
+      M.isOver = true;
+      M.overAxis = overAxis;
+      M.bridgeUnder = M_under;
+      M_under.isUnder = true;
+      M_under.underAxis = overAxis === 'horiz' ? 'vert' : 'horiz';
+      M_under.bridgeOver = M;
+
+      M.neighbors.delete(dirFromB);
+      M.neighbors.delete(dirFromA);
+      M.walls.set(dirFromB, true);
+      M.walls.set(dirFromA, true);
+
+      current.neighbors.set(dirFromA, M_under);
+      current.walls.set(dirFromA, false);
+      M_under.neighbors.set(dirFromB, current);
+      M_under.walls.set(dirFromB, false);
+
+      farCell.neighbors.set(dirFromB, M_under);
+      farCell.walls.set(dirFromB, false);
+      M_under.neighbors.set(dirFromA, farCell);
+      M_under.walls.set(dirFromA, false);
+
+      if (overAxis === 'horiz') {
+        M_under.walls.set('left', true);
+        M_under.walls.set('right', true);
+      } else {
+        M_under.walls.set('up', true);
+        M_under.walls.set('down', true);
+      }
+
+      this.cells.push(M_under);
+      this.hasWeave = true;
+      return farCell;
+    }
+
+    if (plan.kind === 'hexagon') {
+      const { M, current, farCell, dirFromA, dirFromB, overDirs, underDirs } = plan;
+      const ALL_HEX_DIRS = ['right', 'down-right', 'down-left', 'left', 'up-left', 'up-right'];
+      const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
+      M_under.q = M.q;
+      M_under.r = M.r;
+      M_under.visited = true;
+      M.isOver = true;
+      M.overDirs = overDirs;
+      M.underDirs = underDirs;
+      M.bridgeUnder = M_under;
+      M_under.isUnder = true;
+      M_under.overDirs = overDirs;
+      M_under.underDirs = underDirs;
+      M_under.bridgeOver = M;
+
+      M.neighbors.delete(underDirs[0]);
+      M.neighbors.delete(underDirs[1]);
+      M.walls.set(underDirs[0], true);
+      M.walls.set(underDirs[1], true);
+
+      current.neighbors.set(dirFromA, M_under);
+      current.walls.set(dirFromA, false);
+      M_under.neighbors.set(underDirs[0], current);
+      M_under.walls.set(underDirs[0], false);
+
+      farCell.neighbors.set(dirFromB, M_under);
+      farCell.walls.set(dirFromB, false);
+      M_under.neighbors.set(underDirs[1], farCell);
+      M_under.walls.set(underDirs[1], false);
+
+      for (const d of ALL_HEX_DIRS) {
+        if (d !== underDirs[0] && d !== underDirs[1]) M_under.walls.set(d, true);
+      }
+
+      this.cells.push(M_under);
+      this.hasWeave = true;
+      return farCell;
+    }
+
+    if (plan.kind === 'polar') {
+      const { M, current, farCell, dirFromA, dirFromB, underD1, underD2, overAxis } = plan;
+      const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
+      M_under.numSectors = M.numSectors;
+      M_under.visited = true;
+      M.isOver = true;
+      M.overAxis = overAxis;
+      M.bridgeUnder = M_under;
+      M_under.isUnder = true;
+      M_under.underAxis = overAxis === 'ring' ? 'radial' : 'ring';
+      M_under.bridgeOver = M;
+
+      M.neighbors.delete(underD1);
+      M.neighbors.delete(underD2);
+      M.walls.set(underD1, true);
+      M.walls.set(underD2, true);
+
+      current.neighbors.set(dirFromA, M_under);
+      current.walls.set(dirFromA, false);
+      M_under.neighbors.set(underD1, current);
+      M_under.walls.set(underD1, false);
+
+      farCell.neighbors.set(dirFromB, M_under);
+      farCell.walls.set(dirFromB, false);
+      M_under.neighbors.set(underD2, farCell);
+      M_under.walls.set(underD2, false);
+
+      if (overAxis === 'ring') {
+        M_under.walls.set('ccw', true);
+        M_under.walls.set('cw', true);
+      } else {
+        M_under.walls.set('in', true);
+        M_under.walls.set('out_0', true);
+      }
+
+      this.cells.push(M_under);
+      this.hasWeave = true;
+      return farCell;
+    }
+
+    if (plan.kind === 'triangle') {
+      const { T1, T2, over, under, dirFromUnder1, dirFromUnder2, farCell } = plan;
+      const M_under = new Cell(`${T1.id}_${T2.id}_under`, T1.row, T1.col, T1.type);
+      M_under.visited = true;
+      M_under.isUnder = true;
+      M_under.bridgeT1 = T1;
+      M_under.bridgeT2 = T2;
+      M_under.bridgeOver = T1;
+      if (T1.customTriCols) M_under.customTriCols = T1.customTriCols;
+
+      T1.isOver = true;
+      T1.isTriBridgePrimary = true;
+      T1.bridgePartner = T2;
+      T1.bridgeUnder = M_under;
+      T1.bridgeOverEnds = [over.c1, over.c2];
+      T1.bridgeUnderEnds = [under.c1, under.c2];
+      T1.bridgeHiddenDir = under.d1;
+
+      T2.isOver = true;
+      T2.bridgePartner = T1;
+      T2.bridgeUnder = M_under;
+      T2.bridgeHiddenDir = under.d2;
+
+      T1.neighbors.delete(under.d1);
+      T1.walls.set(under.d1, true);
+      T2.neighbors.delete(under.d2);
+      T2.walls.set(under.d2, true);
+
+      under.c1.neighbors.set(dirFromUnder1, M_under);
+      under.c1.walls.set(dirFromUnder1, false);
+      M_under.neighbors.set('tunnelA', under.c1);
+      M_under.walls.set('tunnelA', false);
+
+      under.c2.neighbors.set(dirFromUnder2, M_under);
+      under.c2.walls.set(dirFromUnder2, false);
+      M_under.neighbors.set('tunnelB', under.c2);
+      M_under.walls.set('tunnelB', false);
+
+      this.cells.push(M_under);
+      this.hasWeave = true;
+      return farCell;
+    }
+
+    return null;
+  }
+
+  // --- UNIVERSAL WEAVE / OVER-UNDER BRIDGES (ALL 5 Mesh Topologies!) ---
+  // Injects cycle-preserving over/under bridges natively on Square, Hexagon, Polar Circle,
+  // Polar Star, AND Triangle (2-triangle diamond crossings) while keeping 100% single
+  // spanning-tree connectivity (zero cheap shortcuts, zero mid-bridge turns).
   applyWeaveBridges(rng, challenge = 50) {
-    if (this.meshType !== 'square' || !this.cells || this.cells.length < 16) return 0;
+    if (!this.cells || this.cells.length < 16) return 0;
 
     const randFloat = () => (rng && typeof rng.nextFloat === 'function' ? rng.nextFloat() : Math.random());
     const x = Math.min(1, Math.max(0, challenge / 100));
-    const targetBridges = Math.max(2, Math.min(48, Math.round(this.cells.length * (0.045 + 0.065 * x))));
+    const baseDensity = this.meshType === 'triangle' ? (0.022 + 0.032 * x) : (0.045 + 0.065 * x);
+    const targetBridges = Math.max(2, Math.min(48, Math.round(this.cells.length * baseDensity)));
+
+    const findDir = (fromCell, toCell) => {
+      if (!fromCell || !toCell) return null;
+      for (const [d, nb] of fromCell.neighbors.entries()) {
+        if (nb === toCell) return d;
+      }
+      return null;
+    };
 
     const findOpenPathEdges = (src, dst) => {
       const parent = new Map([[src, null]]);
@@ -2940,90 +3475,371 @@ export class Grid {
       return edges;
     };
 
-    const candidates = this.cells.filter(c => c !== this.startCell && c !== this.endCell);
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(randFloat() * (i + 1));
-      const tmp = candidates[i]; candidates[i] = candidates[j]; candidates[j] = tmp;
-    }
-
     const touchBridge = (cell) => {
       if (!cell) return true;
-      if (cell.isOver || cell.isUnder) return true;
-      return false;
+      return Boolean(cell.isOver || cell.isUnder);
     };
 
-    let created = 0;
-    for (const M of candidates) {
-      if (created >= targetBridges) break;
-      if (M === this.startCell || M === this.endCell || touchBridge(M)) continue;
-
-      const U = M.neighbors.get('up');
-      const D = M.neighbors.get('down');
-      const L = M.neighbors.get('left');
-      const R = M.neighbors.get('right');
-      if (!U || !D || !L || !R) continue;
-      if (touchBridge(U) || touchBridge(D) || touchBridge(L) || touchBridge(R)) continue;
-
-      const horizOpen = (M.walls.get('left') === false && M.walls.get('right') === false && M.walls.get('up') !== false && M.walls.get('down') !== false);
-      const vertOpen = (M.walls.get('up') === false && M.walls.get('down') === false && M.walls.get('left') !== false && M.walls.get('right') !== false);
-      if (!horizOpen && !vertOpen) continue;
-
-      // Cross-axis endpoints to connect via underpass tunnel
-      const endA = horizOpen ? U : L;
-      const endB = horizOpen ? D : R;
-      const dirFromA = horizOpen ? 'down' : 'right';
-      const dirFromB = horizOpen ? 'up' : 'left';
-
-      // Must already have an open path between endA and endB; closing one safe edge on it keeps exact tree!
-      const pathEdges = findOpenPathEdges(endA, endB);
-      if (!pathEdges || pathEdges.length < 4) continue;
-
-      const safeClose = pathEdges.filter(e =>
-        e.from !== M && e.to !== M &&
-        !e.from.isOver && !e.from.isUnder && !e.to.isOver && !e.to.isUnder
-      );
-      if (safeClose.length === 0) continue;
-
-      // Pick a middle edge on the path to close so both bridge approaches remain deep and tricky
-      const toClose = safeClose[Math.floor(safeClose.length * (0.3 + 0.4 * randFloat()))];
-      this.restoreWall(toClose.from, toClose.dir);
-
-      // Spawn genuine tunnel cell `M_under` at the exact same (row, col)
-      const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
-      M.isOver = true;
-      M.overAxis = horizOpen ? 'horiz' : 'vert';
-      M.bridgeUnder = M_under;
-      M_under.isUnder = true;
-      M_under.underAxis = horizOpen ? 'vert' : 'horiz';
-      M_under.bridgeOver = M;
-
-      // Rewire endA <-> M_under <-> endB (open tunnel!) while disconnecting M from endA/endB
-      M.neighbors.delete(dirFromB);
-      M.neighbors.delete(dirFromA);
-      M.walls.set(dirFromB, true);
-      M.walls.set(dirFromA, true);
-
-      endA.neighbors.set(dirFromA, M_under);
-      endA.walls.set(dirFromA, false);
-      M_under.neighbors.set(dirFromB, endA);
-      M_under.walls.set(dirFromB, false);
-
-      endB.neighbors.set(dirFromB, M_under);
-      endB.walls.set(dirFromB, false);
-      M_under.neighbors.set(dirFromA, endB);
-      M_under.walls.set(dirFromA, false);
-
-      // Keep tunnel side walls closed
-      if (horizOpen) {
-        M_under.walls.set('left', true);
-        M_under.walls.set('right', true);
-      } else {
-        M_under.walls.set('up', true);
-        M_under.walls.set('down', true);
+    const shuffle = (arr) => {
+      for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(randFloat() * (i + 1));
+        const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
       }
+      return arr;
+    };
 
-      this.cells.push(M_under);
-      created++;
+    const candidates = shuffle(this.cells.filter(c => c !== this.startCell && c !== this.endCell));
+    let created = 0;
+
+    // --- 1. SQUARE MESH (Orthogonal Over/Under Bridges) ---
+    if (this.meshType === 'square') {
+      for (const M of candidates) {
+        if (created >= targetBridges) break;
+        if (M === this.startCell || M === this.endCell || touchBridge(M)) continue;
+
+        const U = M.neighbors.get('up');
+        const D = M.neighbors.get('down');
+        const L = M.neighbors.get('left');
+        const R = M.neighbors.get('right');
+        if (!U || !D || !L || !R) continue;
+        if (touchBridge(U) || touchBridge(D) || touchBridge(L) || touchBridge(R)) continue;
+
+        const horizOpen = (M.walls.get('left') === false && M.walls.get('right') === false && M.walls.get('up') !== false && M.walls.get('down') !== false);
+        const vertOpen = (M.walls.get('up') === false && M.walls.get('down') === false && M.walls.get('left') !== false && M.walls.get('right') !== false);
+        if (!horizOpen && !vertOpen) continue;
+
+        const endA = horizOpen ? U : L;
+        const endB = horizOpen ? D : R;
+        const dirFromA = horizOpen ? 'down' : 'right';
+        const dirFromB = horizOpen ? 'up' : 'left';
+
+        const pathEdges = findOpenPathEdges(endA, endB);
+        if (!pathEdges || pathEdges.length < 4) continue;
+
+        const safeClose = pathEdges.filter(e =>
+          e.from !== M && e.to !== M &&
+          !e.from.isOver && !e.from.isUnder && !e.to.isOver && !e.to.isUnder
+        );
+        if (safeClose.length === 0) continue;
+
+        const toClose = safeClose[Math.floor(safeClose.length * (0.3 + 0.4 * randFloat()))];
+        this.restoreWall(toClose.from, toClose.dir);
+
+        const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
+        M.isOver = true;
+        M.overAxis = horizOpen ? 'horiz' : 'vert';
+        M.bridgeUnder = M_under;
+        M_under.isUnder = true;
+        M_under.underAxis = horizOpen ? 'vert' : 'horiz';
+        M_under.bridgeOver = M;
+
+        M.neighbors.delete(dirFromB);
+        M.neighbors.delete(dirFromA);
+        M.walls.set(dirFromB, true);
+        M.walls.set(dirFromA, true);
+
+        endA.neighbors.set(dirFromA, M_under);
+        endA.walls.set(dirFromA, false);
+        M_under.neighbors.set(dirFromB, endA);
+        M_under.walls.set(dirFromB, false);
+
+        endB.neighbors.set(dirFromB, M_under);
+        endB.walls.set(dirFromB, false);
+        M_under.neighbors.set(dirFromA, endB);
+        M_under.walls.set(dirFromA, false);
+
+        if (horizOpen) {
+          M_under.walls.set('left', true);
+          M_under.walls.set('right', true);
+        } else {
+          M_under.walls.set('up', true);
+          M_under.walls.set('down', true);
+        }
+
+        this.cells.push(M_under);
+        created++;
+      }
+    }
+
+    // --- 2. HEXAGON MESH (60-Degree Axial Over/Under Bridges!) ---
+    else if (this.meshType === 'hexagon') {
+      const HEX_AXES = [
+        ['left', 'right'],
+        ['up-left', 'down-right'],
+        ['up-right', 'down-left']
+      ];
+      const ALL_HEX_DIRS = ['right', 'down-right', 'down-left', 'left', 'up-left', 'up-right'];
+
+      for (const M of candidates) {
+        if (created >= targetBridges) break;
+        if (M === this.startCell || M === this.endCell || touchBridge(M)) continue;
+
+        // Require M to be a clean straight-through hex corridor (exactly 1 opposing axis open, all 4 other walls closed)
+        let overAxisIdx = -1;
+        for (let a = 0; a < 3; a++) {
+          const [d1, d2] = HEX_AXES[a];
+          if (M.walls.get(d1) === false && M.walls.get(d2) === false) {
+            const othersClosed = ALL_HEX_DIRS.every(d => d === d1 || d === d2 || M.walls.get(d) !== false);
+            if (othersClosed) {
+              overAxisIdx = a;
+              break;
+            }
+          }
+        }
+        if (overAxisIdx === -1) continue;
+
+        const [overD1, overD2] = HEX_AXES[overAxisIdx];
+        // Keep clean 1-cell breathing room around all 6 sides of each Hex bridge so bridges never crowd side-by-side
+        let anyNeighborBridge = false;
+        for (const nb of M.neighbors.values()) {
+          if (touchBridge(nb)) { anyNeighborBridge = true; break; }
+        }
+        if (anyNeighborBridge) continue;
+
+        const underAxisChoices = shuffle([0, 1, 2].filter(i => i !== overAxisIdx));
+        for (const uIdx of underAxisChoices) {
+          const [underD1, underD2] = HEX_AXES[uIdx];
+          const endA = M.neighbors.get(underD1);
+          const endB = M.neighbors.get(underD2);
+          if (!endA || !endB || touchBridge(endA) || touchBridge(endB)) continue;
+
+          const dirFromA = findDir(endA, M);
+          const dirFromB = findDir(endB, M);
+          if (!dirFromA || !dirFromB) continue;
+
+          const pathEdges = findOpenPathEdges(endA, endB);
+          if (!pathEdges || pathEdges.length < 4) continue;
+
+          const safeClose = pathEdges.filter(e =>
+            e.from !== M && e.to !== M &&
+            !e.from.isOver && !e.from.isUnder && !e.to.isOver && !e.to.isUnder
+          );
+          if (safeClose.length === 0) continue;
+
+          const toClose = safeClose[Math.floor(safeClose.length * (0.3 + 0.4 * randFloat()))];
+          this.restoreWall(toClose.from, toClose.dir);
+
+          const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
+          M_under.q = M.q;
+          M_under.r = M.r;
+          M.isOver = true;
+          M.overDirs = [overD1, overD2];
+          M.underDirs = [underD1, underD2];
+          M.bridgeUnder = M_under;
+          M_under.isUnder = true;
+          M_under.overDirs = [overD1, overD2];
+          M_under.underDirs = [underD1, underD2];
+          M_under.bridgeOver = M;
+
+          M.neighbors.delete(underD1);
+          M.neighbors.delete(underD2);
+          M.walls.set(underD1, true);
+          M.walls.set(underD2, true);
+
+          endA.neighbors.set(dirFromA, M_under);
+          endA.walls.set(dirFromA, false);
+          M_under.neighbors.set(underD1, endA);
+          M_under.walls.set(underD1, false);
+
+          endB.neighbors.set(dirFromB, M_under);
+          endB.walls.set(dirFromB, false);
+          M_under.neighbors.set(underD2, endB);
+          M_under.walls.set(underD2, false);
+
+          for (const d of ALL_HEX_DIRS) {
+            if (d !== underD1 && d !== underD2) M_under.walls.set(d, true);
+          }
+
+          this.cells.push(M_under);
+          created++;
+          break;
+        }
+      }
+    }
+
+    // --- 3. POLAR CIRCLE & POLAR STAR (Curved Ring-Arc vs Radial Spoke Over/Under Bridges!) ---
+    else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+      for (const M of candidates) {
+        if (created >= targetBridges) break;
+        if (M === this.startCell || M === this.endCell || touchBridge(M)) continue;
+        if (M.row < 1 || M.row >= (this.rings || 4) - 1) continue;
+        // Require clean 1-to-1 outward neighbor so radial crossing is strictly 4-way
+        if (!M.outerCells || M.outerCells.length !== 1) continue;
+
+        const I = M.neighbors.get('in');
+        const O = M.neighbors.get('out_0');
+        const L = M.neighbors.get('ccw');
+        const R = M.neighbors.get('cw');
+        if (!I || !O || !L || !R) continue;
+        if (I === O || L === R) continue;
+        if (touchBridge(I) || touchBridge(O) || touchBridge(L) || touchBridge(R)) continue;
+
+        const ringOpen = (M.walls.get('ccw') === false && M.walls.get('cw') === false && M.walls.get('in') !== false && M.walls.get('out_0') !== false);
+        const radialOpen = (M.walls.get('in') === false && M.walls.get('out_0') === false && M.walls.get('ccw') !== false && M.walls.get('cw') !== false);
+        if (!ringOpen && !radialOpen) continue;
+
+        const underD1 = ringOpen ? 'in' : 'ccw';
+        const underD2 = ringOpen ? 'out_0' : 'cw';
+        const endA = ringOpen ? I : L;
+        const endB = ringOpen ? O : R;
+        const dirFromA = findDir(endA, M);
+        const dirFromB = findDir(endB, M);
+        if (!dirFromA || !dirFromB) continue;
+
+        const pathEdges = findOpenPathEdges(endA, endB);
+        if (!pathEdges || pathEdges.length < 4) continue;
+
+        const safeClose = pathEdges.filter(e =>
+          e.from !== M && e.to !== M &&
+          !e.from.isOver && !e.from.isUnder && !e.to.isOver && !e.to.isUnder
+        );
+        if (safeClose.length === 0) continue;
+
+        const toClose = safeClose[Math.floor(safeClose.length * (0.3 + 0.4 * randFloat()))];
+        this.restoreWall(toClose.from, toClose.dir);
+
+        const M_under = new Cell(`${M.id}_under`, M.row, M.col, M.type);
+        M_under.numSectors = M.numSectors;
+        M.isOver = true;
+        M.overAxis = ringOpen ? 'ring' : 'radial';
+        M.bridgeUnder = M_under;
+        M_under.isUnder = true;
+        M_under.underAxis = ringOpen ? 'radial' : 'ring';
+        M_under.bridgeOver = M;
+
+        M.neighbors.delete(underD1);
+        M.neighbors.delete(underD2);
+        M.walls.set(underD1, true);
+        M.walls.set(underD2, true);
+
+        endA.neighbors.set(dirFromA, M_under);
+        endA.walls.set(dirFromA, false);
+        M_under.neighbors.set(underD1, endA);
+        M_under.walls.set(underD1, false);
+
+        endB.neighbors.set(dirFromB, M_under);
+        endB.walls.set(dirFromB, false);
+        M_under.neighbors.set(underD2, endB);
+        M_under.walls.set(underD2, false);
+
+        if (ringOpen) {
+          M_under.walls.set('ccw', true);
+          M_under.walls.set('cw', true);
+        } else {
+          M_under.walls.set('in', true);
+          M_under.walls.set('out_0', true);
+        }
+
+        this.cells.push(M_under);
+        created++;
+      }
+    }
+
+    // --- 4. TRIANGLE MESH (2-Triangle Rhombus/Diamond Over/Under Crossings!) ---
+    else if (this.meshType === 'triangle') {
+      const SHARED_DIRS = ['down', 'right', 'left'];
+      for (const T1 of candidates) {
+        if (created >= targetBridges) break;
+        if (!T1.isUpright || T1 === this.startCell || T1 === this.endCell || touchBridge(T1)) continue;
+
+        const dirOrder = shuffle(SHARED_DIRS.slice());
+        for (const sharedDir of dirOrder) {
+          if (T1.walls.get(sharedDir) !== false) continue; // Overpass must traverse shared edge T1 <-> T2
+          const T2 = T1.neighbors.get(sharedDir);
+          if (!T2 || T2.isUpright || T2 === this.startCell || T2 === this.endCell || touchBridge(T2)) continue;
+
+          let axes;
+          if (sharedDir === 'down') {
+            axes = [
+              { d1: 'left', c1: T1.neighbors.get('left'), d2: 'right', c2: T2.neighbors.get('right') },
+              { d1: 'right', c1: T1.neighbors.get('right'), d2: 'left', c2: T2.neighbors.get('left') }
+            ];
+          } else if (sharedDir === 'right') {
+            axes = [
+              { d1: 'left', c1: T1.neighbors.get('left'), d2: 'right', c2: T2.neighbors.get('right') },
+              { d1: 'down', c1: T1.neighbors.get('down'), d2: 'up', c2: T2.neighbors.get('up') }
+            ];
+          } else {
+            axes = [
+              { d1: 'right', c1: T1.neighbors.get('right'), d2: 'left', c2: T2.neighbors.get('left') },
+              { d1: 'down', c1: T1.neighbors.get('down'), d2: 'up', c2: T2.neighbors.get('up') }
+            ];
+          }
+
+          const a0 = axes[0], a1 = axes[1];
+          if (!a0.c1 || !a0.c2 || !a1.c1 || !a1.c2) continue;
+          if (touchBridge(a0.c1) || touchBridge(a0.c2) || touchBridge(a1.c1) || touchBridge(a1.c2)) continue;
+          // Also keep 1-hop breathing room around the 4 outer neighbors so Triangle rhombus bridges stay clean & legible
+          const outerAdjTouch = [a0.c1, a0.c2, a1.c1, a1.c2].some(oc => {
+            for (const nb2 of oc.neighbors.values()) {
+              if (nb2 && nb2 !== T1 && nb2 !== T2 && touchBridge(nb2)) return true;
+            }
+            return false;
+          });
+          if (outerAdjTouch) continue;
+
+          const a0Open = (T1.walls.get(a0.d1) === false && T2.walls.get(a0.d2) === false && T1.walls.get(a1.d1) !== false && T2.walls.get(a1.d2) !== false);
+          const a1Open = (T1.walls.get(a1.d1) === false && T2.walls.get(a1.d2) === false && T1.walls.get(a0.d1) !== false && T2.walls.get(a0.d2) !== false);
+          if (!a0Open && !a1Open) continue;
+
+          const over = a0Open ? a0 : a1;
+          const under = a0Open ? a1 : a0;
+          const dirFromA = findDir(under.c1, T1);
+          const dirFromB = findDir(under.c2, T2);
+          if (!dirFromA || !dirFromB) continue;
+
+          const pathEdges = findOpenPathEdges(under.c1, under.c2);
+          if (!pathEdges || pathEdges.length < 4) continue;
+
+          const safeClose = pathEdges.filter(e =>
+            e.from !== T1 && e.to !== T1 && e.from !== T2 && e.to !== T2 &&
+            !e.from.isOver && !e.from.isUnder && !e.to.isOver && !e.to.isUnder
+          );
+          if (safeClose.length === 0) continue;
+
+          const toClose = safeClose[Math.floor(safeClose.length * (0.3 + 0.4 * randFloat()))];
+          this.restoreWall(toClose.from, toClose.dir);
+
+          const M_under = new Cell(`${T1.id}_${T2.id}_under`, T1.row, T1.col, T1.type);
+          M_under.isUnder = true;
+          M_under.bridgeT1 = T1;
+          M_under.bridgeT2 = T2;
+          M_under.bridgeOver = T1;
+          if (T1.customTriCols) M_under.customTriCols = T1.customTriCols;
+
+          T1.isOver = true;
+          T1.isTriBridgePrimary = true;
+          T1.bridgePartner = T2;
+          T1.bridgeUnder = M_under;
+          T1.bridgeOverEnds = [over.c1, over.c2];
+          T1.bridgeUnderEnds = [under.c1, under.c2];
+          T1.bridgeHiddenDir = under.d1;
+
+          T2.isOver = true;
+          T2.bridgePartner = T1;
+          T2.bridgeUnder = M_under;
+          T2.bridgeHiddenDir = under.d2;
+
+          T1.neighbors.delete(under.d1);
+          T1.walls.set(under.d1, true);
+          T2.neighbors.delete(under.d2);
+          T2.walls.set(under.d2, true);
+
+          under.c1.neighbors.set(dirFromA, M_under);
+          under.c1.walls.set(dirFromA, false);
+          M_under.neighbors.set('tunnelA', under.c1);
+          M_under.walls.set('tunnelA', false);
+
+          under.c2.neighbors.set(dirFromB, M_under);
+          under.c2.walls.set(dirFromB, false);
+          M_under.neighbors.set('tunnelB', under.c2);
+          M_under.walls.set('tunnelB', false);
+
+          this.cells.push(M_under);
+          created++;
+          break;
+        }
+      }
     }
 
     this.hasWeave = created > 0;
