@@ -321,6 +321,21 @@ html, body {
   box-shadow: var(--shadow-sm);
 }
 
+.loops-toggle.disabled,
+.loops-toggle:has(input:disabled) {
+  cursor: not-allowed;
+}
+
+.loops-toggle.disabled .loops-toggle-pill,
+.loops-toggle input:disabled + .loops-toggle-pill {
+  opacity: 0.38;
+  cursor: not-allowed;
+  filter: grayscale(80%);
+  border-style: dashed;
+  background: #f1f2f6;
+  color: #95a5a6;
+}
+
 .modifier-toggles {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

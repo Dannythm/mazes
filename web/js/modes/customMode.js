@@ -220,12 +220,46 @@ export class CustomMode {
       });
     }
 
-    // Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings) toggle
+    // Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings) & Slither Walls are mutually exclusive!
     const slidingToggle = document.getElementById('slidingToggle');
+    const slitherWallsToggle = document.getElementById('slitherWallsToggle');
+    const slidingLabel = slidingToggle ? slidingToggle.closest('label.loops-toggle') : null;
+    const slitherLabel = slitherWallsToggle ? slitherWallsToggle.closest('label.loops-toggle') : null;
+    const slidingOrigTitle = slidingLabel ? slidingLabel.title : '';
+    const slitherOrigTitle = slitherLabel ? slitherLabel.title : '';
+
+    const syncExclusiveModifiers = () => {
+      if (this.sliding && this.slitherWalls) {
+        this.slitherWalls = false;
+      }
+      if (slidingToggle) {
+        slidingToggle.checked = this.sliding;
+        slidingToggle.disabled = this.slitherWalls;
+      }
+      if (slidingLabel) {
+        slidingLabel.classList.toggle('disabled', this.slitherWalls);
+        slidingLabel.title = this.slitherWalls
+          ? 'Unavailable while Slither Walls is active (turn off Slither Walls first)'
+          : slidingOrigTitle;
+      }
+      if (slitherWallsToggle) {
+        slitherWallsToggle.checked = this.slitherWalls;
+        slitherWallsToggle.disabled = this.sliding;
+      }
+      if (slitherLabel) {
+        slitherLabel.classList.toggle('disabled', this.sliding);
+        slitherLabel.title = this.sliding
+          ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
+          : slitherOrigTitle;
+      }
+    };
+
     if (slidingToggle) {
-      slidingToggle.checked = this.sliding;
       slidingToggle.addEventListener('change', (e) => {
+        if (slidingToggle.disabled) return;
         this.sliding = Boolean(e.target.checked);
+        if (this.sliding) this.slitherWalls = false;
+        syncExclusiveModifiers();
         this.updateDifficulty();
         this.triggerChange({ visualOnly: true });
       });
@@ -243,15 +277,17 @@ export class CustomMode {
     }
 
     // Slither Walls (All walls crawl like Nokia snakes!) toggle
-    const slitherWallsToggle = document.getElementById('slitherWallsToggle');
     if (slitherWallsToggle) {
-      slitherWallsToggle.checked = this.slitherWalls;
       slitherWallsToggle.addEventListener('change', (e) => {
+        if (slitherWallsToggle.disabled) return;
         this.slitherWalls = Boolean(e.target.checked);
+        if (this.slitherWalls) this.sliding = false;
+        syncExclusiveModifiers();
         this.updateDifficulty();
         this.triggerChange({ visualOnly: true });
       });
     }
+    syncExclusiveModifiers();
 
     // Rotating Maze toggle
     const rotatingToggle = document.getElementById('rotatingToggle');

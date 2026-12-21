@@ -59,6 +59,14 @@ body.theme-space .fog-trace-btn {
   border-color: #34495e;
 }
 
+body.theme-space .loops-toggle.disabled .loops-toggle-pill,
+body.theme-space .loops-toggle input:disabled + .loops-toggle-pill {
+  background: #141b20;
+  color: #636e72;
+  border-color: #2c3e50;
+  opacity: 0.42;
+}
+
 body.theme-space .profile-card-name,
 body.theme-space .menu-profile-name,
 body.theme-space .menu-title,

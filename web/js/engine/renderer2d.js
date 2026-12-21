@@ -167,6 +167,7 @@ export class Renderer2D {
 
   // Universal Wall Style stroker: works on ALL 6 shapes and ALL custom meshes!
   strokeStyledWalls(baseWidth, wallColor) {
+    this._lastStyledWallW = baseWidth;
     const ctx = this.ctx;
     const isSpace = this.theme === 'space';
     const isSwirl = this.isPaintSwirlActive();
@@ -275,6 +276,8 @@ export class Renderer2D {
     this._growingHeadKeys = (this.slitherWallsEnabled && !this.slidingEnabled && this.slitherHeads.length > 0)
       ? new Set(this.slitherHeads.map(h => h.edge.key))
       : null;
+    this._slitherHeadTipPoints = [];
+    this._lastStyledWallW = 3.2;
 
     const dynMat = this.getDynamicMatrix(grid.shape);
     this.ctx.save();
@@ -343,26 +346,16 @@ export class Renderer2D {
     return this._growingHeadKeys.has(key);
   }
 
-  // Draws smoothly extending wall-snake heads (0 -> p) and retracting tails (p -> 1) across ALL 6 shapes!
-  renderSlitherWallTips(grid, width, height) {
+  // Traces smoothly extending wall-snake heads (0 -> p) and retracting tails (p -> 1) directly into
+  // the ACTIVE wall path before strokeStyledWalls() runs, so Crisp, Round, Neon, AND Double walls
+  // flow seamlessly across every junction with zero seams or mismatched stroke widths!
+  traceSlitherWallSegments(grid, width, height) {
+    if (!this.slitherWallsEnabled || this.slidingEnabled) return;
+    if (this.slitherHeads.length === 0 && this.slitherTails.length === 0) return;
+
     const p = Math.min(1, Math.max(0, this.slitherProgress || 0));
     const ctx = this.ctx;
     const isSwirl = this.isPaintSwirlActive();
-
-    let wallW = 3.2;
-    if (grid.shape === 'square' || grid.shape === 'rectangle') {
-      const cellSize = Math.min((width - 72) / grid.cols, (height - 72) / grid.rows);
-      wallW = Math.max(4, Math.floor(cellSize * 0.14));
-      if (isSwirl) wallW = Math.max(4.5, wallW * 1.15);
-    } else if (grid.shape === 'hexagon') {
-      const R = grid.hexRadius || 2;
-      const hexR = Math.min((width - 80) / ((2 * R + 1) * 1.732), (height - 80) / ((2 * R + 1) * 1.5));
-      wallW = Math.max(3, hexR * 0.14);
-    } else if (grid.shape === 'star') {
-      const outerR = Math.min(width, height) / 2 - 36;
-      const valleyStep = (outerR * 0.58) / (grid.rings || 4);
-      wallW = Math.max(1.5, Math.min(3.5, valleyStep * 0.16));
-    }
 
     const tracePartialEdge = (edge, fromV, t0, t1) => {
       const m = edge.meta;
@@ -455,43 +448,69 @@ export class Renderer2D {
       return tipPt;
     };
 
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.lineWidth = wallW;
-    ctx.strokeStyle = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
-
-    // Pass 1: Retracting tails (shrinking smoothly from p -> 1)
+    // Retracting tails (shrinking smoothly from p -> 1)
     if (p < 0.99 && this.slitherTails.length > 0) {
-      ctx.beginPath();
       for (let i = 0; i < this.slitherTails.length; i++) {
         const t = this.slitherTails[i];
         tracePartialEdge(t.edge, t.fromV, p, 1.0);
       }
-      ctx.stroke();
     }
 
-    // Pass 2: Growing heads (extending smoothly from 0 -> p) + subtle glowing snake-head tip
+    // Growing heads (extending smoothly from 0 -> p)
     const headTips = [];
     if (p > 0.01 && this.slitherHeads.length > 0) {
-      ctx.beginPath();
       for (let i = 0; i < this.slitherHeads.length; i++) {
         const h = this.slitherHeads[i];
         const tip = tracePartialEdge(h.edge, h.fromV, 0.0, p);
         if (tip) headTips.push(tip);
       }
-      ctx.stroke();
+    }
+    this._slitherHeadTipPoints = headTips;
+  }
 
-      // Subtle glowing nose cap at each slithering wall-snake's leading tip
-      ctx.fillStyle = this.theme === 'space' ? 'rgba(85, 239, 196, 0.85)' : 'rgba(232, 67, 147, 0.72)';
-      const tipR = Math.max(2.2, wallW * 0.58);
+  // Draws subtle glowing nose caps at each slithering wall-snake's leading tip (walls themselves are
+  // already seamlessly styled inside the unified wall pass via traceSlitherWallSegments + strokeStyledWalls).
+  renderSlitherWallTips() {
+    const headTips = this._slitherHeadTipPoints;
+    if (!headTips || headTips.length === 0) return;
+
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const wallW = this._lastStyledWallW || 3.2;
+    const style = this.wallStyle || 'crisp';
+
+    ctx.save();
+    if (style === 'neon') {
+      const tipR = Math.max(2.0, wallW * 0.56);
+      ctx.fillStyle = isSpace ? 'rgba(85, 239, 196, 0.45)' : 'rgba(253, 121, 168, 0.45)';
+      for (let i = 0; i < headTips.length; i++) {
+        ctx.beginPath();
+        ctx.arc(headTips[i].x, headTips[i].y, tipR * 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgba(240, 255, 255, 0.95)';
+      for (let i = 0; i < headTips.length; i++) {
+        ctx.beginPath();
+        ctx.arc(headTips[i].x, headTips[i].y, tipR * 0.62, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (style === 'double') {
+      const tipR = Math.max(1.8, wallW * 0.42);
+      ctx.fillStyle = isSpace ? 'rgba(85, 239, 196, 0.9)' : 'rgba(232, 67, 147, 0.85)';
+      for (let i = 0; i < headTips.length; i++) {
+        ctx.beginPath();
+        ctx.arc(headTips[i].x, headTips[i].y, tipR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = isSpace ? 'rgba(85, 239, 196, 0.85)' : 'rgba(232, 67, 147, 0.72)';
+      const tipR = Math.max(2.0, wallW * 0.54);
       for (let i = 0; i < headTips.length; i++) {
         ctx.beginPath();
         ctx.arc(headTips[i].x, headTips[i].y, tipR, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-
     ctx.restore();
   }
 
@@ -1457,6 +1476,7 @@ export class Renderer2D {
       });
     }
 
+    this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(baseWallW, wallColor);
     this.ctx.restore();
 
@@ -1632,6 +1652,7 @@ export class Renderer2D {
         this.traceAxialHexWalls(baseCenter.x, baseCenter.y, hexR, c, false, isSwirl ? grid : null, width, height);
       }
     });
+    this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(baseWallW, wallColor);
     this.ctx.restore();
 
@@ -1817,6 +1838,7 @@ export class Renderer2D {
         }
       }
     });
+    this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(baseWallW, wallColor);
     this.ctx.restore();
 
@@ -2087,6 +2109,7 @@ export class Renderer2D {
       }
     });
     const starWallW = Math.max(1.8, Math.min(3.5, valleyRingStep * 0.16));
+    this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(starWallW, this.theme === 'space' ? '#81ecec' : '#6c5ce7');
 
     const markerR = Math.max(5.5, Math.min(18, valleyRingStep * 0.44));
@@ -2173,6 +2196,7 @@ export class Renderer2D {
         );
       }
     });
+    this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(circWallW, circWallColor);
 
     if (grid.startCell) {

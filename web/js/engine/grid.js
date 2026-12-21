@@ -2077,9 +2077,9 @@ export class Grid {
           let xL, xR, xA;
           if (c.customTriCols) {
             const mid = (c.customTriCols - 1) / 2;
-            xA = Math.round((col - mid) * 2);
-            xL = xA - 2;
-            xR = xA + 2;
+            xA = col - mid;
+            xL = xA - 1;
+            xR = xA + 1;
           } else {
             const k = col / 2;
             xL = 2 * k - r - 1;
@@ -2087,17 +2087,18 @@ export class Grid {
             xA = 2 * k - r;
           }
           const yT = r, yB = r + 1;
+          const vKey = (x, y) => `tri_${Math.round(x * 2)}_${y}`;
           const rNb = c.neighbors.get('right');
           if (rNb) {
-            registerEdge(c, 'right', rNb, `tri_${xA}_${yT}`, `tri_${xR}_${yB}`, { kind: 'tri', x1: xA * 0.5, y1: yT, x2: xR * 0.5, y2: yB });
+            registerEdge(c, 'right', rNb, vKey(xA, yT), vKey(xR, yB), { kind: 'tri', x1: xA * 0.5, y1: yT, x2: xR * 0.5, y2: yB });
           }
           const dNb = c.neighbors.get('down');
           if (dNb) {
-            registerEdge(c, 'down', dNb, `tri_${xL}_${yB}`, `tri_${xR}_${yB}`, { kind: 'tri', x1: xL * 0.5, y1: yB, x2: xR * 0.5, y2: yB });
+            registerEdge(c, 'down', dNb, vKey(xL, yB), vKey(xR, yB), { kind: 'tri', x1: xL * 0.5, y1: yB, x2: xR * 0.5, y2: yB });
           }
           const lNb = c.neighbors.get('left');
           if (lNb) {
-            registerEdge(c, 'left', lNb, `tri_${xL}_${yB}`, `tri_${xA}_${yT}`, { kind: 'tri', x1: xL * 0.5, y1: yB, x2: xA * 0.5, y2: yT });
+            registerEdge(c, 'left', lNb, vKey(xL, yB), vKey(xA, yT), { kind: 'tri', x1: xL * 0.5, y1: yB, x2: xA * 0.5, y2: yT });
           }
         }
       }
@@ -2524,22 +2525,45 @@ export class Grid {
       if (playerCell) {
         const distP = bfsGridDist(playerCell);
         const distE = (avoidEndCell && this.endCell) ? bfsGridDist(this.endCell) : null;
-        let maxScore = 0;
-        for (const c of this.cells) {
-          const dp = distP.get(c) || 0;
-          const de = distE ? (distE.get(c) || 0) : dp;
-          const sc = Math.min(dp, de);
-          if (sc > maxScore) maxScore = sc;
-        }
-        const minSafe = Math.max(2, Math.floor(maxScore * 0.60));
-        const farCells = this.cells.filter(c => {
-          if (c === playerCell || (avoidEndCell && c === this.endCell)) return false;
-          const dp = distP.get(c) || 0;
-          const de = distE ? (distE.get(c) || 0) : dp;
-          return Math.min(dp, de) >= minSafe;
-        });
-        if (farCells.length > 0) {
-          root = farCells[Math.floor(Math.random() * farCells.length)];
+        if (distE) {
+          // When hunting the Mouse, spawn the snake far from the Mouse (ideally at least as far as the player!)
+          // while staying away from the player too, so small boards never start with an instant-loss spawn.
+          const playerToMouse = distE.get(playerCell) || 0;
+          let maxE = 0;
+          for (const c of this.cells) {
+            const de = distE.get(c) || 0;
+            if (de > maxE) maxE = de;
+          }
+          const minMouseDist = Math.max(3, Math.min(maxE, Math.max(Math.floor(maxE * 0.72), Math.ceil(playerToMouse * 0.85))));
+          const fairCells = this.cells.filter(c => {
+            if (c === playerCell || c === this.endCell) return false;
+            const dp = distP.get(c) || 0;
+            const de = distE.get(c) || 0;
+            return de >= minMouseDist && dp >= 2;
+          });
+          if (fairCells.length > 0) {
+            root = fairCells[Math.floor(Math.random() * fairCells.length)];
+          } else {
+            const scored = this.cells
+              .filter(c => c !== playerCell && c !== this.endCell)
+              .map(c => ({ c, sc: (distE.get(c) || 0) * 1.45 + Math.min(distP.get(c) || 0, 4) * 0.75 }))
+              .sort((a, b) => b.sc - a.sc);
+            if (scored.length > 0) {
+              const topK = Math.max(1, Math.min(4, Math.ceil(scored.length * 0.12)));
+              root = scored[Math.floor(Math.random() * topK)].c;
+            }
+          }
+        } else {
+          let maxScore = 0;
+          for (const c of this.cells) {
+            const dp = distP.get(c) || 0;
+            if (dp > maxScore) maxScore = dp;
+          }
+          const minSafe = Math.max(2, Math.floor(maxScore * 0.65));
+          const farCells = this.cells.filter(c => c !== playerCell && (distP.get(c) || 0) >= minSafe);
+          if (farCells.length > 0) {
+            root = farCells[Math.floor(Math.random() * farCells.length)];
+          }
         }
       }
       if (!root) {
@@ -2578,6 +2602,7 @@ export class Grid {
       this.prevOriginCell = null;
       this.originDir = null;
       this.originTrail = [root];
+      this.snakeStepCount = 0;
     }
     this.originOutEdge = outEdge;
     this.originDirty = false;
@@ -2701,14 +2726,20 @@ export class Grid {
     }
 
     // --- TIER 3 (Challenge > 85%): Nightmare Origin-Shift Wall-Carving Hunter! ---
+    // Follows open corridors between wall-smashes and carves shortcuts through solid walls on a tuned cadence
+    // so Nightmare feels ferocious & tactical rather than an unbeatable straight-line ghost on small grids.
     const trailEdgeKeys = new Set();
     for (let i = 0; i < pathHistory.length - 1; i++) {
       const a = pathHistory[i], b = pathHistory[i + 1];
       trailEdgeKeys.add(a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`);
     }
 
-    const huntProb = 0.68 + 0.24 * Math.min(1, (challenge - 85) / 15);
+    const nightNorm = Math.min(1, (challenge - 85) / 15);
+    const huntProb = 0.60 + 0.24 * nightNorm; // 60%..84% smart tracking
+    const carveCadence = huntMouse ? (challenge >= 96 ? 3 : 4) : (challenge >= 96 ? 2 : 3);
+
     let distToTarget = null;
+    let corridorDistToTarget = null;
     if (targetCell) {
       distToTarget = new Map([[targetCell, 0]]);
       const bq = [targetCell];
@@ -2719,6 +2750,19 @@ export class Grid {
           if (nb && !distToTarget.has(nb)) {
             distToTarget.set(nb, d + 1);
             bq.push(nb);
+          }
+        }
+      }
+
+      corridorDistToTarget = new Map([[targetCell, 0]]);
+      const cq = [targetCell];
+      for (let i = 0; i < cq.length; i++) {
+        const cur = cq[i];
+        const d = corridorDistToTarget.get(cur);
+        for (let [dir, nb] of cur.neighbors.entries()) {
+          if (nb && cur.walls.get(dir) === false && !corridorDistToTarget.has(nb)) {
+            corridorDistToTarget.set(nb, d + 1);
+            cq.push(nb);
           }
         }
       }
@@ -2735,24 +2779,29 @@ export class Grid {
         break;
       }
 
+      this.snakeStepCount = (this.snakeStepCount || 0) + 1;
+      const canCarveThisStep = (this.snakeStepCount % carveCadence === 0);
+
       const candidates = [];
       for (let [dir, nb] of origin.neighbors.entries()) {
         if (!nb) continue;
         if ((origin === playerCell && nb === this.endCell) || (nb === playerCell && origin === this.endCell)) {
           continue;
         }
+        const isOpen = (origin.walls.get(dir) === false);
         const oldOut = this.originOutEdge.get(nb);
-        if (nb !== playerCell && oldOut && (nb === playerCell || oldOut.to === playerCell)) {
+        if (!isOpen && nb !== playerCell && oldOut && (nb === playerCell || oldOut.to === playerCell)) {
           continue;
         }
         const isPrev = (nb === this.prevOriginCell);
         const sameDir = (this.originDir && dir === this.originDir);
         const recentlyInSnake = this.originTrail && this.originTrail.includes(nb);
-        const wouldCutTrail = oldOut
+        const wouldCutTrail = (!isOpen && oldOut)
           ? trailEdgeKeys.has(nb.id < oldOut.to.id ? `${nb.id}|${oldOut.to.id}` : `${oldOut.to.id}|${nb.id}`)
           : false;
         const tDist = distToTarget ? (distToTarget.get(nb) ?? 999) : 999;
-        candidates.push({ dir, nb, oldOut, isPrev, sameDir, recentlyInSnake, wouldCutTrail, tDist });
+        const cDist = corridorDistToTarget ? (corridorDistToTarget.get(nb) ?? 999) : 999;
+        candidates.push({ dir, nb, isOpen, oldOut, isPrev, sameDir, recentlyInSnake, wouldCutTrail, tDist, cDist });
       }
 
       if (candidates.length === 0) {
@@ -2760,18 +2809,36 @@ export class Grid {
         break;
       }
 
-      const nonBack = candidates.filter(c => !c.isPrev);
-      const pool = nonBack.length > 0 ? nonBack : candidates;
+      const openCands = candidates.filter(c => c.isOpen);
+      const allowedCands = (canCarveThisStep || openCands.length === 0) ? candidates : openCands;
+
+      const nonBack = allowedCands.filter(c => !c.isPrev);
+      const pool = nonBack.length > 0 ? nonBack : allowedCands;
       const cleanPool = pool.filter(c => !c.wouldCutTrail && !c.recentlyInSnake);
       const activePool = cleanPool.length > 0 ? cleanPool : (pool.filter(c => !c.wouldCutTrail).length > 0 ? pool.filter(c => !c.wouldCutTrail) : pool);
 
       let pick;
-      const strikeTarget = pool.find(c => c.nb === targetCell);
-      if (strikeTarget) {
-        pick = strikeTarget;
+      const openStrike = openCands.find(c => c.nb === targetCell);
+      const carveStrike = canCarveThisStep ? allowedCands.find(c => c.nb === targetCell) : null;
+      if (openStrike) {
+        pick = openStrike;
+      } else if (carveStrike) {
+        pick = carveStrike;
       } else if (distToTarget && Math.random() < huntProb) {
+        const curCorrD = corridorDistToTarget ? (corridorDistToTarget.get(origin) ?? 999) : 999;
+        const bestOpen = openCands.length > 0
+          ? openCands.slice().sort((a, b) => a.cDist - b.cDist)[0]
+          : null;
+        // On a carve step, only smash through a closed wall if open corridors are a real detour (or blocked)
+        const preferCarve = canCarveThisStep && (!bestOpen || bestOpen.cDist >= curCorrD || (curCorrD - (distToTarget.get(origin) ?? 0)) >= 3);
         const sorted = pool.slice().sort((a, b) => {
-          if (a.tDist !== b.tDist) return a.tDist - b.tDist;
+          if (preferCarve) {
+            const sa = a.tDist + (a.isOpen ? 0 : 0.35);
+            const sb = b.tDist + (b.isOpen ? 0 : 0.35);
+            if (sa !== sb) return sa - sb;
+          } else {
+            if (a.cDist !== b.cDist) return a.cDist - b.cDist;
+          }
           if (a.sameDir !== b.sameDir) return a.sameDir ? -1 : 1;
           return (a.recentlyInSnake ? 1 : 0) - (b.recentlyInSnake ? 1 : 0);
         });
@@ -2791,16 +2858,21 @@ export class Grid {
       if (wasClosed) {
         origin.removeWall(pick.dir);
         opened.push({ from: origin, to: pick.nb, dir: pick.dir });
-      }
+        this.originOutEdge.set(origin, { dir: pick.dir, to: pick.nb });
+        this.originOutEdge.set(pick.nb, null);
 
-      this.originOutEdge.set(origin, { dir: pick.dir, to: pick.nb });
-      this.originOutEdge.set(pick.nb, null);
-
-      if (pick.oldOut && pick.oldOut.to !== origin) {
-        if (pick.nb.walls.get(pick.oldOut.dir) === false) {
-          this.restoreWall(pick.nb, pick.oldOut.dir);
-          closed.push({ from: pick.nb, to: pick.oldOut.to, dir: pick.oldOut.dir });
+        if (pick.oldOut && pick.oldOut.to !== origin) {
+          if (pick.nb.walls.get(pick.oldOut.dir) === false) {
+            this.restoreWall(pick.nb, pick.oldOut.dir);
+            closed.push({ from: pick.nb, to: pick.oldOut.to, dir: pick.oldOut.dir });
+          }
         }
+        this.wallSnakesDirty = true;
+      } else {
+        // Moved through an already-open corridor: keep Origin-Shift spanning tree root synchronized
+        // without changing any maze walls!
+        this.originOutEdge.set(origin, { dir: pick.dir, to: pick.nb });
+        this.originOutEdge.set(pick.nb, null);
       }
 
       this.prevOriginCell = origin;
@@ -2811,7 +2883,6 @@ export class Grid {
       if (this.originTrail.length > 10) {
         this.originTrail.shift();
       }
-      this.wallSnakesDirty = true;
 
       if (huntMouse && pick.nb === this.endCell) {
         caughtMouse = true;
@@ -2996,6 +3067,22 @@ export class Grid {
 
     const distFromPlayer = bfsOpenDist(playerCell);
     const distFromSnake = snakeCell ? bfsOpenDist(snakeCell) : null;
+    // On Nightmare (>85%), the snake can smash through walls, so the mouse also senses raw grid proximity!
+    let gridDistFromSnake = null;
+    if (snakeCell && challenge > 85) {
+      gridDistFromSnake = new Map([[snakeCell, 0]]);
+      const sq = [snakeCell];
+      for (let i = 0; i < sq.length; i++) {
+        const c = sq[i];
+        const d = gridDistFromSnake.get(c);
+        for (let nb of c.neighbors.values()) {
+          if (nb && !gridDistFromSnake.has(nb)) {
+            gridDistFromSnake.set(nb, d + 1);
+            sq.push(nb);
+          }
+        }
+      }
+    }
 
     const chal = Math.min(100, Math.max(0, typeof challenge === 'number' ? challenge : 50));
     const x = chal / 100;
@@ -3009,9 +3096,11 @@ export class Grid {
     } else {
       const currDist = distFromPlayer.get(currGoal) ?? 0;
       const currSnakeDist = distFromSnake ? (distFromSnake.get(currGoal) ?? 99) : 99;
+      const currSnakeGrid = gridDistFromSnake ? (gridDistFromSnake.get(currGoal) ?? 99) : 99;
       const scored = openNeighbors.map(nb => {
         const d = distFromPlayer.get(nb) ?? 0;
         const ds = distFromSnake ? (distFromSnake.get(nb) ?? 99) : 99;
+        const dg = gridDistFromSnake ? (gridDistFromSnake.get(nb) ?? 99) : 99;
 
         let openDeg = 0;
         let twoStepReach = 0;
@@ -3031,7 +3120,8 @@ export class Grid {
         const isBack = (nb === prevGoalCell) ? 1 : 0;
         const deadEndPenalty = (openDeg <= 1 && chal >= 45) ? (4 + 8 * x) : 0;
         const distGain = (d - currDist) * (3.5 + 3.0 * x);
-        const snakeAvoid = distFromSnake ? ((ds - currSnakeDist) * 2.8 + Math.min(ds, 6) * 0.6) : 0;
+        const snakeAvoid = (distFromSnake ? ((ds - currSnakeDist) * 2.8 + Math.min(ds, 6) * 0.6) : 0)
+          + (gridDistFromSnake ? ((dg - currSnakeGrid) * 3.4 + Math.min(dg, 5) * 0.8) : 0);
         const mobilityBonus = (openDeg * 1.4 + Math.min(twoStepReach, 4) * 0.9) * x;
         const backtrackPenalty = isBack * (1.8 + 1.5 * x);
         const jitter = (Math.random() - 0.5) * (1.5 - 1.1 * x);

@@ -28,6 +28,7 @@ class App {
     this.snakeOriginCell = null;
     this.snakeTrail = [];
     this.snakeCaughtFlashTime = 0;
+    this.snakeGraceUntil = 0;
     this.fluidPhase = 0;
     this.slideProgress = 0;
     this.slitherProgress = 0;
@@ -299,6 +300,7 @@ class App {
     this.snakeOriginCell = null;
     this.snakeTrail = [];
     this.snakeCaughtFlashTime = 0;
+    this.snakeGraceUntil = 0;
     this.fluidPhase = 0;
     this.slideProgress = 0;
     this.slitherProgress = 0;
@@ -345,6 +347,11 @@ class App {
     this.snakeOriginCell = null;
     this.snakeTrail = [];
     this.snakeCaughtFlashTime = 0;
+    this.snakeGraceUntil = 0;
+    if (this.grid) {
+      this.grid.originCell = null;
+      this.grid.originTrail = [];
+    }
     this.fluidPhase = 0;
     this.slideProgress = 0;
     this.slitherProgress = 0;
@@ -478,16 +485,40 @@ class App {
     // - > 85% (Nightmare): Origin-Shift wall-carving hunter!
     if (this.customConfig.snake) {
       const huntMouse = Boolean(this.customConfig.catMouse && chal > 50);
-      if (!this.grid.originCell) {
+      const isFreshSpawn = !this.grid.originCell;
+      if (isFreshSpawn) {
         this.grid.initOriginShift(this.playerCell, null, huntMouse);
       }
       this.snakeOriginCell = this.grid.originCell;
       this.snakeTrail = this.grid.originTrail ? this.grid.originTrail.slice() : [];
-      const exp = Math.pow(x, 1.15);
-      const snakeMs = Math.round(460 - 300 * exp); // 460ms (0%) -> 325ms (50%) -> 160ms (100%)
+
+      // Board-size & tier balanced pacing:
+      // - Small grids (e.g. 8x8) get breathing room so Nightmare + Cat & Mouse is tense yet genuinely beatable.
+      // - Nightmare (>85%) carves walls on a cadence, so its per-step tick is tuned cleanly relative to corridor speed.
+      const cellCount = Math.max(16, this.grid.cells.length);
+      const sizeFactor = 1 + 0.55 * Math.max(0, 1 - Math.sqrt(cellCount / 225));
+      let baseSnakeMs;
+      if (chal > 85) {
+        const nightNorm = Math.min(1, (chal - 85) / 15);
+        baseSnakeMs = 345 - 70 * nightNorm; // 345ms (86%) -> 275ms (100%)
+      } else {
+        baseSnakeMs = 520 - 255 * Math.pow(x, 1.1); // 520ms (0%) -> 401ms (50%) -> 307ms (85%)
+      }
+      let snakeMs = baseSnakeMs * sizeFactor;
+      if (huntMouse) {
+        snakeMs *= (chal > 85 ? 1.32 : 1.18);
+      }
+      snakeMs = Math.round(Math.max(195, snakeMs));
+
+      // Brief wake-up head-start when a new maze begins so the player can read the opening moves
+      if (isFreshSpawn || !this.snakeGraceUntil) {
+        const graceMs = chal > 85 ? (huntMouse ? 1100 : 850) : 450;
+        this.snakeGraceUntil = performance.now() + graceMs;
+      }
 
       this.snakeInterval = setInterval(() => {
         if (!this.gameStarted || this.isPaused || !this.grid) return;
+        if (this.snakeGraceUntil && performance.now() < this.snakeGraceUntil) return;
         const { opened, closed, origin, trail, caughtPlayer, caughtMouse } = this.grid.stepOriginShift(
           1,
           this.playerCell,
