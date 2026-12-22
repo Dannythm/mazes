@@ -1,4 +1,4 @@
-import { Renderer2D } from './renderer2d.js?v=2.0.5';
+import { Renderer2D } from './renderer2d.js?v=2.0.7';
 
 // Abramowitz & Stegun 7.1.26 rational approximation for standard normal CDF Phi(z) (max error < 1.5e-7)
 function normalCDF(z) {
@@ -106,13 +106,115 @@ export function analyzeMazeBaseline(grid) {
     if (solOver.has(ov)) selfCrossBridges++;
   }
 
+  let finalOptimalSteps = optimalSteps;
+  let finalDirectSteps = directSteps;
+  let finalTurns = optimalTurns;
+  let finalForks = optimalForks;
+
+  // Star Hunt (Pac-Man collectibles): compute exact multi-waypoint optimal tour
+  // (exact sequence sum for 1->2->3 ordered mode, exact Held-Karp TSP DP for free Pac-Man mode!)
+  const itemCells = grid.cells.filter(c => c.hasItem).sort((a, b) => (a.itemOrder || 0) - (b.itemOrder || 0));
+  if (itemCells.length > 0) {
+    const bfsDistFrom = (src, ignoreWalls = false) => {
+      const dist = new Map([[src, 0]]);
+      const bq = [src];
+      for (let i = 0; i < bq.length; i++) {
+        const u = bq[i];
+        const d = dist.get(u);
+        for (const [dir, nb] of u.neighbors.entries()) {
+          if (nb && (ignoreWalls || u.walls.get(dir) === false) && !dist.has(nb)) {
+            dist.set(nb, d + 1);
+            bq.push(nb);
+          }
+        }
+      }
+      return dist;
+    };
+
+    const m = itemCells.length;
+    const nodes = [grid.startCell, ...itemCells, grid.endCell];
+    const openMat = [];
+    const dirMat = [];
+    for (let i = 0; i < nodes.length; i++) {
+      const dm = bfsDistFrom(nodes[i], false);
+      const gm = bfsDistFrom(nodes[i], true);
+      openMat.push(nodes.map(dst => (dm.has(dst) ? dm.get(dst) : optimalSteps)));
+      dirMat.push(nodes.map(dst => (gm.has(dst) ? gm.get(dst) : directSteps)));
+    }
+
+    const solveTour = (mat) => {
+      if (grid.collectibleOrdered) {
+        let sum = 0;
+        for (let i = 0; i < nodes.length - 1; i++) sum += mat[i][i + 1];
+        return Math.max(1, sum);
+      }
+      if (m <= 12) {
+        const fullMask = (1 << m) - 1;
+        const dp = new Int32Array((1 << m) * m);
+        dp.fill(0x3fffffff);
+        for (let i = 0; i < m; i++) {
+          dp[(1 << i) * m + i] = mat[0][i + 1];
+        }
+        for (let mask = 1; mask <= fullMask; mask++) {
+          for (let last = 0; last < m; last++) {
+            const curCost = dp[mask * m + last];
+            if (curCost >= 0x3fffffff) continue;
+            for (let nxt = 0; nxt < m; nxt++) {
+              if (mask & (1 << nxt)) continue;
+              const nMask = mask | (1 << nxt);
+              const nCost = curCost + mat[last + 1][nxt + 1];
+              if (nCost < dp[nMask * m + nxt]) {
+                dp[nMask * m + nxt] = nCost;
+              }
+            }
+          }
+        }
+        let best = 0x3fffffff;
+        for (let last = 0; last < m; last++) {
+          const total = dp[fullMask * m + last] + mat[last + 1][m + 1];
+          if (total < best) best = total;
+        }
+        return Math.max(1, best < 0x3fffffff ? best : optimalSteps);
+      }
+      // Greedy nearest-neighbor fallback for very large counts
+      const used = new Set();
+      let curIdx = 0;
+      let sum = 0;
+      while (used.size < m) {
+        let bestIdx = -1;
+        let bestD = Infinity;
+        for (let i = 1; i <= m; i++) {
+          if (!used.has(i) && mat[curIdx][i] < bestD) {
+            bestD = mat[curIdx][i];
+            bestIdx = i;
+          }
+        }
+        if (bestIdx === -1) break;
+        used.add(bestIdx);
+        sum += bestD;
+        curIdx = bestIdx;
+      }
+      sum += mat[curIdx][m + 1];
+      return Math.max(1, sum);
+    };
+
+    const tourOpen = solveTour(openMat);
+    const tourDirect = solveTour(dirMat);
+    const ratio = tourOpen / Math.max(1, optimalSteps);
+    finalOptimalSteps = tourOpen;
+    finalDirectSteps = tourDirect;
+    finalTurns = Math.round(optimalTurns * ratio);
+    finalForks = Math.round(optimalForks * ratio);
+  }
+
   return {
-    optimalSteps,
-    directSteps,
-    optimalTurns,
-    optimalForks,
+    optimalSteps: finalOptimalSteps,
+    directSteps: finalDirectSteps,
+    optimalTurns: finalTurns,
+    optimalForks: finalForks,
     optimalBridges: solOver.size + solUnder.size,
     selfCrossBridges,
+    collectibleCount: itemCells.length,
     totalCells: grid.cells.length
   };
 }
@@ -214,6 +316,7 @@ export function evaluateCustomScore({
   if (cfg.rotating) extraStepSpread += 0.08;
   if (cfg.paintSwirl) extraStepSpread += 0.06;
   if (cfg.turnstiles && !cfg.sliding) extraStepSpread += 0.20;
+  if (cfg.collectibles) extraStepSpread += (cfg.collectibleOrder === 'ordered' ? 0.14 : 0.10);
 
   const medianStepRatio = 1.30 + Math.min(1.10, extraStepSpread * 0.88);
   const medianSteps = Math.max(idealSteps + 2, idealSteps * medianStepRatio);
@@ -256,6 +359,7 @@ export function evaluateCustomScore({
   if (cfg.rotating) extraTimeLoad += (0.12 + 0.10 * chalExp);
   if (cfg.paintSwirl) extraTimeLoad += (0.06 + 0.08 * chalExp);
   if (cfg.turnstiles && !cfg.sliding) extraTimeLoad += (0.12 + 0.08 * chalExp);
+  if (cfg.collectibles) extraTimeLoad += (cfg.collectibleOrder === 'ordered' ? 0.08 : 0.05);
 
   const timeModMult = 1.0 + Math.min(0.55, extraTimeLoad * 0.85);
   const idealTimeSec = Math.max(1.5, rawIdealSec * timeModMult);
@@ -327,7 +431,10 @@ export function evaluateCustomScore({
     Boolean(cfg.paintSwirl),
     Boolean(cfg.slitherWalls),
     Boolean(cfg.weave),
-    Boolean(cfg.turnstiles)
+    Boolean(cfg.turnstiles),
+    Boolean(cfg.collectibles),
+    cfg.collectibleOrder || 'free',
+    cfg.collectibleCount || (base.collectibleCount || 0)
   );
 
   return {

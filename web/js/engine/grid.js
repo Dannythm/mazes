@@ -10,6 +10,9 @@ export class Cell {
     this.visited = false;
     this.hasItem = false;
     this.itemType = 'star';
+    this.itemOrder = 0;
+    this.origHasItem = false;
+    this.origItemOrder = 0;
   }
 
   addNeighbor(dir, cell, oppositeDir) {
@@ -2989,10 +2992,28 @@ export class Grid {
       }
     }
 
-    // Shift Player, Start, Goal, and Trail smoothly along their own lanes!
+    // Shift Player, Start, Goal, Collectible Stars, and Trail smoothly along their own lanes!
     const nextPlayerCell = shiftCellAlongLane(playerCell);
     if (this.startCell) this.startCell = shiftCellAlongLane(this.startCell);
     if (this.endCell) this.endCell = shiftCellAlongLane(this.endCell);
+
+    // Atomically shift all uncollected stars along their sliding lanes so they ride with corridors!
+    const activeItems = [];
+    for (let i = 0; i < this.cells.length; i++) {
+      const c = this.cells[i];
+      if (c.hasItem) {
+        activeItems.push({ cell: c, order: c.itemOrder || 0, type: c.itemType || 'star' });
+        c.hasItem = false;
+        c.itemOrder = 0;
+      }
+    }
+    for (let i = 0; i < activeItems.length; i++) {
+      const it = activeItems[i];
+      const dst = shiftCellAlongLane(it.cell) || it.cell;
+      dst.hasItem = true;
+      dst.itemOrder = it.order;
+      dst.itemType = it.type;
+    }
 
     const shiftedPathHistory = [];
     if (pathHistory && pathHistory.length > 0) {
@@ -3023,6 +3044,17 @@ export class Grid {
     this.originDirty = true;
     this.wallSnakesDirty = true;
     return { nextPlayerCell, shiftedPathHistory };
+  }
+
+  restoreCollectibles() {
+    let count = 0;
+    for (let i = 0; i < this.cells.length; i++) {
+      const c = this.cells[i];
+      c.hasItem = Boolean(c.origHasItem);
+      c.itemOrder = c.origHasItem ? (c.origItemOrder || 0) : 0;
+      if (c.hasItem) count++;
+    }
+    return count;
   }
 
   // --- LIVING WALL-SNAKES ("ALL WALLS MOVE LIKE NOKIA SNAKES") ---

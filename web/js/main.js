@@ -1,13 +1,13 @@
-import { Grid } from './engine/grid.js?v=2.0.5';
-import { MazeGenerator } from './engine/generator.js?v=2.0.5';
-import { Renderer2D } from './engine/renderer2d.js?v=2.0.5';
-import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.5';
-import { InputHandler } from './input.js?v=2.0.5';
-import { sound } from './audio.js?v=2.0.5';
-import { ProfileManager } from './profiles.js?v=2.0.5';
-import { CustomMode } from './modes/customMode.js?v=2.0.5';
-import { StoryMode } from './modes/storyMode.js?v=2.0.5';
-import { APIClient } from './api.js?v=2.0.5';
+import { Grid } from './engine/grid.js?v=2.0.7';
+import { MazeGenerator } from './engine/generator.js?v=2.0.7';
+import { Renderer2D } from './engine/renderer2d.js?v=2.0.7';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.7';
+import { InputHandler } from './input.js?v=2.0.7';
+import { sound } from './audio.js?v=2.0.7';
+import { ProfileManager } from './profiles.js?v=2.0.7';
+import { CustomMode } from './modes/customMode.js?v=2.0.7';
+import { StoryMode } from './modes/storyMode.js?v=2.0.7';
+import { APIClient } from './api.js?v=2.0.7';
 
 class App {
   constructor() {
@@ -56,9 +56,12 @@ class App {
 
     this.itemsGot = 0;
     this.itemsTotal = 0;
+    this.nextItemOrder = 1;
+    this.goalUnlockAnimStart = 0;
+    this.lastLockedSoundTime = 0;
 
     this.storyConfig = { chapter: 1, level: 1, size: 6, itemCount: 1, seed: '1266974_ch1_lvl1' };
-    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, collectibles: false, collectibleOrder: 'free', collectibleCount: 0, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initModes();
@@ -101,6 +104,31 @@ class App {
       () => {
         document.getElementById('mainMenu').classList.remove('hidden');
         this.profileMgr.renderMainMenuProfiles();
+      },
+      (rec) => {
+        if (!rec) return;
+        // Switch to Custom Mode and load the exact recorded shape, size, and seed!
+        if (this.mode !== 'custom') {
+          const btnCustom = document.getElementById('btnCustomMode');
+          if (btnCustom) btnCustom.click();
+        }
+        if (this.customMode) {
+          this.customMode.shape = rec.shape || 'square';
+          this.customMode.size = rec.size || 8;
+          this.customMode.seed = rec.seed || '1266974';
+          document.querySelectorAll('#shapePicker .picker-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.shape === this.customMode.shape);
+          });
+          const slider = document.getElementById('complexitySlider');
+          const valLabel = document.getElementById('complexityValue');
+          const seedInput = document.getElementById('mazeSeedInput');
+          if (slider) slider.value = String(this.customMode.size);
+          if (valLabel) valLabel.textContent = `${this.customMode.size}x${this.customMode.size}`;
+          if (seedInput) seedInput.value = this.customMode.seed;
+          if (this.customMode.syncSlideAxisUI) this.customMode.syncSlideAxisUI();
+          this.customMode.updateDifficulty();
+          this.customMode.triggerChange();
+        }
       }
     );
     this.profileMgr.init();
@@ -256,6 +284,9 @@ class App {
       document.body.className = `theme-${newTheme}`;
       this.renderer.setTheme(newTheme);
       this.render();
+      if (this.profileMgr && typeof this.profileMgr.saveActiveTheme === 'function') {
+        this.profileMgr.saveActiveTheme(newTheme);
+      }
     });
   }
 
@@ -279,6 +310,20 @@ class App {
     });
   }
 
+  getAutoCollectibleCount(size = 8, challenge = 50) {
+    if (size <= 6) return 3;
+    if (size <= 10) return challenge >= 70 ? 5 : 4;
+    if (size <= 16) return challenge >= 70 ? 7 : 5;
+    if (size <= 26) return challenge >= 70 ? 9 : 7;
+    return challenge >= 70 ? 12 : 9;
+  }
+
+  isGoalUnlocked() {
+    if (this.mode !== 'custom' || !this.customConfig || !this.customConfig.collectibles) return true;
+    if (this.itemsTotal <= 0) return true;
+    return this.itemsGot >= this.itemsTotal;
+  }
+
   startNewMaze() {
     let shape = 'square';
     let mesh = 'auto';
@@ -296,12 +341,18 @@ class App {
       shape = this.customConfig.shape;
       mesh = this.customConfig.mesh || 'auto';
       size = this.customConfig.size;
-      items = 0;
       seed = this.customConfig.seed;
       style = this.customConfig.style || 'balanced';
       challenge = typeof this.customConfig.challenge === 'number' ? this.customConfig.challenge : 50;
       loops = Boolean(this.customConfig.loops);
       weave = Boolean(this.customConfig.weave);
+      if (this.customConfig.collectibles) {
+        items = this.customConfig.collectibleCount > 0
+          ? this.customConfig.collectibleCount
+          : this.getAutoCollectibleCount(size, challenge);
+      } else {
+        items = 0;
+      }
       modeOptions = {
         fog: Boolean(this.customConfig.fog),
         shifting: Boolean(this.customConfig.shifting),
@@ -311,7 +362,10 @@ class App {
         slideAxis: this.customConfig.slideAxis || null,
         slitherWalls: Boolean(this.customConfig.slitherWalls),
         turnstiles: Boolean(this.customConfig.turnstiles),
-        rotating: Boolean(this.customConfig.rotating)
+        rotating: Boolean(this.customConfig.rotating),
+        collectibles: Boolean(this.customConfig.collectibles),
+        collectibleOrder: this.customConfig.collectibleOrder || 'free',
+        collectibleCount: this.customConfig.collectibleCount || 0
       };
       this.renderer.setWallStyle(this.customConfig.wallStyle || 'crisp');
       this.renderer.setFog(modeOptions.fog);
@@ -375,7 +429,9 @@ class App {
     this.moves = 0;
     this.resets = 0;
     this.itemsGot = 0;
-    this.itemsTotal = items;
+    this.itemsTotal = (this.grid && typeof this.grid.totalCollectibles === 'number' && items > 0) ? this.grid.totalCollectibles : items;
+    this.nextItemOrder = 1;
+    this.goalUnlockAnimStart = 0;
 
     this.gameStarted = false;
     clearInterval(this.timerInterval);
@@ -435,6 +491,13 @@ class App {
     this.mouseEscapeSteps = 0;
     this.snakeRespawns = 0;
     this.resets++;
+    this.itemsGot = 0;
+    this.nextItemOrder = 1;
+    this.goalUnlockAnimStart = 0;
+    if (this.grid && typeof this.grid.restoreCollectibles === 'function') {
+      const restored = this.grid.restoreCollectibles();
+      if (restored > 0) this.itemsTotal = restored;
+    }
 
     this.gameStarted = false;
     clearInterval(this.timerInterval);
@@ -531,6 +594,7 @@ class App {
 
       this.catMouseInterval = setInterval(() => {
         if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) return;
+        if (!this.isGoalUnlocked()) return; // Goal Mouse waits to spawn until all Star Hunt stars are collected!
         this.catMouseTickCount++;
         if (this.activeMazeHasLoops && chal < 75 && this.catMouseTickCount % 7 === 0) return;
 
@@ -592,7 +656,7 @@ class App {
           this.playerCell,
           this.pathHistory,
           chal,
-          Boolean(this.customConfig.catMouse),
+          Boolean(this.customConfig.catMouse && this.isGoalUnlocked()),
           Boolean(this.customConfig.sliding),
           this.slideProgress
         );
@@ -972,14 +1036,44 @@ class App {
     sound.playStep();
 
     if (cell.hasItem) {
-      cell.hasItem = false;
-      this.itemsGot++;
-      sound.playPickup();
+      const ordered = (this.mode === 'custom' && this.customConfig.collectibles && this.customConfig.collectibleOrder === 'ordered');
+      if (!ordered || cell.itemOrder === this.nextItemOrder) {
+        cell.hasItem = false;
+        this.itemsGot++;
+        if (ordered) this.nextItemOrder++;
+        const justUnlocked = (this.mode === 'custom' && this.customConfig.collectibles && this.itemsTotal > 0 && this.itemsGot === this.itemsTotal);
+        if (justUnlocked) {
+          this.goalUnlockAnimStart = performance.now();
+          if (this.grid.endCell === cell && this.grid.cells.length > 1) {
+            // Relocate goal away from player if Sliding drifted it onto the final star
+            let bestFar = null;
+            let bestD = -1;
+            const pPos = this.renderer.getCellScreenPos(cell, this.grid);
+            for (let i = 0; i < this.grid.cells.length; i++) {
+              const cand = this.grid.cells[i];
+              if (cand === cell || cand.isOver || cand.isUnder) continue;
+              const cPos = this.renderer.getCellScreenPos(cand, this.grid);
+              const d = Math.hypot(cPos.x - pPos.x, cPos.y - pPos.y);
+              if (d > bestD) { bestD = d; bestFar = cand; }
+            }
+            if (bestFar) this.grid.endCell = bestFar;
+          }
+          sound.playGoalUnlock();
+        } else {
+          sound.playPickup();
+        }
+      } else {
+        const nowMs = performance.now();
+        if (nowMs - this.lastLockedSoundTime > 260) {
+          this.lastLockedSoundTime = nowMs;
+          sound.playLockedStep();
+        }
+      }
     }
 
     this.updateHUD();
 
-    if (cell === this.grid.endCell) {
+    if (cell === this.grid.endCell && this.isGoalUnlocked()) {
       this.stopPlayerAnimation();
       this.render();
       this.handleVictory();
@@ -1035,7 +1129,8 @@ class App {
     const continuousMotion = (this.mode === 'custom' && this.gameStarted && !this.isPaused && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating));
     const hasFlash = (this.snakeCaughtFlashTime > 0 && (performance.now() - this.snakeCaughtFlashTime) <= 980);
     const hasTurnstileAnim = (this.turnstileAnimStart > 0 && (performance.now() - this.turnstileAnimStart) <= 260);
-    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash || hasTurnstileAnim);
+    const hasGoalPop = (this.goalUnlockAnimStart > 0 && (performance.now() - this.goalUnlockAnimStart) <= 720);
+    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash || hasTurnstileAnim || hasGoalPop);
     if (!hasWork) {
       this.render();
       return;
@@ -1110,7 +1205,7 @@ class App {
             this.visualWaypoints = [];
             this.visualGoalPos = null;
           }
-          if (this.playerCell === this.grid.endCell) {
+          if (this.playerCell === this.grid.endCell && this.isGoalUnlocked()) {
             this.stopPlayerAnimation();
             this.render();
             this.handleVictory();
@@ -1192,11 +1287,14 @@ class App {
       if (this.turnstileAnimStart > 0 && (now - this.turnstileAnimStart) > 260) {
         this.turnstileAnimStart = 0;
       }
+      if (this.goalUnlockAnimStart > 0 && (now - this.goalUnlockAnimStart) > 720) {
+        this.goalUnlockAnimStart = 0;
+      }
 
       this.render();
 
       const keepMotion = liveDynamic && (this.customConfig.shifting || this.customConfig.sliding || this.customConfig.slitherWalls || this.customConfig.paintSwirl || this.customConfig.rotating);
-      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || keepMotion);
+      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || this.goalUnlockAnimStart > 0 || keepMotion);
       if (stillActive) {
         this.animFrameId = requestAnimationFrame(tick);
       } else {
@@ -1210,7 +1308,29 @@ class App {
 
   updateHUD() {
     document.getElementById('hudMoves').textContent = this.moves;
-    document.getElementById('hudItems').textContent = `${this.itemsGot}/${this.itemsTotal}`;
+    const itemsContainer = document.getElementById('hudItemsContainer');
+    const itemsEl = document.getElementById('hudItems');
+    const showCustomStars = (this.mode === 'custom' && this.customConfig.collectibles && this.itemsTotal > 0);
+    if (itemsContainer) {
+      itemsContainer.style.display = (this.mode === 'story' || showCustomStars) ? 'block' : 'none';
+    }
+    if (itemsEl) {
+      if (showCustomStars) {
+        if (this.itemsGot >= this.itemsTotal) {
+          itemsEl.textContent = `${this.itemsGot}/${this.itemsTotal} 🏆 Goal Open!`;
+          itemsEl.classList.add('hud-items-unlocked');
+        } else {
+          const ordered = this.customConfig.collectibleOrder === 'ordered';
+          itemsEl.textContent = ordered
+            ? `${this.itemsGot}/${this.itemsTotal} (Next #${this.nextItemOrder})`
+            : `${this.itemsGot}/${this.itemsTotal}`;
+          itemsEl.classList.remove('hud-items-unlocked');
+        }
+      } else {
+        itemsEl.textContent = `${this.itemsGot}/${this.itemsTotal}`;
+        itemsEl.classList.remove('hud-items-unlocked');
+      }
+    }
   }
 
   async handleVictory() {
@@ -1231,7 +1351,7 @@ class App {
     document.getElementById('vicTime').textContent = `${this.elapsedTime.toFixed(1)}s`;
 
     const itemsRow = document.getElementById('vicItemsRow');
-    if (this.mode === 'story' && this.itemsTotal > 0) {
+    if ((this.mode === 'story' || (this.mode === 'custom' && this.customConfig.collectibles)) && this.itemsTotal > 0) {
       itemsRow.style.display = 'block';
       document.getElementById('vicItems').textContent = `${this.itemsGot}/${this.itemsTotal}`;
     } else {
@@ -1324,7 +1444,11 @@ class App {
       const updatedProf = await APIClient.recordSolve(payload);
       if (updatedProf) {
         this.activeProfile = updatedProf;
-        this.profileMgr.updateHeader();
+        if (this.profileMgr && typeof this.profileMgr.syncProfile === 'function') {
+          this.profileMgr.syncProfile(updatedProf);
+        } else {
+          this.profileMgr.updateHeader();
+        }
         this.storyMode.setProfile(updatedProf);
       }
     }
@@ -1402,6 +1526,10 @@ class App {
           turnstileAnimProgress: this.turnstileAnimStart > 0 ? Math.min(1, (performance.now() - this.turnstileAnimStart) / 240) : 1,
           turnstilePeriod: this.getTurnstilePeriod(chal),
           turnstileMovesUntil: Math.max(1, this.getTurnstilePeriod(chal) - this.turnstileMoveCounter),
+          goalUnlocked: this.isGoalUnlocked(),
+          collectibleOrdered: Boolean(this.mode === 'custom' && this.customConfig.collectibles && this.customConfig.collectibleOrder === 'ordered'),
+          nextItemOrder: this.nextItemOrder,
+          goalUnlockAnimProgress: this.goalUnlockAnimStart > 0 ? Math.min(1, (performance.now() - this.goalUnlockAnimStart) / 700) : 1,
           fluidIntensity: chal / 100,
           fluidChallenge: chal
         }

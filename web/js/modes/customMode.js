@@ -1,5 +1,5 @@
-import { Renderer2D } from '../engine/renderer2d.js?v=2.0.5';
-import { Grid } from '../engine/grid.js?v=2.0.5';
+import { Renderer2D } from '../engine/renderer2d.js?v=2.0.7';
+import { Grid } from '../engine/grid.js?v=2.0.7';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -24,6 +24,9 @@ export class CustomMode {
     this.slideAxis = 'horiz';
     this.slitherWalls = false;
     this.turnstiles = false;
+    this.collectibles = false;
+    this.collectibleOrder = 'free';
+    this.collectibleCount = 0; // 0 = Auto
     this.paintSwirl = false;
     this.rotating = false;
     this.size = 8;
@@ -400,6 +403,47 @@ export class CustomMode {
       });
     }
 
+    // Star Hunt (Pac-Man style collectibles; Goal stays hidden until all stars are collected!)
+    const collectiblesToggle = document.getElementById('collectiblesToggle');
+    const collectiblesRow = document.getElementById('collectiblesRow');
+    const syncCollectiblesUI = () => {
+      if (collectiblesRow) {
+        collectiblesRow.classList.toggle('hidden', !this.collectibles);
+      }
+    };
+    if (collectiblesToggle) {
+      collectiblesToggle.checked = this.collectibles;
+      syncCollectiblesUI();
+      collectiblesToggle.addEventListener('change', (e) => {
+        this.collectibles = Boolean(e.target.checked);
+        syncCollectiblesUI();
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    }
+
+    const orderBtns = document.querySelectorAll('#collectibleOrderPicker .fog-trace-btn');
+    orderBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        orderBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.collectibleOrder = btn.dataset.order || 'free';
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    });
+
+    const countBtns = document.querySelectorAll('#collectibleCountPicker .fog-trace-btn');
+    countBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        countBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.collectibleCount = parseInt(btn.dataset.count, 10) || 0;
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    });
+
     // Complexity slider
     const slider = document.getElementById('complexitySlider');
     const valLabel = document.getElementById('complexityValue');
@@ -463,7 +507,10 @@ export class CustomMode {
       this.paintSwirl,
       this.slitherWalls,
       this.weave,
-      this.turnstiles
+      this.turnstiles,
+      this.collectibles,
+      this.collectibleOrder,
+      this.collectibleCount
     );
     const bar = document.getElementById('difficultyBar');
     const labelEl = document.getElementById('difficultyLabel');
@@ -495,6 +542,9 @@ export class CustomMode {
         slideAxis: this.slideAxis,
         slitherWalls: this.slitherWalls,
         turnstiles: this.turnstiles,
+        collectibles: this.collectibles,
+        collectibleOrder: this.collectibleOrder,
+        collectibleCount: this.collectibleCount,
         paintSwirl: this.paintSwirl,
         rotating: this.rotating,
         size: this.size,

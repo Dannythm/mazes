@@ -13,8 +13,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=2.0.5">
-  <link rel="stylesheet" href="css/theme.css?v=2.0.5">
+  <link rel="stylesheet" href="css/style.css?v=2.0.7">
+  <link rel="stylesheet" href="css/theme.css?v=2.0.7">
 </head>
 <body class="theme-magic">
 
@@ -49,12 +49,13 @@
       </div>
 
       <div class="header-actions">
-        <div class="star-counter" id="headerStarCounter">
+        <div class="star-counter clickable" id="headerStarCounter" title="View Stats & Records">
           <span class="star-icon">⭐</span>
           <span id="headerStars">0</span>
         </div>
+        <button id="btnStats" class="btn-icon" title="Profile Stats & Records">📊</button>
         <button id="btnSoundToggle" class="btn-icon" title="Toggle Sound">🔊</button>
-        <button id="btnThemeToggle" class="btn-icon" title="Switch Theme">🪄</button>
+        <button id="btnThemeToggle" class="btn-icon" title="Switch & Save Theme">🪄</button>
         <button id="btnHome" class="btn-icon" title="Main Menu">🏠</button>
       </div>
     </header>
@@ -153,9 +154,13 @@
               <input type="checkbox" id="slitherWallsToggle">
               <span class="loops-toggle-pill">〰️ Slither Walls</span>
             </label>
-            <label class="loops-toggle modifier-span-full" title="Turnstile Doors: classical rotating brass door walls pivot clockwise every few moves you take — zero waiting cheese, pure move-timing strategy across ALL 6 shapes!">
+            <label class="loops-toggle" title="Turnstile Doors: classical rotating brass door walls pivot clockwise every few moves you take — zero waiting cheese, pure move-timing strategy across ALL 6 shapes!">
               <input type="checkbox" id="turnstilesToggle">
               <span class="loops-toggle-pill">🚪 Turnstiles</span>
+            </label>
+            <label class="loops-toggle" title="Star Hunt (Pac-Man style): collect all stars scattered across the maze before the Goal appears! Supports free order or numbered 1→2→3 sequence.">
+              <input type="checkbox" id="collectiblesToggle">
+              <span class="loops-toggle-pill">⭐ Star Hunt</span>
             </label>
           </div>
           <div class="fog-trace-row hidden" id="fogTraceRow">
@@ -170,6 +175,24 @@
             <span class="fog-trace-label">Slide:</span>
             <div class="fog-trace-group slide-axis-group" id="slideAxisPicker">
               <!-- Populated dynamically for the active Shape + Mesh -->
+            </div>
+          </div>
+          <div class="collectibles-panel hidden" id="collectiblesRow">
+            <div class="fog-trace-row">
+              <span class="fog-trace-label">Stars:</span>
+              <div class="fog-trace-group" id="collectibleOrderPicker">
+                <button type="button" class="fog-trace-btn active" data-order="free" title="Pac-Man style: collect all stars in any order to reveal the Goal">⭐ Any Order</button>
+                <button type="button" class="fog-trace-btn" data-order="ordered" title="Numbered sequence: collect 1 → 2 → 3 in exact order to reveal the Goal">🔢 1→2→3</button>
+              </div>
+            </div>
+            <div class="fog-trace-row">
+              <span class="fog-trace-label">Count:</span>
+              <div class="fog-trace-group" id="collectibleCountPicker">
+                <button type="button" class="fog-trace-btn active" data-count="0" title="Auto star count scaled to maze size & challenge">Auto</button>
+                <button type="button" class="fog-trace-btn" data-count="3" title="3 stars">3</button>
+                <button type="button" class="fog-trace-btn" data-count="5" title="5 stars">5</button>
+                <button type="button" class="fog-trace-btn" data-count="8" title="8 stars">8</button>
+              </div>
             </div>
           </div>
         </div>
@@ -275,17 +298,21 @@
             <input type="text" id="newProfileName" placeholder="Enter Name / Nick..." maxlength="16">
           </div>
           <div class="form-row">
-            <label>Choose Theme & Avatar:</label>
+            <label>Choose Avatar:</label>
             <div class="avatar-picker" id="avatarPicker">
-              <!-- Magic Avatars -->
-              <button class="avatar-opt active" data-avatar="unicorn" data-theme="magic">🦄 Unicorn</button>
-              <button class="avatar-opt" data-avatar="fairy" data-theme="magic">🧚 Fairy</button>
-              <button class="avatar-opt" data-avatar="magic_wand" data-theme="magic">🪄 Wand</button>
-
-              <!-- Space/Dino/Car Avatars -->
-              <button class="avatar-opt" data-avatar="rocket" data-theme="space">🚀 Rocket</button>
-              <button class="avatar-opt" data-avatar="dino" data-theme="space">🦖 T-Rex</button>
-              <button class="avatar-opt" data-avatar="car" data-theme="space">🏎️ Car</button>
+              <button type="button" class="avatar-opt active" data-avatar="unicorn">🦄 Unicorn</button>
+              <button type="button" class="avatar-opt" data-avatar="fairy">🧚 Fairy</button>
+              <button type="button" class="avatar-opt" data-avatar="magic_wand">🪄 Wand</button>
+              <button type="button" class="avatar-opt" data-avatar="rocket">🚀 Rocket</button>
+              <button type="button" class="avatar-opt" data-avatar="dino">🦖 T-Rex</button>
+              <button type="button" class="avatar-opt" data-avatar="car">🏎️ Car</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Choose Theme:</label>
+            <div class="avatar-picker" id="themePicker">
+              <button type="button" class="avatar-opt active" data-theme="magic">🌸 Magic Pink</button>
+              <button type="button" class="avatar-opt" data-theme="space">🚀 Space Dark</button>
             </div>
           </div>
           <button id="btnCreateProfile" class="btn btn-success">➕ Add Profile</button>
@@ -307,17 +334,54 @@
             <input type="text" id="editProfileName" placeholder="Edit Nick..." maxlength="16">
           </div>
           <div class="form-row">
-            <label>Avatar & Theme:</label>
+            <label>Avatar:</label>
             <div class="avatar-picker" id="editAvatarPicker">
-              <button class="avatar-opt" data-avatar="unicorn" data-theme="magic">🦄 Unicorn</button>
-              <button class="avatar-opt" data-avatar="fairy" data-theme="magic">🧚 Fairy</button>
-              <button class="avatar-opt" data-avatar="magic_wand" data-theme="magic">🪄 Wand</button>
-              <button class="avatar-opt" data-avatar="rocket" data-theme="space">🚀 Rocket</button>
-              <button class="avatar-opt" data-avatar="dino" data-theme="space">🦖 T-Rex</button>
-              <button class="avatar-opt" data-avatar="car" data-theme="space">🏎️ Car</button>
+              <button type="button" class="avatar-opt" data-avatar="unicorn">🦄 Unicorn</button>
+              <button type="button" class="avatar-opt" data-avatar="fairy">🧚 Fairy</button>
+              <button type="button" class="avatar-opt" data-avatar="magic_wand">🪄 Wand</button>
+              <button type="button" class="avatar-opt" data-avatar="rocket">🚀 Rocket</button>
+              <button type="button" class="avatar-opt" data-avatar="dino">🦖 T-Rex</button>
+              <button type="button" class="avatar-opt" data-avatar="car">🏎️ Car</button>
+            </div>
+          </div>
+          <div class="form-row">
+            <label>Theme:</label>
+            <div class="avatar-picker" id="editThemePicker">
+              <button type="button" class="avatar-opt" data-theme="magic">🌸 Magic Pink</button>
+              <button type="button" class="avatar-opt" data-theme="space">🚀 Space Dark</button>
             </div>
           </div>
           <button id="btnSaveEditProfile" class="btn btn-primary">💾 Save Changes</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Profile Stats & Records Modal -->
+    <div id="statsModal" class="modal hidden">
+      <div class="modal-content stats-modal-content">
+        <div class="modal-header">
+          <div class="stats-header-title">
+            <span class="avatar-icon" id="statsAvatar" style="font-size:1.75rem;">🦄</span>
+            <div>
+              <h2 id="statsProfileName">Explorer Stats</h2>
+              <div class="stats-profile-sub" id="statsProfileSub">🌸 Magic Pink Theme</div>
+            </div>
+          </div>
+          <button type="button" class="btn-close" id="btnCloseStatsModal">✖</button>
+        </div>
+
+        <div class="stats-kpi-grid" id="statsKpiGrid">
+          <!-- Rendered dynamically -->
+        </div>
+
+        <div class="stats-tabs" id="statsTabs">
+          <button type="button" class="stats-tab active" data-tab="records">🏆 Records</button>
+          <button type="button" class="stats-tab" data-tab="story">⭐ Story Mode</button>
+          <button type="button" class="stats-tab" data-tab="family">👥 Leaderboard</button>
+        </div>
+
+        <div class="stats-tab-body" id="statsTabBody">
+          <!-- Rendered dynamically -->
         </div>
       </div>
     </div>
@@ -387,6 +451,6 @@
   </script>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="js/main.js?v=2.0.5"></script>
+  <script type="module" src="js/main.js?v=2.0.7"></script>
 </body>
 </html>

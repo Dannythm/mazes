@@ -74,6 +74,9 @@ export class MazeGenerator {
     if (modeOptions.slitherWalls) keys.push('sw');
     if (modeOptions.turnstiles) keys.push('ts');
     if (modeOptions.rotating) keys.push('rt');
+    if (modeOptions.collectibles) {
+      keys.push('st_' + (modeOptions.collectibleOrder || 'free') + '_' + (modeOptions.collectibleCount || 0));
+    }
     return keys.join('_');
   }
 
@@ -181,7 +184,11 @@ export class MazeGenerator {
 
     // Place collectible items spread across distinct side branches / dead-end alcoves
     if (itemCount > 0) {
-      MazeGenerator.placeCollectibleItems(grid, itemCount, postRng);
+      const isOrdered = Boolean(mods.collectibles && mods.collectibleOrder === 'ordered');
+      MazeGenerator.placeCollectibleItems(grid, itemCount, postRng, isOrdered, chal);
+    } else {
+      grid.collectibleOrdered = false;
+      grid.totalCollectibles = 0;
     }
   }
 
@@ -189,6 +196,9 @@ export class MazeGenerator {
     grid.cells.forEach(c => {
       c.visited = false;
       c.hasItem = false;
+      c.itemOrder = 0;
+      c.origHasItem = false;
+      c.origItemOrder = 0;
       for (let dir of c.neighbors.keys()) {
         c.walls.set(dir, true);
       }
@@ -1056,7 +1066,12 @@ export class MazeGenerator {
     }
   }
 
-  static placeCollectibleItems(grid, itemCount, rng) {
+  static placeCollectibleItems(grid, itemCount, rng, ordered = false, challenge = 50) {
+    if (!grid.startCell || !grid.endCell || itemCount <= 0) {
+      grid.collectibleOrdered = Boolean(ordered);
+      grid.totalCollectibles = 0;
+      return;
+    }
     const bfsFrom = (startNode) => {
       const distMap = new Map();
       const parentMap = new Map();
@@ -1095,7 +1110,7 @@ export class MazeGenerator {
 
     for (let i = 0; i < grid.cells.length; i++) {
       const c = grid.cells[i];
-      if (c === grid.startCell || c === grid.endCell) continue;
+      if (c === grid.startCell || c === grid.endCell || c.isOver || c.isUnder) continue;
       const d = startDist.get(c);
       if (d === undefined) continue;
 
@@ -1152,8 +1167,39 @@ export class MazeGenerator {
       chosen.push(pick);
     }
 
-    chosen.forEach(c => {
+    let finalOrder = chosen;
+    if (ordered && chosen.length > 1) {
+      // Order numbered stars: gentle nearest-next flow for Kids (<35%), strategic farthest-spread tour for Normal+ (>=35%)
+      const remainingSet = new Set(chosen);
+      const seq = [];
+      const pickNearest = challenge < 35;
+      let anchor = grid.startCell;
+      while (remainingSet.size > 0) {
+        const { distMap } = bfsFrom(anchor);
+        let bestCell = null;
+        let bestScore = pickNearest ? Infinity : -Infinity;
+        for (const cand of remainingSet) {
+          const d = distMap.has(cand) ? distMap.get(cand) : 0;
+          if (pickNearest ? (d < bestScore) : (d > bestScore)) {
+            bestScore = d;
+            bestCell = cand;
+          }
+        }
+        if (!bestCell) break;
+        seq.push(bestCell);
+        remainingSet.delete(bestCell);
+        anchor = bestCell;
+      }
+      finalOrder = seq;
+    }
+
+    finalOrder.forEach((c, idx) => {
       c.hasItem = true;
+      c.itemOrder = idx + 1;
+      c.origHasItem = true;
+      c.origItemOrder = idx + 1;
     });
+    grid.collectibleOrdered = Boolean(ordered);
+    grid.totalCollectibles = finalOrder.length;
   }
 }

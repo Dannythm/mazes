@@ -40,6 +40,10 @@ export class Renderer2D {
     this.fluidChallenge = 50;
     this.rotatingEnabled = false;
     this.rotationAngle = 0;
+    this.goalUnlocked = true;
+    this.collectibleOrdered = false;
+    this.nextItemOrder = 1;
+    this.goalUnlockAnimProgress = 1;
   }
 
   setFog(enabled) {
@@ -285,6 +289,15 @@ export class Renderer2D {
       if (typeof dynamicState.snakeCaughtFlashTime === 'number') this.snakeCaughtFlashTime = dynamicState.snakeCaughtFlashTime;
       this.snakeOriginCell = dynamicState.snakeOriginCell || null;
       this.snakeTrail = dynamicState.snakeTrail || [];
+      this.goalUnlocked = (typeof dynamicState.goalUnlocked === 'boolean') ? dynamicState.goalUnlocked : true;
+      this.collectibleOrdered = Boolean(dynamicState.collectibleOrdered);
+      this.nextItemOrder = (typeof dynamicState.nextItemOrder === 'number' && dynamicState.nextItemOrder > 0) ? dynamicState.nextItemOrder : 1;
+      this.goalUnlockAnimProgress = (typeof dynamicState.goalUnlockAnimProgress === 'number') ? dynamicState.goalUnlockAnimProgress : 1;
+    } else {
+      this.goalUnlocked = true;
+      this.collectibleOrdered = false;
+      this.nextItemOrder = 1;
+      this.goalUnlockAnimProgress = 1;
     }
     this._cachedPaintEddies = this.isPaintSwirlActive() ? this.computePaintEddies(this.fluidPhase, this.fluidIntensity) : null;
     this._growingHeadKeys = (this.slitherWallsEnabled && !this.slidingEnabled && this.slitherHeads.length > 0)
@@ -1235,9 +1248,96 @@ export class Renderer2D {
   }
 
   drawGoalMarker(x, y, radius, defaultBg) {
+    if (!this.goalUnlocked) return;
     const icon = this.catMouseEnabled ? '🐭' : '🏆';
     const bg = this.catMouseEnabled ? 'rgba(253, 203, 110, 0.48)' : defaultBg;
+    const p = this.goalUnlockAnimProgress;
+    if (p < 1) {
+      const ctx = this.ctx;
+      const easeOut = 1 - Math.pow(1 - p, 3);
+      const ringR = radius * (1.1 + easeOut * 1.9);
+      const ringAlpha = Math.max(0, (1 - p) * 0.85);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 215, 0, ${ringAlpha.toFixed(3)})`;
+      ctx.lineWidth = Math.max(2, radius * 0.22 * (1 - p * 0.5));
+      ctx.stroke();
+      ctx.restore();
+
+      const popScale = p < 0.65 ? (0.45 + (p / 0.65) * 0.72) : (1.17 - ((p - 0.65) / 0.35) * 0.17);
+      this.drawMarker(x, y, radius * popScale, icon, bg);
+      return;
+    }
     this.drawMarker(x, y, radius, icon, bg);
+  }
+
+  drawCollectibleItem(x, y, radius, cell) {
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const r = Math.max(6, radius);
+    const isOrdered = Boolean(this.collectibleOrdered && cell && cell.itemOrder > 0);
+
+    if (!isOrdered) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r * 1.05, 0, Math.PI * 2);
+      ctx.fillStyle = isSpace ? 'rgba(255, 215, 0, 0.24)' : 'rgba(255, 195, 18, 0.30)';
+      ctx.fill();
+      ctx.restore();
+      this.drawIcon(x, y, r * 0.92, '⭐');
+      return;
+    }
+
+    const num = cell.itemOrder;
+    const isNext = (num === this.nextItemOrder);
+
+    ctx.save();
+    ctx.translate(x, y);
+    if (Math.abs(this.rotationAngle) > 0.001) {
+      ctx.rotate(-this.rotationAngle);
+    }
+
+    if (isNext) {
+      // Active next target star: bright golden glow ring + crisp numbered gold badge
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.28, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 215, 0, 0.32)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.92, 0, Math.PI * 2);
+      ctx.fillStyle = '#f9ca24';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.8, r * 0.16);
+      ctx.strokeStyle = isSpace ? '#fff9db' : '#d35400';
+      ctx.stroke();
+
+      ctx.font = `900 ${Math.max(9, Math.round(r * 1.15))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#1e272e';
+      ctx.fillText(String(num), 0, 0.5);
+    } else {
+      // Upcoming locked star: calm numbered pill so you can plan your route
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.84, 0, Math.PI * 2);
+      ctx.fillStyle = isSpace ? 'rgba(87, 101, 116, 0.52)' : 'rgba(108, 92, 231, 0.18)';
+      ctx.fill();
+      ctx.setLineDash([Math.max(2, r * 0.25), Math.max(2, r * 0.2)]);
+      ctx.lineWidth = Math.max(1.4, r * 0.13);
+      ctx.strokeStyle = isSpace ? 'rgba(200, 214, 229, 0.72)' : 'rgba(108, 92, 231, 0.65)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.font = `800 ${Math.max(8, Math.round(r * 1.0))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isSpace ? 'rgba(223, 230, 233, 0.88)' : 'rgba(45, 52, 54, 0.78)';
+      ctx.fillText(String(num), 0, 0.5);
+    }
+
+    ctx.restore();
   }
 
   renderFogOfWar(grid, width, height) {
@@ -1708,7 +1808,7 @@ export class Renderer2D {
     grid.cells.forEach(c => {
       if (c.hasItem) {
         const iPt = toRenderPt(c);
-        this.drawIcon(iPt.x, iPt.y, cellSize * 0.35, '⭐');
+        this.drawCollectibleItem(iPt.x, iPt.y, cellSize * 0.36, c);
       }
     });
 
@@ -2373,6 +2473,13 @@ export class Renderer2D {
       const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(baseE.x, baseE.y, grid, width, height) : baseE;
       this.drawGoalMarker(ePt.x, ePt.y, hexR * 0.5, 'rgba(255, 118, 117, 0.3)');
     }
+    grid.cells.forEach(c => {
+      if (c.hasItem) {
+        const pt = getHexSlidCenter(c);
+        const iPt = isSwirl ? this.warpLiquidPoint(pt.x, pt.y, grid, width, height) : pt;
+        this.drawCollectibleItem(iPt.x, iPt.y, hexR * 0.46, c);
+      }
+    });
 
     if (this.playerCell && this.playerCell.isUnder) {
       const basePt = this.visualPlayerPos || getHexSlidCenter(this.playerCell);
@@ -2759,6 +2866,13 @@ export class Renderer2D {
       const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(rawE.x, rawE.y, grid, width, height) : rawE;
       this.drawGoalMarker(ePt.x, ePt.y, side * 0.38, 'rgba(255, 118, 117, 0.3)');
     }
+    grid.cells.forEach(c => {
+      if (c.hasItem) {
+        const rawI = getTriSlidCenter(c);
+        const iPt = isSwirl ? this.warpLiquidPoint(rawI.x, rawI.y, grid, width, height) : rawI;
+        this.drawCollectibleItem(iPt.x, iPt.y, side * 0.33, c);
+      }
+    });
 
     if (this.playerCell && this.playerCell.isUnder) {
       const basePt = this.visualPlayerPos || getTriSlidCenter(this.playerCell);
@@ -3128,6 +3242,13 @@ export class Renderer2D {
       const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(rawE.x, rawE.y, grid, width, height) : rawE;
       this.drawGoalMarker(ePt.x, ePt.y, markerR, 'rgba(255, 234, 167, 0.4)');
     }
+    grid.cells.forEach(c => {
+      if (c.hasItem) {
+        const rawI = this.getStarCoords(c, centerX, centerY, totalRings, outerR, getRingSlide(c));
+        const iPt = isSwirl ? this.warpLiquidPoint(rawI.x, rawI.y, grid, width, height) : rawI;
+        this.drawCollectibleItem(iPt.x, iPt.y, markerR * 0.92, c);
+      }
+    });
 
     if (this.playerCell && this.playerCell.isUnder) {
       const rawP = this.visualPlayerPos || this.getStarCoords(this.playerCell, centerX, centerY, totalRings, outerR, getRingSlide(this.playerCell));
@@ -3264,6 +3385,13 @@ export class Renderer2D {
       const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(rawE.x, rawE.y, grid, width, height) : rawE;
       this.drawGoalMarker(ePt.x, ePt.y, ringSpacing * 0.4, 'rgba(255, 234, 167, 0.4)');
     }
+    grid.cells.forEach(c => {
+      if (c.hasItem) {
+        const rawI = this.getPolarCoords(c, centerX, centerY, ringSpacing, getRingSlide(c));
+        const iPt = isSwirl ? this.warpLiquidPoint(rawI.x, rawI.y, grid, width, height) : rawI;
+        this.drawCollectibleItem(iPt.x, iPt.y, ringSpacing * 0.36, c);
+      }
+    });
 
     if (this.playerCell && this.playerCell.isUnder) {
       const rawP = this.visualPlayerPos || this.getPolarCoords(this.playerCell, centerX, centerY, ringSpacing, getRingSlide(this.playerCell));
@@ -3466,7 +3594,7 @@ export class Renderer2D {
     }
   }
 
-  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none', shifting = false, catMouse = false, sliding = false, rotating = false, snake = false, paintSwirl = false, slitherWalls = false, weave = false, turnstiles = false) {
+  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none', shifting = false, catMouse = false, sliding = false, rotating = false, snake = false, paintSwirl = false, slitherWalls = false, weave = false, turnstiles = false, collectibles = false, collectibleOrder = 'free', collectibleCount = 0) {
     const getLinearScale = (s) => {
       switch (shape) {
         case 'rectangle':
@@ -3510,6 +3638,10 @@ export class Renderer2D {
     const rotatingBonus = rotating ? (0.07 + 0.08 * chalExp) : 0;
     const paintBonus = paintSwirl ? (0.04 + 0.05 * chalExp) : 0;
     const turnstilesBonus = (turnstiles && !sliding) ? (0.10 + 0.11 * chalExp) : 0;
+    const starScale = collectibleCount > 0 ? Math.min(1.3, collectibleCount / 5) : (0.7 + 0.45 * sizeNorm);
+    const collectiblesBonus = collectibles
+      ? ((collectibleOrder === 'ordered' ? 0.095 : 0.065) * starScale)
+      : 0;
 
     // Dynamic wall modes now feature adversarial anti-camping (Shifting/Slither) and sparse alignment
     // gates (Sliding) scaling with Challenge: gently easier at Kids (<40%), genuinely harder at High Challenge!
@@ -3526,7 +3658,7 @@ export class Renderer2D {
 
     // Combined score: size sets the base canvas complexity, challenge multiplies & accelerates it
     const combined = sizeNorm * 0.52 + chalExp * 0.34 + (sizeNorm * chalExp) * 0.14 +
-      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus + turnstilesBonus;
+      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus + turnstilesBonus + collectiblesBonus;
     const score = Math.min(100, Math.max(0, Math.round(combined * 100)));
 
     let label = 'VERY EASY';

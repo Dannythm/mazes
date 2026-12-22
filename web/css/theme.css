@@ -163,3 +163,45 @@ body.theme-space input[type=text] {
 body.theme-space input[type=text]::placeholder {
   color: #b2bec3;
 }
+
+body.theme-space .stats-kpi-card,
+body.theme-space .stats-shape-chip,
+body.theme-space .stats-record-row,
+body.theme-space .stats-leader-row,
+body.theme-space .stats-tab {
+  background: #1e272e;
+  border-color: #34495e;
+  color: #ffffff;
+}
+
+body.theme-space .stats-tab.active {
+  background: #00cec9;
+  border-color: #55efc4;
+  color: #0f2027;
+}
+
+body.theme-space .stats-best-pill {
+  background: rgba(253, 203, 110, 0.14);
+  border-color: rgba(253, 203, 110, 0.45);
+}
+
+body.theme-space .stats-best-val {
+  color: #ffeaa7;
+}
+
+body.theme-space .stats-best-lbl,
+body.theme-space .stats-profile-sub,
+body.theme-space .stats-record-meta {
+  color: #dfe6e9;
+}
+
+body.theme-space .stats-leader-row.is-me {
+  border-color: #00cec9;
+  background: rgba(0, 206, 201, 0.16);
+}
+
+body.theme-space .stats-replay-btn {
+  background: #00cec9;
+  border-color: #55efc4;
+  color: #0f2027;
+}
