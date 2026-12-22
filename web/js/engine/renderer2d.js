@@ -1352,6 +1352,9 @@ export class Renderer2D {
 
     const p1 = this.getCellScreenPos(cCurr, grid);
     const p2 = this.getCellScreenPos(cNext, grid);
+    if (this.slidingEnabled && Math.hypot(p2.x - p1.x, p2.y - p1.y) > Math.min(width, height) * 0.22) {
+      return;
+    }
     ctx.moveTo(p1.x, p1.y);
     ctx.lineTo(p2.x, p2.y);
   }
@@ -1631,14 +1634,16 @@ export class Renderer2D {
 
     const drawTrailSlice = (cellsSlice, dimmed = false) => {
       if (!cellsSlice || cellsSlice.length < 2) return;
-      const pts = [];
+      const chunks = [];
+      let pts = [];
       for (let i = 0; i < cellsSlice.length; i++) {
         const c = cellsSlice[i];
         const basePt = getCellSlidCenter(c);
         if (isSliding && i > 0) {
           const prevPt = getCellSlidCenter(cellsSlice[i - 1]);
-          if (Math.hypot(basePt.x - prevPt.x, basePt.y - prevPt.y) > cellSize * 2.2) {
-            pts.length = 0;
+          if (Math.hypot(basePt.x - prevPt.x, basePt.y - prevPt.y) > cellSize * 2.0) {
+            if (pts.length >= 2) chunks.push(pts);
+            pts = [];
           }
         }
         if (isSwirl) {
@@ -1654,13 +1659,16 @@ export class Renderer2D {
           pts.push(basePt);
         }
       }
+      if (pts.length >= 2) chunks.push(pts);
+      if (chunks.length === 0) return;
+
       if (dimmed) {
         this.ctx.save();
         this.ctx.globalAlpha = 0.55;
-        this.drawSmoothBrushTrail(pts, cellSize * 0.35);
+        for (const ch of chunks) this.drawSmoothBrushTrail(ch, cellSize * 0.35);
         this.ctx.restore();
       } else {
-        this.drawSmoothBrushTrail(pts, cellSize * 0.35);
+        for (const ch of chunks) this.drawSmoothBrushTrail(ch, cellSize * 0.35);
       }
     };
 
@@ -2211,17 +2219,28 @@ export class Renderer2D {
 
     const drawHexTrailSlice = (cells, dimmed = false) => {
       if (!cells || cells.length < 2) return;
-      const pts = cells.map(c => {
-        const pt = getHexSlidCenter(c);
-        return isSwirl ? this.warpLiquidPoint(pt.x, pt.y, grid, width, height) : pt;
-      });
+      const chunks = [];
+      let pts = [];
+      let prevRaw = null;
+      for (let i = 0; i < cells.length; i++) {
+        const raw = getHexSlidCenter(cells[i]);
+        if (isSliding && prevRaw && Math.hypot(raw.x - prevRaw.x, raw.y - prevRaw.y) > hexStepX * 2.0) {
+          if (pts.length >= 2) chunks.push(pts);
+          pts = [];
+        }
+        prevRaw = raw;
+        pts.push(isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw);
+      }
+      if (pts.length >= 2) chunks.push(pts);
+      if (chunks.length === 0) return;
+
       if (dimmed) {
         this.ctx.save();
         this.ctx.globalAlpha = 0.55;
-        this.drawSmoothBrushTrail(pts, hexR * 0.4);
+        for (const ch of chunks) this.drawSmoothBrushTrail(ch, hexR * 0.4);
         this.ctx.restore();
       } else {
-        this.drawSmoothBrushTrail(pts, hexR * 0.4);
+        for (const ch of chunks) this.drawSmoothBrushTrail(ch, hexR * 0.4);
       }
     };
 
@@ -2490,14 +2509,15 @@ export class Renderer2D {
       const pt = this.getTriCellCentroid(c, side, centerX, topY);
       if (isSliding) {
         const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
-        if (seg && seg.dir !== 0 && seg.uprights.length > 1) {
+        const list = seg ? (c.isUpright ? seg.uprights : seg.inverteds) : null;
+        if (seg && seg.dir !== 0 && list && list.length > 1) {
           const spec = seg.spec;
-          const m = seg.uprights.length;
+          const m = list.length;
           const span = m * side;
-          const u0Pt = this.getTriCellCentroid(seg.uprights[0], side, centerX, topY);
+          const c0Pt = this.getTriCellCentroid(list[0], side, centerX, topY);
           const rawX = pt.x + seg.dir * slideP * side * spec.ux;
           const rawY = pt.y + seg.dir * slideP * side * spec.uy;
-          const rel = (rawX - u0Pt.x) * spec.ux + (rawY - u0Pt.y) * spec.uy;
+          const rel = (rawX - c0Pt.x) * spec.ux + (rawY - c0Pt.y) * spec.uy;
           const minP = -side * 0.5;
           const wrapped = minP + ((((rel - minP) % span) + span) % span);
           const diff = wrapped - rel;
@@ -2510,17 +2530,28 @@ export class Renderer2D {
 
     const drawTriTrailSlice = (cells, dimmed = false) => {
       if (!cells || cells.length < 2) return;
-      const wPts = cells.map(c => {
-        const raw = getTriSlidCenter(c);
-        return isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw;
-      });
+      const chunks = [];
+      let wPts = [];
+      let prevRaw = null;
+      for (let i = 0; i < cells.length; i++) {
+        const raw = getTriSlidCenter(cells[i]);
+        if (isSliding && prevRaw && Math.hypot(raw.x - prevRaw.x, raw.y - prevRaw.y) > side * 2.0) {
+          if (wPts.length >= 2) chunks.push(wPts);
+          wPts = [];
+        }
+        prevRaw = raw;
+        wPts.push(isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw);
+      }
+      if (wPts.length >= 2) chunks.push(wPts);
+      if (chunks.length === 0) return;
+
       if (dimmed) {
         this.ctx.save();
         this.ctx.globalAlpha = 0.55;
-        this.drawSmoothBrushTrail(wPts, side * 0.3);
+        for (const ch of chunks) this.drawSmoothBrushTrail(ch, side * 0.3);
         this.ctx.restore();
       } else if (isSwirl || isSliding || grid.isCustomMesh || grid.hasWeave) {
-        this.drawSmoothBrushTrail(wPts, side * 0.3);
+        for (const ch of chunks) this.drawSmoothBrushTrail(ch, side * 0.3);
       } else {
         this.drawTriangleBrushTrail(cells, side, centerX, topY, side * 0.3);
       }
@@ -2605,9 +2636,9 @@ export class Renderer2D {
             xA0 = xL0 + side * 0.5;
           }
 
-          const drawR = c.walls.get('right') !== false && (c.neighbors.has('right') || spec.seamDir === 'right');
-          const drawD = c.walls.get('down') !== false && (c.neighbors.has('down') || spec.seamDir === 'down');
-          const drawL = c.walls.get('left') !== false && (c.neighbors.has('left') || spec.seamDir === 'left');
+          const drawR = c.walls.get('right') !== false && (spec.seamDir !== 'right' || seg.hasSeamNeighbors);
+          const drawD = c.walls.get('down') !== false && (spec.seamDir !== 'down' || seg.hasSeamNeighbors);
+          const drawL = c.walls.get('left') !== false && (spec.seamDir !== 'left' || seg.hasSeamNeighbors);
 
           for (let shIdx = 0; shIdx < shifts.length; shIdx++) {
             const ox = shifts[shIdx] * spec.ux;
@@ -3322,13 +3353,14 @@ export class Renderer2D {
       pt = this.getTriCellCentroid(c, side, centerX, topY);
       if (isSliding) {
         const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
-        if (seg && seg.dir !== 0 && seg.uprights.length > 1) {
+        const list = seg ? (c.isUpright ? seg.uprights : seg.inverteds) : null;
+        if (seg && seg.dir !== 0 && list && list.length > 1) {
           const spec = seg.spec;
-          const span = seg.uprights.length * side;
-          const u0Pt = this.getTriCellCentroid(seg.uprights[0], side, centerX, topY);
+          const span = list.length * side;
+          const c0Pt = this.getTriCellCentroid(list[0], side, centerX, topY);
           const rawX = pt.x + seg.dir * slideP * side * spec.ux;
           const rawY = pt.y + seg.dir * slideP * side * spec.uy;
-          const rel = (rawX - u0Pt.x) * spec.ux + (rawY - u0Pt.y) * spec.uy;
+          const rel = (rawX - c0Pt.x) * spec.ux + (rawY - c0Pt.y) * spec.uy;
           const minP = -side * 0.5;
           const wrapped = minP + ((((rel - minP) % span) + span) % span);
           const diff = wrapped - rel;

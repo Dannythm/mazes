@@ -240,7 +240,10 @@ export class Grid {
       });
     } else if (mesh === 'triangle') {
       const numRows = Math.max(5, Math.floor(this.size * 0.85));
-      const colsSpan = shape === 'rectangle' ? Math.floor(numRows * 2.6) : Math.floor(numRows * 1.9);
+      let colsSpan = shape === 'rectangle' ? Math.floor(numRows * 2.6) : Math.floor(numRows * 1.9);
+      if ((shape === 'square' || shape === 'rectangle') && colsSpan % 2 === 1) {
+        colsSpan += 1; // Equal upright & inverted counts per row for seamless cylindrical sliding
+      }
       this.rows = numRows;
       this.cols = colsSpan;
       const grid2D = Array.from({ length: numRows }, () => new Array(colsSpan).fill(null));
@@ -1850,7 +1853,8 @@ export class Grid {
         uFwd: 'down', iFwd: 'left',
         uBwd: 'right', iBwd: 'up',
         seamDir: 'left', seamInvDir: 'right',
-        ux: -0.5, uy: 0.8660254
+        ux: -0.5, uy: 0.8660254,
+        nx: -0.8660254, ny: -0.5
       };
     }
     if (ax === 'tri_2') {
@@ -1859,7 +1863,8 @@ export class Grid {
         uFwd: 'down', iFwd: 'right',
         uBwd: 'left', iBwd: 'up',
         seamDir: 'right', seamInvDir: 'left',
-        ux: 0.5, uy: 0.8660254
+        ux: 0.5, uy: 0.8660254,
+        nx: 0.8660254, ny: -0.5
       };
     }
     return {
@@ -1867,7 +1872,8 @@ export class Grid {
       uFwd: 'right', iFwd: 'right',
       uBwd: 'left', iBwd: 'left',
       seamDir: 'down', seamInvDir: 'up',
-      ux: 1, uy: 0
+      ux: 1, uy: 0,
+      nx: 0, ny: 1
     };
   }
 
@@ -2189,6 +2195,31 @@ export class Grid {
         const canSlide = uprights.length >= 2 && inverteds.length >= 1;
         const dir = canSlide ? ((laneIdx % 2 === 0) ? 1 : -1) : 0;
 
+        const canWrapEnds = ribbon.length >= 2 && (ribbon[0].isUpright !== ribbon[ribbon.length - 1].isUpright);
+        const initWrapClosed = canSlide ? (Math.random() < (0.45 + 0.30 * chalNorm)) : true;
+        if (canSlide) {
+          if (canWrapEnds) {
+            if (ribbon[0].isUpright) {
+              ribbon[0].walls.set(spec.uBwd, initWrapClosed);
+              ribbon[ribbon.length - 1].walls.set(spec.iFwd, initWrapClosed);
+            } else {
+              ribbon[ribbon.length - 1].walls.set(spec.uFwd, initWrapClosed);
+              ribbon[0].walls.set(spec.iBwd, initWrapClosed);
+            }
+          } else {
+            // Non-wrapping ribbons starting/ending with an upright (e.g. U I U I U):
+            // Never let outer-border undefined walls rotate into the interior as solid walls!
+            if (ribbon[0].isUpright && !ribbon[0].neighbors.has(spec.uBwd)) {
+              ribbon[0].walls.set(spec.uBwd, false);
+            }
+            const lastCell = ribbon[ribbon.length - 1];
+            if (lastCell.isUpright && !lastCell.neighbors.has(spec.uFwd)) {
+              lastCell.walls.set(spec.uFwd, false);
+            }
+          }
+        }
+        const hasSeamNeighbors = uprights.some(u => u.neighbors.has(spec.seamDir));
+
         const seg = {
           id: this._slidingSegments.length,
           laneIdx,
@@ -2197,7 +2228,9 @@ export class Grid {
           uprights,
           inverteds,
           spec,
-          wrapWall: canSlide ? (Math.random() < (0.45 + 0.30 * chalNorm)) : true
+          canWrapEnds,
+          hasSeamNeighbors,
+          wrapWall: initWrapClosed
         };
         this._slidingSegments.push(seg);
         this.slidingWrapWalls.set(seg.id, seg.wrapWall);
@@ -2249,6 +2282,309 @@ export class Grid {
     }
 
     this.slidingInitialized = true;
+    this.ensureSlidingConnectivity();
+  }
+
+  // Guarantees 100% mathematical solvability in Sliding mode across ALL shapes, custom meshes,
+  // and slide axes! Eliminates "sealed coffin" intra-lane pockets (where vertical walls isolate
+  // a player or goal from a lane's open seam gates) by minimally opening intra-lane bridges
+  // first (preserving sparse cross-lane gate difficulty), then cross-lane bridges if needed.
+  ensureSlidingConnectivity() {
+    if (!this.cells || this.cells.length < 2 || this.hasWeave) return;
+
+    const buildAdjacency = () => {
+      const adj = new Map();
+      for (const c of this.cells) adj.set(c, new Set());
+      const link = (a, b) => {
+        if (a && b && a !== b && adj.has(a) && adj.has(b)) {
+          adj.get(a).add(b);
+          adj.get(b).add(a);
+        }
+      };
+
+      if (this.meshType === 'square') {
+        const isVert = (this.slideAxis === 'vert');
+        const posOf = (c) => (isVert ? c.row : c.col);
+        for (const seg of this._slidingSegments) {
+          const len = seg.cells.length;
+          for (let i = 0; i < len - 1; i++) {
+            if (seg.cells[i].walls.get(seg.fwdDir) === false) link(seg.cells[i], seg.cells[i + 1]);
+          }
+          if (len > 1 && !seg.wrapWall) link(seg.cells[0], seg.cells[len - 1]);
+
+          const nextSegs = this._slidingLaneMap.get(seg.laneIdx + 1) || [];
+          for (const c of seg.cells) {
+            if (c.walls.get(seg.seamDir) !== false) continue;
+            for (const nSeg of nextSegs) {
+              if (seg.dir !== 0 && nSeg.dir !== 0) {
+                if (seg.minPos <= nSeg.maxPos && nSeg.minPos <= seg.maxPos) {
+                  for (const nc of nSeg.cells) link(c, nc);
+                }
+              } else if (seg.dir !== 0 && nSeg.dir === 0) {
+                for (const nc of nSeg.cells) {
+                  if (posOf(nc) >= seg.minPos && posOf(nc) <= seg.maxPos) link(c, nc);
+                }
+              } else if (seg.dir === 0 && nSeg.dir !== 0) {
+                const cp = posOf(c);
+                if (cp >= nSeg.minPos && cp <= nSeg.maxPos) {
+                  for (const nc of nSeg.cells) link(c, nc);
+                }
+              } else {
+                const nb = c.neighbors.get(seg.seamDir);
+                if (nb && this._cellSlideSeg.get(nb) === nSeg) link(c, nb);
+              }
+            }
+          }
+        }
+      } else if (this.meshType === 'hexagon') {
+        const spec = this._slidingHexSpec;
+        if (!spec) return adj;
+        const projOf = (c) => (c.q + c.r * 0.5) * spec.ux + (c.r * 0.8660254) * spec.uy;
+        for (const seg of this._slidingSegments) {
+          const len = seg.cells.length;
+          if (len === 0) continue;
+          for (let i = 0; i < len - 1; i++) {
+            if (seg.cells[i].walls.get(spec.fwdDir) === false) link(seg.cells[i], seg.cells[i + 1]);
+          }
+          if (len > 1 && !seg.wrapWall) link(seg.cells[0], seg.cells[len - 1]);
+
+          const segMin = projOf(seg.cells[0]) - 0.55;
+          const segMax = projOf(seg.cells[len - 1]) + 0.55;
+          const nextSegs = this._slidingLaneMap.get(seg.laneIdx + spec.nextLaneDelta) || [];
+          for (const c of seg.cells) {
+            const hasA = (c.walls.get(spec.seamA) === false);
+            const hasB = (c.walls.get(spec.seamB) === false);
+            if (!hasA && !hasB) continue;
+            for (const nSeg of nextSegs) {
+              if (nSeg.cells.length === 0) continue;
+              const nMin = projOf(nSeg.cells[0]) - 0.55;
+              const nMax = projOf(nSeg.cells[nSeg.cells.length - 1]) + 0.55;
+              if (seg.dir !== 0 && nSeg.dir !== 0) {
+                if (segMin <= nMax && nMin <= segMax) {
+                  for (const nc of nSeg.cells) link(c, nc);
+                }
+              } else if (seg.dir !== 0 && nSeg.dir === 0) {
+                for (const nc of nSeg.cells) {
+                  const np = projOf(nc);
+                  if (np >= segMin && np <= segMax) link(c, nc);
+                }
+              } else if (seg.dir === 0 && nSeg.dir !== 0) {
+                const cp = projOf(c);
+                if (cp >= nMin && cp <= nMax) {
+                  for (const nc of nSeg.cells) link(c, nc);
+                }
+              } else {
+                if (hasA) {
+                  const nbA = c.neighbors.get(spec.seamA);
+                  if (nbA && this._cellSlideSeg.get(nbA) === nSeg) link(c, nbA);
+                }
+                if (hasB) {
+                  const nbB = c.neighbors.get(spec.seamB);
+                  if (nbB && this._cellSlideSeg.get(nbB) === nSeg) link(c, nbB);
+                }
+              }
+            }
+          }
+        }
+      } else if (this.meshType === 'triangle') {
+        const spec = this._slidingTriSpec;
+        if (!spec) return adj;
+        const triBase = (c) => ({
+          x: c.customTriCols ? (c.col - (c.customTriCols - 1) / 2) * 0.5 : (c.col - c.row) * 0.5,
+          y: (c.row + (c.isUpright ? (2 / 3) : (1 / 3))) * 0.8660254
+        });
+        for (const seg of this._slidingSegments) {
+          const len = seg.cells.length;
+          for (let i = 0; i < len - 1; i++) {
+            const c = seg.cells[i];
+            const d = c.isUpright ? spec.uFwd : spec.iFwd;
+            if (c.walls.get(d) === false) link(c, seg.cells[i + 1]);
+          }
+          if (seg.canWrapEnds && len >= 2) {
+            const first = seg.cells[0];
+            const dWrap = first.isUpright ? spec.uBwd : spec.iBwd;
+            if (first.walls.get(dWrap) === false) link(first, seg.cells[len - 1]);
+          }
+          if (seg.uprights.length === 0) continue;
+          const uPts = seg.uprights.map(triBase);
+          let uMin = Infinity, uMax = -Infinity;
+          for (const p of uPts) {
+            const t = p.x * spec.ux + p.y * spec.uy;
+            if (t < uMin) uMin = t;
+            if (t > uMax) uMax = t;
+          }
+          uMin -= 0.55; uMax += 0.55;
+          const uNorm = uPts[0].x * spec.nx + uPts[0].y * spec.ny;
+
+          for (const u of seg.uprights) {
+            if (u.walls.get(spec.seamDir) !== false) continue;
+            const upBase = triBase(u);
+            const upTang = upBase.x * spec.ux + upBase.y * spec.uy;
+            for (const oSeg of this._slidingSegments) {
+              if (oSeg === seg || oSeg.inverteds.length === 0) continue;
+              const iPts = oSeg.inverteds.map(triBase);
+              const iNorm = iPts[0].x * spec.nx + iPts[0].y * spec.ny;
+              if (Math.abs((iNorm - uNorm) - 0.57735) > 0.14) continue;
+              let iMin = Infinity, iMax = -Infinity;
+              for (const p of iPts) {
+                const t = p.x * spec.ux + p.y * spec.uy;
+                if (t < iMin) iMin = t;
+                if (t > iMax) iMax = t;
+              }
+              iMin -= 0.55; iMax += 0.55;
+              if (seg.dir !== 0 && oSeg.dir !== 0) {
+                if (uMin <= iMax && iMin <= uMax) {
+                  for (const inv of oSeg.inverteds) link(u, inv);
+                }
+              } else if (seg.dir !== 0 && oSeg.dir === 0) {
+                for (let k = 0; k < oSeg.inverteds.length; k++) {
+                  const t = iPts[k].x * spec.ux + iPts[k].y * spec.uy;
+                  if (t >= uMin && t <= uMax) link(u, oSeg.inverteds[k]);
+                }
+              } else if (seg.dir === 0 && oSeg.dir !== 0) {
+                if (upTang >= iMin && upTang <= iMax) {
+                  for (const inv of oSeg.inverteds) link(u, inv);
+                }
+              } else {
+                const nb = u.neighbors.get(spec.seamDir);
+                if (nb && this._cellSlideSeg.get(nb) === oSeg) link(u, nb);
+              }
+            }
+          }
+        }
+      } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+        if (!this._slidingRings) return adj;
+        for (const [r, ringArr] of this._slidingRings.entries()) {
+          if (r === 0) continue;
+          const nS = ringArr.length;
+          for (let s = 0; s < nS; s++) {
+            const c = ringArr[s];
+            if (c.walls.get('cw') === false) link(c, ringArr[(s + 1) % nS]);
+            if (c.walls.get('in') === false) {
+              const innerRing = this._slidingRings.get(r - 1) || [];
+              if (r === 1 || this.getSlidingLaneDir(c) !== 0 || (innerRing[0] && this.getSlidingLaneDir(innerRing[0]) !== 0)) {
+                for (const ic of innerRing) link(c, ic);
+              } else {
+                link(c, c.neighbors.get('in'));
+              }
+            }
+          }
+        }
+      }
+      return adj;
+    };
+
+    const getComponent = (adj, seed) => {
+      const seen = new Set([seed]);
+      const q = [seed];
+      let head = 0;
+      while (head < q.length) {
+        const cur = q[head++];
+        const nbs = adj.get(cur);
+        if (!nbs) continue;
+        for (const nb of nbs) {
+          if (!seen.has(nb)) {
+            seen.add(nb);
+            q.push(nb);
+          }
+        }
+      }
+      return seen;
+    };
+
+    const maxFixes = this.cells.length;
+    for (let iter = 0; iter < maxFixes; iter++) {
+      const adj = buildAdjacency();
+      // Find largest component so we always merge isolated pockets into the main board
+      const visitedAll = new Set();
+      let mainSet = null;
+      for (const c of this.cells) {
+        if (visitedAll.has(c)) continue;
+        const comp = getComponent(adj, c);
+        for (const x of comp) visitedAll.add(x);
+        if (!mainSet || comp.size > mainSet.size) mainSet = comp;
+      }
+      if (!mainSet || mainSet.size === this.cells.length) break;
+
+      let repaired = false;
+
+      // Priority 1: Open an intra-lane wall bridging a disconnected pocket into mainSet
+      // (keeps sparse cross-lane gate difficulty intact!)
+      if (this.meshType === 'square' || this.meshType === 'hexagon' || this.meshType === 'triangle') {
+        for (const seg of this._slidingSegments) {
+          const len = seg.cells.length;
+          for (let i = 0; i < len - 1; i++) {
+            const a = seg.cells[i];
+            const b = seg.cells[i + 1];
+            if (mainSet.has(a) !== mainSet.has(b)) {
+              const d = this.meshType === 'square'
+                ? seg.fwdDir
+                : (this.meshType === 'hexagon' ? seg.spec.fwdDir : (a.isUpright ? seg.spec.uFwd : seg.spec.iFwd));
+              this.setWallSymmetric(a, d, false);
+              repaired = true;
+              break;
+            }
+          }
+          if (repaired) break;
+        }
+      } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+        for (const [r, ringArr] of this._slidingRings.entries()) {
+          if (r === 0) continue;
+          const nS = ringArr.length;
+          for (let s = 0; s < nS; s++) {
+            const a = ringArr[s];
+            const b = ringArr[(s + 1) % nS];
+            if (mainSet.has(a) !== mainSet.has(b)) {
+              this.setWallSymmetric(a, 'cw', false);
+              repaired = true;
+              break;
+            }
+          }
+          if (repaired) break;
+        }
+      }
+
+      if (repaired) continue;
+
+      // Priority 2: Entire lane/arm is disconnected -> open a single cross-lane seam wall!
+      for (const c of this.cells) {
+        const cIn = mainSet.has(c);
+        for (const [dir, nb] of c.neighbors.entries()) {
+          if (nb && mainSet.has(nb) !== cIn) {
+            this.setWallSymmetric(c, dir, false);
+            repaired = true;
+            break;
+          }
+        }
+        if (repaired) break;
+      }
+
+      if (!repaired) break;
+    }
+
+    // Extra invariant for sliding triangle ribbons: no upright cell may rotate around with
+    // BOTH side walls closed when it has no open cross-ribbon seam (which would create a
+    // permanent 1-triangle sealed coffin on boundary ribbons like Row 5 of Circle+Tri!).
+    if (this.meshType === 'triangle' && this._slidingSegments) {
+      for (const seg of this._slidingSegments) {
+        if (seg.dir === 0) continue;
+        const spec = seg.spec;
+        for (const u of seg.uprights) {
+          const bwdClosed = u.walls.get(spec.uBwd) !== false;
+          const fwdClosed = u.walls.get(spec.uFwd) !== false;
+          const seamOpen = seg.hasSeamNeighbors && u.walls.get(spec.seamDir) === false;
+          if (bwdClosed && fwdClosed && !seamOpen) {
+            if (u.neighbors.has(spec.uFwd)) {
+              this.setWallSymmetric(u, spec.uFwd, false);
+            } else if (u.neighbors.has(spec.uBwd)) {
+              this.setWallSymmetric(u, spec.uBwd, false);
+            } else {
+              u.walls.set(spec.uFwd, false);
+            }
+          }
+        }
+      }
+    }
   }
 
   // Returns live physically-aligned open neighbors for `cell` at fractional `slideProgress` [0, 1).
@@ -2452,22 +2788,31 @@ export class Grid {
       const fwdD = cell.isUpright ? spec.uFwd : spec.iFwd;
       const bwdD = cell.isUpright ? spec.uBwd : spec.iBwd;
 
-      if (idx < len - 1 && cell.walls.get(fwdD) === false) pushUnique(seg.cells[idx + 1], fwdD);
-      else if (idx === len - 1 && len > 2 && !seg.wrapWall) pushUnique(seg.cells[0], fwdD);
-      if (idx > 0 && cell.walls.get(bwdD) === false) pushUnique(seg.cells[idx - 1], bwdD);
-      else if (idx === 0 && len > 2 && !seg.wrapWall) pushUnique(seg.cells[len - 1], bwdD);
+      if (idx < len - 1 && cell.walls.get(fwdD) === false) {
+        pushUnique(seg.cells[idx + 1], fwdD);
+      } else if (idx === len - 1 && seg.canWrapEnds && cell.walls.get(fwdD) === false) {
+        pushUnique(seg.cells[0], fwdD);
+      }
+      if (idx > 0 && cell.walls.get(bwdD) === false) {
+        pushUnique(seg.cells[idx - 1], bwdD);
+      } else if (idx === 0 && seg.canWrapEnds && cell.walls.get(bwdD) === false) {
+        pushUnique(seg.cells[len - 1], bwdD);
+      }
 
+      // True equilateral triangle centroids: upright at (row + 2/3)*h, inverted at (row + 1/3)*h!
+      // All 3 edge-adjacent neighbors sit at exact perpendicular distance 1/sqrt(3) = 0.57735.
       const triPos = (c, s) => {
         const bx = c.customTriCols ? (c.col - (c.customTriCols - 1) / 2) * 0.5 : (c.col - c.row) * 0.5;
-        const by = (c.row + 0.5) * 0.8660254;
-        const m = Math.max(1, s.uprights.length);
+        const by = (c.row + (c.isUpright ? (2 / 3) : (1 / 3))) * 0.8660254;
+        const list = c.isUpright ? s.uprights : s.inverteds;
+        const m = Math.max(1, list.length);
         const ox = s.dir * p * spec.ux;
         const oy = s.dir * p * spec.uy;
         let px = bx + ox, py = by + oy;
         if (s.dir !== 0 && m > 1) {
-          const u0 = s.uprights[0];
-          const b0x = u0.customTriCols ? (u0.col - (u0.customTriCols - 1) / 2) * 0.5 : (u0.col - u0.row) * 0.5;
-          const b0y = (u0.row + 0.5) * 0.8660254;
+          const c0 = list[0];
+          const b0x = c0.customTriCols ? (c0.col - (c0.customTriCols - 1) / 2) * 0.5 : (c0.col - c0.row) * 0.5;
+          const b0y = (c0.row + (c0.isUpright ? (2 / 3) : (1 / 3))) * 0.8660254;
           const relProj = (px - b0x) * spec.ux + (py - b0y) * spec.uy;
           const wrapped = (((relProj + 0.5) % m) + m) % m - 0.5;
           const diff = wrapped - relProj;
@@ -2484,7 +2829,11 @@ export class Grid {
           if (oSeg === seg) continue;
           for (const inv of oSeg.inverteds) {
             const pt = triPos(inv, oSeg);
-            if (Math.hypot(pt.x - myPt.x, pt.y - myPt.y) <= 0.72) {
+            const dx = pt.x - myPt.x;
+            const dy = pt.y - myPt.y;
+            const dNorm = dx * spec.nx + dy * spec.ny;
+            const dTang = dx * spec.ux + dy * spec.uy;
+            if (Math.abs(dNorm - 0.57735) <= 0.14 && Math.abs(dTang) <= 0.48) {
               pushUnique(inv, spec.seamDir);
             }
           }
@@ -2495,7 +2844,11 @@ export class Grid {
           for (const up of oSeg.uprights) {
             if (up.walls.get(spec.seamDir) !== false) continue;
             const pt = triPos(up, oSeg);
-            if (Math.hypot(pt.x - myPt.x, pt.y - myPt.y) <= 0.72) {
+            const dx = myPt.x - pt.x;
+            const dy = myPt.y - pt.y;
+            const dNorm = dx * spec.nx + dy * spec.ny;
+            const dTang = dx * spec.ux + dy * spec.uy;
+            if (Math.abs(dNorm - 0.57735) <= 0.14 && Math.abs(dTang) <= 0.48) {
               pushUnique(up, spec.seamInvDir);
             }
           }
@@ -2624,6 +2977,15 @@ export class Grid {
           if (bNb && this._cellSlideSeg.get(bNb) === seg) bNb.walls.set(spec.iFwd, oldUBwd[src]);
           u.walls.set(spec.seamDir, oldSeam[src]);
         }
+        if (seg.canWrapEnds) {
+          const first = seg.cells[0];
+          const last = seg.cells[seg.cells.length - 1];
+          if (first.isUpright) {
+            last.walls.set(spec.iFwd, first.walls.get(spec.uBwd) !== false);
+          } else {
+            first.walls.set(spec.iBwd, last.walls.get(spec.uFwd) !== false);
+          }
+        }
       }
     }
 
@@ -2639,9 +3001,16 @@ export class Grid {
       for (let i = shiftedAll.length - 2; i >= 0; i--) {
         const a = shiftedAll[i];
         const b = shiftedPathHistory[0];
-        const sameSeg = this._cellSlideSeg && this._cellSlideSeg.get(a) === this._cellSlideSeg.get(b);
+        const segA = this._cellSlideSeg ? this._cellSlideSeg.get(a) : null;
+        const segB = this._cellSlideSeg ? this._cellSlideSeg.get(b) : null;
+        const sameSeg = Boolean(segA && segA === segB);
         const samePolarRing = (this.meshType === 'polar_circle' || this.meshType === 'polar_star') && a && b && a.row === b.row;
-        if (a && b && a !== b && (sameSeg || samePolarRing) && a.neighbors && [...a.neighbors.values()].includes(b)) {
+        const isDirectNb = Boolean(a && b && a.neighbors && [...a.neighbors.values()].includes(b));
+        const isWrapNb = Boolean(sameSeg && segA.cells && segA.cells.length > 1 && (
+          (a === segA.cells[0] && b === segA.cells[segA.cells.length - 1]) ||
+          (b === segA.cells[0] && a === segA.cells[segA.cells.length - 1])
+        ));
+        if (a && b && a !== b && (sameSeg || samePolarRing) && (isDirectNb || isWrapNb)) {
           shiftedPathHistory.unshift(a);
         } else {
           break;

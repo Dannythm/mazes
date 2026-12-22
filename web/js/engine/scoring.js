@@ -1,4 +1,4 @@
-import { Renderer2D } from './renderer2d.js?v=2.0.2';
+import { Renderer2D } from './renderer2d.js?v=2.0.5';
 
 // Abramowitz & Stegun 7.1.26 rational approximation for standard normal CDF Phi(z) (max error < 1.5e-7)
 function normalCDF(z) {

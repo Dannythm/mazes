@@ -1,13 +1,13 @@
-import { Grid } from './engine/grid.js?v=2.0.2';
-import { MazeGenerator } from './engine/generator.js?v=2.0.2';
-import { Renderer2D } from './engine/renderer2d.js?v=2.0.2';
-import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.2';
-import { InputHandler } from './input.js?v=2.0.2';
-import { sound } from './audio.js?v=2.0.2';
-import { ProfileManager } from './profiles.js?v=2.0.2';
-import { CustomMode } from './modes/customMode.js?v=2.0.2';
-import { StoryMode } from './modes/storyMode.js?v=2.0.2';
-import { APIClient } from './api.js?v=2.0.2';
+import { Grid } from './engine/grid.js?v=2.0.5';
+import { MazeGenerator } from './engine/generator.js?v=2.0.5';
+import { Renderer2D } from './engine/renderer2d.js?v=2.0.5';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.5';
+import { InputHandler } from './input.js?v=2.0.5';
+import { sound } from './audio.js?v=2.0.5';
+import { ProfileManager } from './profiles.js?v=2.0.5';
+import { CustomMode } from './modes/customMode.js?v=2.0.5';
+import { StoryMode } from './modes/storyMode.js?v=2.0.5';
+import { APIClient } from './api.js?v=2.0.5';
 
 class App {
   constructor() {
@@ -856,7 +856,7 @@ class App {
       case 'down-right': targetVec = { x: 0.707, y: 0.707 }; break;
     }
 
-    const isSlidingCustom = (this.mode === 'custom' && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave);
+    const isSlidingCustom = (this.mode === 'custom' && this.customConfig.sliding && !this.grid.hasWeave);
     if (!isSlidingCustom && this.grid.meshType === 'square' && Math.abs(this.rotationAngle) < 0.25) {
       if (this.playerCell.walls.get(rawDir) === false) {
         const neighbor = this.playerCell.neighbors.get(rawDir);
@@ -874,7 +874,7 @@ class App {
     const openNeighbors = [];
 
     for (let { dir, neighbor } of this.getLiveOpenNeighbors(this.playerCell)) {
-      if (isSlidingCustom && (this.grid.shape === 'square' || this.grid.shape === 'rectangle') && Math.abs(this.rotationAngle) < 0.25 && dir === rawDir) {
+      if (isSlidingCustom && this.grid.meshType === 'square' && Math.abs(this.rotationAngle) < 0.25 && dir === rawDir) {
         this.moveToCell(neighbor);
         return;
       }
@@ -898,6 +898,31 @@ class App {
         maxDot = item.dot;
         bestNeighbor = item.neighbor;
       }
+    }
+
+    if (!bestNeighbor && this.grid.meshType === 'triangle') {
+      // 2-hop lookahead for triangle meshes: e.g. pressing Up from an upright triangle
+      // smoothly steps into an adjacent inverted triangle that actually has an open Up doorway!
+      let bestTwoHop = null;
+      let bestTwoDot = 0.35;
+      for (let item of openNeighbors) {
+        for (let { neighbor: nb2 } of this.getLiveOpenNeighbors(item.neighbor)) {
+          if (!nb2 || nb2 === this.playerCell) continue;
+          const pos2 = this.renderer.getCellScreenPos(nb2, this.grid);
+          const vx2 = pos2.x - currentPos.x;
+          const vy2 = pos2.y - currentPos.y;
+          const len2 = Math.hypot(vx2, vy2);
+          if (len2 > 1) {
+            const dot2 = (vx2 / len2) * targetVec.x + (vy2 / len2) * targetVec.y;
+            const score2 = dot2 - (item.isPrev ? 0.12 : 0);
+            if (score2 > bestTwoDot) {
+              bestTwoDot = score2;
+              bestTwoHop = item.neighbor;
+            }
+          }
+        }
+      }
+      if (bestTwoHop) bestNeighbor = bestTwoHop;
     }
 
     if (!bestNeighbor) {
@@ -1112,6 +1137,10 @@ class App {
       }
 
       // 1. Player avatar corridor-waypoint glide
+      const canvasMin = this.renderer && this.renderer.canvas
+        ? Math.min(this.renderer.canvas.clientWidth || 600, this.renderer.canvas.clientHeight || 600)
+        : 600;
+      const wrapSnapDist = Math.max(120, canvasMin * 0.24);
       if (this.visualPlayerPos) {
         const targetCell = this.visualWaypoints.length > 0 ? this.visualWaypoints[0] : this.playerCell;
         const target = this.renderer.getCellScreenPos(targetCell, this.grid);
@@ -1122,7 +1151,7 @@ class App {
         const speed = 28 + Math.max(0, this.visualWaypoints.length - 1) * 18;
         const stepFactor = 1 - Math.exp(-dt * speed);
 
-        if (dist < 1.2 || (this.visualWaypoints.length > 1 && dist < 4.0)) {
+        if ((this.customConfig.sliding && dist > wrapSnapDist) || dist < 1.2 || (this.visualWaypoints.length > 1 && dist < 4.0)) {
           this.visualPlayerPos = { x: target.x, y: target.y };
           if (this.visualWaypoints.length > 0) this.visualWaypoints.shift();
           if (this.visualWaypoints.length === 0 && targetCell === this.playerCell) {
@@ -1142,7 +1171,7 @@ class App {
         const gdx = gTarget.x - this.visualGoalPos.x;
         const gdy = gTarget.y - this.visualGoalPos.y;
         const gDist = Math.hypot(gdx, gdy);
-        if (gDist < 0.8) {
+        if ((this.customConfig.sliding && gDist > wrapSnapDist) || gDist < 0.8) {
           this.visualGoalPos = null;
         } else {
           const gFactor = 1 - Math.exp(-dt * 20);

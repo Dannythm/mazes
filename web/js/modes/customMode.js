@@ -1,5 +1,5 @@
-import { Renderer2D } from '../engine/renderer2d.js?v=2.0.2';
-import { Grid } from '../engine/grid.js?v=2.0.2';
+import { Renderer2D } from '../engine/renderer2d.js?v=2.0.5';
+import { Grid } from '../engine/grid.js?v=2.0.5';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
