@@ -1,4 +1,5 @@
-import { Renderer2D } from '../engine/renderer2d.js?v=2.0.0';
+import { Renderer2D } from '../engine/renderer2d.js?v=2.0.2';
+import { Grid } from '../engine/grid.js?v=2.0.2';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -12,6 +13,7 @@ export class CustomMode {
     this.style = 'balanced';
     this.challenge = 50;
     this.loops = false;
+    this._loopsAutoEnabled = false;
     this.weave = false;
     this.fog = false;
     this.fogTrace = 'none';
@@ -19,6 +21,7 @@ export class CustomMode {
     this.catMouse = false;
     this.snake = false;
     this.sliding = false;
+    this.slideAxis = 'horiz';
     this.slitherWalls = false;
     this.turnstiles = false;
     this.paintSwirl = false;
@@ -43,6 +46,7 @@ export class CustomMode {
         shapeBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.shape = btn.dataset.shape;
+        if (this.syncSlideAxisUI) this.syncSlideAxisUI();
         this.updateDifficulty();
         this.triggerChange();
       });
@@ -58,6 +62,7 @@ export class CustomMode {
       btn.addEventListener('click', () => {
         const nextMesh = btn.dataset.mesh || 'auto';
         this.setMeshUI(nextMesh);
+        if (this.syncSlideAxisUI) this.syncSlideAxisUI();
         this.updateDifficulty();
         this.triggerChange();
       });
@@ -119,23 +124,45 @@ export class CustomMode {
       });
     }
 
-    // Independent Loops (trap braiding) toggle
+    // Independent Loops (trap braiding) toggle — also auto-enabled by default for Cat & Mouse / Snake!
     const loopsToggle = document.getElementById('loopsToggle');
     if (loopsToggle) {
       loopsToggle.checked = this.loops;
       loopsToggle.addEventListener('change', (e) => {
         this.loops = Boolean(e.target.checked);
+        this._loopsAutoEnabled = false;
         this.updateDifficulty();
         this.triggerChange();
       });
     }
 
-    // Weave (3D Over-Under Bridges & Tunnels — natively supports ALL 6 shapes & ALL meshes!)
+    const syncChaseLoopsDefault = (turnedOn) => {
+      if (turnedOn) {
+        if (!this.loops) {
+          this.loops = true;
+          this._loopsAutoEnabled = true;
+          if (loopsToggle) loopsToggle.checked = true;
+        }
+      } else if (!this.catMouse && !this.snake && this._loopsAutoEnabled) {
+        this.loops = false;
+        this._loopsAutoEnabled = false;
+        if (loopsToggle) loopsToggle.checked = false;
+      }
+    };
+
+    // Weave (3D Over-Under Bridges & Tunnels — natively supports ALL 6 shapes & ALL meshes; mutually exclusive with Sliding!)
     const weaveToggle = document.getElementById('weaveToggle');
+    const weaveLabel = weaveToggle ? weaveToggle.closest('label.loops-toggle') : null;
+    const weaveOrigTitle = weaveLabel ? weaveLabel.title : '';
+    let syncExclusiveModifiers = () => {};
+
     if (weaveToggle) {
       weaveToggle.checked = this.weave;
       weaveToggle.addEventListener('change', (e) => {
+        if (weaveToggle.disabled) return;
         this.weave = Boolean(e.target.checked);
+        if (this.weave) this.sliding = false;
+        syncExclusiveModifiers();
         this.updateDifficulty();
         this.triggerChange();
       });
@@ -183,29 +210,31 @@ export class CustomMode {
       });
     }
 
-    // Cat & Mouse (moving goal) toggle
+    // Cat & Mouse (moving goal) toggle — enables Trap Loops by default for chase freedom of movement!
     const catMouseToggle = document.getElementById('catMouseToggle');
     if (catMouseToggle) {
       catMouseToggle.checked = this.catMouse;
       catMouseToggle.addEventListener('change', (e) => {
         this.catMouse = Boolean(e.target.checked);
+        syncChaseLoopsDefault(this.catMouse);
         this.updateDifficulty();
         this.triggerChange();
       });
     }
 
-    // Maze Snake (Origin-Shift corridor-carving snake) toggle
+    // Maze Snake (Origin-Shift corridor-carving snake) toggle — enables Trap Loops by default for escape routes!
     const snakeToggle = document.getElementById('snakeToggle');
     if (snakeToggle) {
       snakeToggle.checked = this.snake;
       snakeToggle.addEventListener('change', (e) => {
         this.snake = Boolean(e.target.checked);
+        syncChaseLoopsDefault(this.snake);
         this.updateDifficulty();
         this.triggerChange();
       });
     }
 
-    // Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings) is mutually exclusive with Slither Walls & Turnstiles!
+    // Physical Sliding Walls is mutually exclusive with Weave, Slither Walls, and Turnstiles!
     const slidingToggle = document.getElementById('slidingToggle');
     const slitherWallsToggle = document.getElementById('slitherWallsToggle');
     const turnstilesToggle = document.getElementById('turnstilesToggle');
@@ -216,12 +245,56 @@ export class CustomMode {
     const slitherOrigTitle = slitherLabel ? slitherLabel.title : '';
     const turnstilesOrigTitle = turnstilesLabel ? turnstilesLabel.title : '';
 
-    const syncExclusiveModifiers = () => {
-      if (this.sliding && (this.slitherWalls || this.turnstiles)) {
+    // Contextual Slide Axis Picker (aligns sliding lanes to any wall face of the active Shape + Mesh!)
+    const slideAxisRow = document.getElementById('slideAxisRow');
+    const slideAxisPicker = document.getElementById('slideAxisPicker');
+    const getEffectiveMeshType = () => {
+      const m = this.mesh || 'auto';
+      if (m === 'square' || m === 'hexagon' || m === 'triangle') return m;
+      if (this.shape === 'circle') return 'polar_circle';
+      if (this.shape === 'star') return 'polar_star';
+      if (this.shape === 'hexagon') return 'hexagon';
+      if (this.shape === 'triangle') return 'triangle';
+      return 'square';
+    };
+
+    this.syncSlideAxisUI = () => {
+      const effMesh = getEffectiveMeshType();
+      const opts = Grid.getSlideAxesForMesh(effMesh);
+      if (!opts.some(o => o.id === this.slideAxis)) {
+        this.slideAxis = opts[0].id;
+      }
+      if (slideAxisRow) {
+        slideAxisRow.classList.toggle('hidden', !this.sliding);
+      }
+      if (slideAxisPicker) {
+        slideAxisPicker.innerHTML = '';
+        opts.forEach(opt => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `fog-trace-btn${opt.id === this.slideAxis ? ' active' : ''}`;
+          btn.dataset.slideAxis = opt.id;
+          btn.title = opt.title;
+          btn.textContent = opt.label;
+          btn.addEventListener('click', () => {
+            this.slideAxis = opt.id;
+            slideAxisPicker.querySelectorAll('.fog-trace-btn').forEach(b => {
+              b.classList.toggle('active', b.dataset.slideAxis === this.slideAxis);
+            });
+            this.triggerChange();
+          });
+          slideAxisPicker.appendChild(btn);
+        });
+      }
+    };
+
+    syncExclusiveModifiers = () => {
+      if (this.sliding && (this.slitherWalls || this.turnstiles || this.weave)) {
         this.slitherWalls = false;
         this.turnstiles = false;
+        this.weave = false;
       }
-      const blockSliding = this.slitherWalls || this.turnstiles;
+      const blockSliding = this.slitherWalls || this.turnstiles || this.weave;
       if (slidingToggle) {
         slidingToggle.checked = this.sliding;
         slidingToggle.disabled = blockSliding;
@@ -229,8 +302,18 @@ export class CustomMode {
       if (slidingLabel) {
         slidingLabel.classList.toggle('disabled', blockSliding);
         slidingLabel.title = blockSliding
-          ? 'Unavailable while Slither Walls or Turnstiles is active'
+          ? 'Unavailable while Weave, Slither Walls, or Turnstiles is active'
           : slidingOrigTitle;
+      }
+      if (weaveToggle) {
+        weaveToggle.checked = this.weave;
+        weaveToggle.disabled = this.sliding;
+      }
+      if (weaveLabel) {
+        weaveLabel.classList.toggle('disabled', this.sliding);
+        weaveLabel.title = this.sliding
+          ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
+          : weaveOrigTitle;
       }
       if (slitherWallsToggle) {
         slitherWallsToggle.checked = this.slitherWalls;
@@ -252,6 +335,7 @@ export class CustomMode {
           ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
           : turnstilesOrigTitle;
       }
+      this.syncSlideAxisUI();
     };
 
     if (slidingToggle) {
@@ -261,6 +345,7 @@ export class CustomMode {
         if (this.sliding) {
           this.slitherWalls = false;
           this.turnstiles = false;
+          this.weave = false;
         }
         syncExclusiveModifiers();
         this.updateDifficulty();
@@ -407,6 +492,7 @@ export class CustomMode {
         catMouse: this.catMouse,
         snake: this.snake,
         sliding: this.sliding,
+        slideAxis: this.slideAxis,
         slitherWalls: this.slitherWalls,
         turnstiles: this.turnstiles,
         paintSwirl: this.paintSwirl,

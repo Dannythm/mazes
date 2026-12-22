@@ -70,7 +70,7 @@ export class MazeGenerator {
     if (modeOptions.shifting) keys.push('sh');
     if (modeOptions.catMouse) keys.push('cm');
     if (modeOptions.snake) keys.push('sn');
-    if (modeOptions.sliding) keys.push('sl');
+    if (modeOptions.sliding) keys.push('sl' + (modeOptions.slideAxis ? '_' + modeOptions.slideAxis : ''));
     if (modeOptions.slitherWalls) keys.push('sw');
     if (modeOptions.turnstiles) keys.push('ts');
     if (modeOptions.rotating) keys.push('rt');
@@ -160,11 +160,14 @@ export class MazeGenerator {
     const postRng = new SeededRandom(`${effectiveSeed}_post_${style}_${chal}`);
 
     // Optional strategic long-cycle braiding (Loops toggle)
+    // When Cat & Mouse or Snake is active with Loops, ALSO open cross-corridor chase circuits
+    // so neither the player nor the mouse gets trivially trapped in long 1-way corridors!
     if (loops) {
       MazeGenerator.applyStrategicLoops(grid, postRng, chal);
+      if ((mods.catMouse || mods.snake) && !mods.sliding) {
+        MazeGenerator.applyChaseLoops(grid, postRng, chal, mods);
+      }
     } else if ((mods.catMouse || mods.snake) && !mods.sliding) {
-      // Tactical chase loops for Cat & Mouse / Snake so chases involve cutting off & juking
-      // rather than trivial dead-end traps, while keeping Start->Goal depth intact!
       MazeGenerator.applyChaseLoops(grid, postRng, chal, mods);
     }
 
@@ -323,7 +326,7 @@ export class MazeGenerator {
       const cornerTighten = (mods.turnstiles || mods.fog) ? 1 : 0;
       const straightLim = Math.max(2, Math.round(baseProfile.straightLimit - highFactor * 2) - cornerTighten);
       const straightPen = Math.max(0.22, (baseProfile.straightPenalty - highFactor * 0.25) * (mods.turnstiles ? 0.72 : 1.0));
-      const slideLaneBias = Boolean(mods.sliding && !grid.isCustomMesh && !weave);
+      const slideLaneBias = Boolean(mods.sliding && !weave);
 
       for (let i = 0; i < unvisited.length; i++) {
         const cand = unvisited[i];
@@ -332,10 +335,23 @@ export class MazeGenerator {
 
         if (!cand.isWeaveTunnel) {
           if (slideLaneBias) {
-            // Sliding mode: carve strongly along counter-flowing lane directions & sparse cross-lane seams
-            const isIntraLane = isPolar
-              ? (dir === 'cw' || dir === 'ccw')
-              : (dir === 'left' || dir === 'right');
+            // Sliding mode: carve strongly along the selected wall-aligned lane direction!
+            let isIntraLane = false;
+            if (isPolar) {
+              isIntraLane = (dir === 'cw' || dir === 'ccw');
+            } else if (grid.meshType === 'square') {
+              isIntraLane = mods.slideAxis === 'vert'
+                ? (dir === 'up' || dir === 'down')
+                : (dir === 'left' || dir === 'right');
+            } else if (grid.meshType === 'hexagon' && typeof grid.getHexSlideSpec === 'function') {
+              const hs = grid.getHexSlideSpec(mods.slideAxis);
+              isIntraLane = (dir === hs.fwdDir || dir === hs.bwdDir);
+            } else if (grid.meshType === 'triangle' && typeof grid.getTriSlideSpec === 'function') {
+              const ts = grid.getTriSlideSpec(mods.slideAxis);
+              isIntraLane = (dir !== ts.seamDir && dir !== ts.seamInvDir);
+            } else {
+              isIntraLane = (dir === 'left' || dir === 'right');
+            }
             w *= isIntraLane ? 2.4 : 0.52;
           } else if (isPolar) {
             const isRadial = (dir === 'in' || dir.startsWith('out'));
@@ -698,8 +714,17 @@ export class MazeGenerator {
       modeScore += solTurnstiles * (24 + 36 * exp) + (grid.turnstiles ? grid.turnstiles.length : 0) * 4;
     }
 
-    if (mods.sliding && !grid.isCustomMesh && !grid.hasWeave) {
-      const laneOf = (c) => (grid.shape === 'hexagon' ? (c.r || 0) : (c.row || 0));
+    if (mods.sliding && !grid.hasWeave) {
+      const ax = mods.slideAxis || '';
+      const laneOf = (c) => {
+        if (grid.meshType === 'square') return ax === 'vert' ? (c.col || 0) : (c.row || 0);
+        if (grid.meshType === 'hexagon' && typeof grid.getHexSlideSpec === 'function') return grid.getHexSlideSpec(ax).laneOf(c);
+        if (grid.meshType === 'triangle') {
+          if (ax === 'tri_1') return c.customTriCols ? Math.floor((c.col + c.row) / 2) : Math.floor((c.col || 0) / 2);
+          if (ax === 'tri_2') return c.customTriCols ? Math.floor((c.row - c.col) / 2) : ((c.row || 0) - Math.floor(((c.col || 0) + 1) / 2));
+        }
+        return c.row || 0;
+      };
       let minL = Infinity, maxL = -Infinity;
       for (let i = 0; i < grid.cells.length; i++) {
         const l = laneOf(grid.cells[i]);

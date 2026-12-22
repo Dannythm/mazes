@@ -615,7 +615,7 @@ export class Grid {
     if (!this.cells || this.cells.length < 2) return;
 
     const mods = modeOptions || {};
-    const wantLaneSpread = Boolean(mods.sliding && !this.isCustomMesh && !this.hasWeave);
+    const wantLaneSpread = Boolean(mods.sliding && !this.hasWeave);
     const wantAntiAdjacent = Boolean(mods.shifting || mods.slitherWalls || wantLaneSpread);
     const wantPhysicalSpread = Boolean(wantAntiAdjacent || mods.catMouse || mods.snake || mods.rotating);
     const wantFogSpread = Boolean(mods.fog);
@@ -623,7 +623,23 @@ export class Grid {
 
     const getLaneCoord = (c) => {
       if (!c) return 0;
-      if (this.shape === 'hexagon') return c.r || 0;
+      const ax = mods.slideAxis || '';
+      if (this.meshType === 'square') {
+        return ax === 'vert' ? (c.col || 0) : (c.row || 0);
+      }
+      if (this.meshType === 'hexagon') {
+        const spec = this.getHexSlideSpec(ax);
+        return spec.laneOf(c);
+      }
+      if (this.meshType === 'triangle') {
+        if (ax === 'tri_1') {
+          return c.customTriCols ? Math.floor((c.col + c.row) / 2) : Math.floor((c.col || 0) / 2);
+        }
+        if (ax === 'tri_2') {
+          return c.customTriCols ? Math.floor((c.row - c.col) / 2) : ((c.row || 0) - Math.floor(((c.col || 0) + 1) / 2));
+        }
+        return c.row || 0;
+      }
       return c.row || 0;
     };
     let minLane = Infinity, maxLane = -Infinity;
@@ -1751,113 +1767,274 @@ export class Grid {
     return res;
   }
 
-  // --- PHYSICAL SLIDING WALLS (Sliding Lanes / Cryptex Rotating Rings) ---
-  // Walls NEVER pop in or disappear: every wall physically slides along its counter-flowing
-  // row or concentric ring at 60fps. Gameplay changes fundamentally — players time their
-  // crossings as doorways in adjacent opposing lanes/rings glide into alignment!
-  getSlidingLaneDir(cell) {
-    if (!cell) return 0;
-    if (this.shape === 'circle' || this.shape === 'star') {
-      if (cell.row === 0) return 0;
-      return (cell.row % 2 === 1) ? 1 : -1; // Odd rings CW, even rings CCW
+  // --- PHYSICAL SLIDING WALLS (Universal Mesh-Based Multi-Axis Sliding Lanes / Cryptex Rings) ---
+  // Works seamlessly across ALL 6 shapes AND ALL custom meshes (`square`, `hexagon`, `triangle`,
+  // `polar_circle`, `polar_star`), aligned to any wall face of the active mesh!
+  static getSlideAxesForMesh(meshType = 'square') {
+    if (meshType === 'hexagon') {
+      return [
+        { id: 'hex_0', label: '→ 0°', title: 'Slide aligned to horizontal hex faces (0°)' },
+        { id: 'hex_1', label: '↘ 60°', title: 'Slide aligned to 60° diagonal hex faces' },
+        { id: 'hex_2', label: '↙ 120°', title: 'Slide aligned to 120° diagonal hex faces' },
+        { id: 'hex_3', label: '← 180°', title: 'Slide aligned to horizontal hex faces (reversed)' },
+        { id: 'hex_4', label: '↖ 240°', title: 'Slide aligned to 240° diagonal hex faces (reversed)' },
+        { id: 'hex_5', label: '↗ 300°', title: 'Slide aligned to 300° diagonal hex faces (reversed)' }
+      ];
     }
-    if (this.shape === 'hexagon') {
-      const normR = cell.r + (this.hexRadius || 2);
-      return (normR % 2 === 0) ? 1 : -1;
+    if (meshType === 'triangle') {
+      return [
+        { id: 'tri_0', label: '━ Base', title: 'Slide horizontally aligned to the base wall' },
+        { id: 'tri_1', label: '╱ Left', title: 'Slide diagonally aligned to the left slope' },
+        { id: 'tri_2', label: '╲ Right', title: 'Slide diagonally aligned to the right slope' }
+      ];
     }
-    if (this.shape === 'triangle') {
-      if (cell.row === 0) return 0;
-      return (cell.row % 2 === 0) ? 1 : -1;
+    if (meshType === 'polar_circle' || meshType === 'polar_star') {
+      return [
+        { id: 'ring_alt', label: '↻ Alt', title: 'Alternating clockwise & counter-clockwise rings' },
+        { id: 'ring_rev', label: '⟲ Flip', title: 'Reversed alternating ring rotation' },
+        { id: 'ring_step', label: '⚡ Skip', title: 'Every second ring spins while alternating rings hold steady' }
+      ];
     }
-    // Square & Rectangle: even rows slide right (+1), odd rows slide left (-1)
-    return (cell.row % 2 === 0) ? 1 : -1;
+    return [
+      { id: 'horiz', label: '↔ Horiz', title: 'Rows slide horizontally (aligned to top & bottom walls)' },
+      { id: 'vert', label: '↕ Vert', title: 'Columns slide vertically (aligned to left & right walls)' }
+    ];
   }
 
-  // Builds per-row / per-ring ordered lane structures with SPARSE ALIGNMENT GATES scaling with Challenge!
-  // At higher Challenge, walls between sliding lanes are kept mostly solid (only 1-3 narrow moving gates
-  // per lane) so you can't zig-zag straight across rows — you must ride the belts and time rare gate crossings!
-  initSlidingLanes(challenge = 50) {
-    if (!this.cells || this.cells.length < 4) return;
+  normalizeSlideAxis(slideAxis = null) {
+    const opts = Grid.getSlideAxesForMesh(this.meshType);
+    if (slideAxis && opts.some(o => o.id === slideAxis)) return slideAxis;
+    return opts[0].id;
+  }
+
+  getHexSlideSpec(slideAxis = null) {
+    const ax = this.normalizeSlideAxis(slideAxis || this.slideAxis);
+    const idx = parseInt(ax.replace('hex_', ''), 10) || 0;
+    const base = ((idx % 3) + 3) % 3;
+    const flip = idx >= 3 ? -1 : 1;
+    if (base === 1) {
+      return {
+        axis: ax, flip,
+        fwdDir: 'down-right', bwdDir: 'up-left',
+        seamA: 'down-left', seamB: 'left',
+        sideFwd: 1, sideA: 2, sideB: 3,
+        laneOf: (c) => c.q, posOf: (c) => c.r,
+        nextLaneDelta: -1, ux: 0.5, uy: 0.8660254
+      };
+    }
+    if (base === 2) {
+      return {
+        axis: ax, flip,
+        fwdDir: 'down-left', bwdDir: 'up-right',
+        seamA: 'left', seamB: 'up-left',
+        sideFwd: 2, sideA: 3, sideB: 4,
+        laneOf: (c) => (c.q + c.r), posOf: (c) => c.r,
+        nextLaneDelta: -1, ux: -0.5, uy: 0.8660254
+      };
+    }
+    return {
+      axis: ax, flip,
+      fwdDir: 'right', bwdDir: 'left',
+      seamA: 'down-right', seamB: 'down-left',
+      sideFwd: 0, sideA: 1, sideB: 2,
+      laneOf: (c) => c.r, posOf: (c) => c.q,
+      nextLaneDelta: 1, ux: 1, uy: 0
+    };
+  }
+
+  getTriSlideSpec(slideAxis = null) {
+    const ax = this.normalizeSlideAxis(slideAxis || this.slideAxis);
+    if (ax === 'tri_1') {
+      return {
+        axis: ax,
+        uFwd: 'down', iFwd: 'left',
+        uBwd: 'right', iBwd: 'up',
+        seamDir: 'left', seamInvDir: 'right',
+        ux: -0.5, uy: 0.8660254
+      };
+    }
+    if (ax === 'tri_2') {
+      return {
+        axis: ax,
+        uFwd: 'down', iFwd: 'right',
+        uBwd: 'left', iBwd: 'up',
+        seamDir: 'right', seamInvDir: 'left',
+        ux: 0.5, uy: 0.8660254
+      };
+    }
+    return {
+      axis: 'tri_0',
+      uFwd: 'right', iFwd: 'right',
+      uBwd: 'left', iBwd: 'left',
+      seamDir: 'down', seamInvDir: 'up',
+      ux: 1, uy: 0
+    };
+  }
+
+  getSlidingLaneDir(cell) {
+    if (!cell) return 0;
+    if (this._cellSlideSeg && this._cellSlideSeg.has(cell)) {
+      return this._cellSlideSeg.get(cell).dir;
+    }
+    const ax = this.normalizeSlideAxis(this.slideAxis);
+    if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+      if (cell.row === 0) return 0;
+      if (ax === 'ring_rev') return (cell.row % 2 === 1) ? -1 : 1;
+      if (ax === 'ring_step') return (cell.row % 2 === 1) ? 1 : 0;
+      return (cell.row % 2 === 1) ? 1 : -1;
+    }
+    if (this.meshType === 'hexagon') {
+      const spec = this.getHexSlideSpec(ax);
+      const lane = spec.laneOf(cell) + (this.hexRadius || 2) * 2;
+      return ((lane % 2 === 0) ? 1 : -1) * spec.flip;
+    }
+    if (this.meshType === 'triangle') {
+      if (cell.row === 0 && !this.isCustomMesh && ax === 'tri_0') return 0;
+      return (cell.row % 2 === 0) ? 1 : -1;
+    }
+    const lane = ax === 'vert' ? cell.col : cell.row;
+    return (lane % 2 === 0) ? 1 : -1;
+  }
+
+  // Builds universal mesh-aware contiguous sliding lane segments with SPARSE ALIGNMENT GATES!
+  initSlidingLanes(challenge = 50, slideAxis = null) {
+    if (!this.cells || this.cells.length < 4 || this.hasWeave) {
+      this.slidingInitialized = false;
+      return;
+    }
+    this.slideAxis = this.normalizeSlideAxis(slideAxis || this.slideAxis);
     this.slidingWrapWalls = new Map();
+    this._cellSlideSeg = new Map();
+    this._slidingSegments = [];
+    this._slidingLaneMap = new Map();
+
     const chal = Math.min(100, Math.max(0, typeof challenge === 'number' ? challenge : 50));
     const chalNorm = chal / 100;
 
-    if (this.shape === 'square' || this.shape === 'rectangle') {
-      const grid2D = Array.from({ length: this.rows }, () => new Array(this.cols));
-      for (const c of this.cells) grid2D[c.row][c.col] = c;
-      this._slidingGrid2D = grid2D;
+    if (this.meshType === 'square') {
+      const isVert = (this.slideAxis === 'vert');
+      const fwdDir = isVert ? 'down' : 'right';
+      const bwdDir = isVert ? 'up' : 'left';
+      const seamDir = isVert ? 'right' : 'down';
+      const laneOf = (c) => (isVert ? c.col : c.row);
+      const posOf = (c) => (isVert ? c.row : c.col);
 
-      // Cross-lane gate budget: Kids (0%) ~36% open -> Normal (50%) ~20% -> Nightmare (100%) only 1..2 rare gates!
+      const byLane = new Map();
+      for (const c of this.cells) {
+        const l = laneOf(c);
+        if (!byLane.has(l)) byLane.set(l, []);
+        byLane.get(l).push(c);
+      }
+
       const targetGateRatio = 0.36 - 0.27 * Math.pow(chalNorm, 1.15);
-      const maxGatesPerSeam = Math.max(1, Math.min(
-        Math.max(1, Math.floor(this.cols * 0.4)),
-        Math.round(this.cols * targetGateRatio)
-      ));
-      const minGatesPerSeam = chal >= 75 ? 1 : Math.min(2, maxGatesPerSeam);
 
-      for (let r = 0; r < this.rows; r++) {
-        // Wrap seam between col = cols-1 and col = 0
-        this.slidingWrapWalls.set(r, Math.random() < (0.45 + 0.30 * chalNorm));
+      for (const [laneIdx, laneCells] of byLane.entries()) {
+        laneCells.sort((a, b) => posOf(a) - posOf(b));
+        // Split into contiguous connected runs (handles native squares AND masked custom circles/stars!)
+        let run = [];
+        const flushRun = () => {
+          if (run.length === 0) return;
+          const len = run.length;
+          const dir = len > 1 ? ((laneIdx % 2 === 0) ? 1 : -1) : 0;
+          const seg = {
+            id: this._slidingSegments.length,
+            laneIdx,
+            dir,
+            cells: run.slice(),
+            fwdDir,
+            bwdDir,
+            seamDir,
+            minPos: posOf(run[0]),
+            maxPos: posOf(run[len - 1]),
+            wrapWall: len > 1 ? (Math.random() < (0.45 + 0.30 * chalNorm)) : true
+          };
+          this._slidingSegments.push(seg);
+          this.slidingWrapWalls.set(seg.id, seg.wrapWall);
+          if (!this._slidingLaneMap.has(laneIdx)) this._slidingLaneMap.set(laneIdx, []);
+          this._slidingLaneMap.get(laneIdx).push(seg);
+          for (let i = 0; i < len; i++) this._cellSlideSeg.set(run[i], seg);
 
-        // Keep intra-lane corridors reasonably navigable (~55% open right walls) so players ride along lanes
-        let openRight = 0;
-        for (let c = 0; c < this.cols - 1; c++) {
-          if (grid2D[r][c].walls.get('right') === false) openRight++;
-        }
-        const minOpenH = Math.max(1, Math.floor(this.cols * 0.50));
-        for (let c = 0; c < this.cols - 1 && openRight < minOpenH; c++) {
-          if (grid2D[r][c].walls.get('right') !== false && Math.random() < 0.6) {
-            this.setWallSymmetric(grid2D[r][c], 'right', false);
-            openRight++;
+          // Keep intra-lane corridors reasonably navigable (~50% open) so players ride along lanes
+          let openFwd = 0;
+          for (let i = 0; i < len - 1; i++) {
+            if (run[i].walls.get(fwdDir) === false) openFwd++;
           }
-        }
-
-        // Enforce sparse alignment gates on each horizontal seam (r -> r+1)!
-        if (r < this.rows - 1) {
-          const openCols = [];
-          for (let c = 0; c < this.cols; c++) {
-            if (grid2D[r][c].walls.get('down') === false) openCols.push(c);
+          const minOpenH = Math.max(1, Math.floor(len * 0.50));
+          for (let i = 0; i < len - 1 && openFwd < minOpenH; i++) {
+            if (run[i].walls.get(fwdDir) !== false && Math.random() < 0.65) {
+              this.setWallSymmetric(run[i], fwdDir, false);
+              openFwd++;
+            }
           }
-          // Seal excess open doors so lanes are mostly solid barriers with rare moving gates
-          if (openCols.length > maxGatesPerSeam) {
-            for (let i = openCols.length - 1; i > 0; i--) {
-              const j = Math.floor(Math.random() * (i + 1));
-              const tmp = openCols[i]; openCols[i] = openCols[j]; openCols[j] = tmp;
+
+          // Enforce sparse alignment gates on cross-lane seam (`down` for horiz, `right` for vert)!
+          const seamEligible = [];
+          const seamOpen = [];
+          for (let i = 0; i < len; i++) {
+            if (run[i].neighbors.has(seamDir)) {
+              seamEligible.push(run[i]);
+              if (run[i].walls.get(seamDir) === false) seamOpen.push(run[i]);
             }
-            const toClose = openCols.slice(maxGatesPerSeam);
-            for (const colIdx of toClose) {
-              this.setWallSymmetric(grid2D[r][colIdx], 'down', true);
-            }
-          } else if (openCols.length < minGatesPerSeam) {
-            let openDown = openCols.length;
-            for (let c = 0; c < this.cols && openDown < minGatesPerSeam; c++) {
-              const idx = (c * 3 + r) % this.cols;
-              if (grid2D[r][idx].walls.get('down') !== false) {
-                this.setWallSymmetric(grid2D[r][idx], 'down', false);
-                openDown++;
+          }
+          if (seamEligible.length > 0) {
+            const maxGates = Math.max(1, Math.min(
+              Math.max(1, Math.floor(seamEligible.length * 0.42)),
+              Math.round(seamEligible.length * targetGateRatio)
+            ));
+            const minGates = chal >= 75 ? 1 : Math.min(2, maxGates);
+            if (seamOpen.length > maxGates) {
+              for (let i = seamOpen.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const tmp = seamOpen[i]; seamOpen[i] = seamOpen[j]; seamOpen[j] = tmp;
+              }
+              for (const cell of seamOpen.slice(maxGates)) {
+                this.setWallSymmetric(cell, seamDir, true);
+              }
+            } else if (seamOpen.length < minGates) {
+              let openCnt = seamOpen.length;
+              for (let i = 0; i < seamEligible.length && openCnt < minGates; i++) {
+                const cell = seamEligible[(i * 3 + Math.abs(laneIdx)) % seamEligible.length];
+                if (cell.walls.get(seamDir) !== false) {
+                  this.setWallSymmetric(cell, seamDir, false);
+                  openCnt++;
+                }
               }
             }
           }
+          run = [];
+        };
+
+        for (let i = 0; i < laneCells.length; i++) {
+          const c = laneCells[i];
+          if (run.length > 0 && run[run.length - 1].neighbors.get(fwdDir) !== c) {
+            flushRun();
+          }
+          run.push(c);
         }
+        flushRun();
       }
-    } else if (this.shape === 'circle' || this.shape === 'star') {
+    } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
       const ringsMap = new Map();
       for (const c of this.cells) {
         if (!ringsMap.has(c.row)) ringsMap.set(c.row, []);
         ringsMap.get(c.row)[c.col] = c;
+      }
+      // Compact any sparse holes defensively
+      for (const [r, arr] of ringsMap.entries()) {
+        ringsMap.set(r, arr.filter(Boolean));
       }
       this._slidingRings = ringsMap;
 
       const targetGateRatio = 0.34 - 0.24 * Math.pow(chalNorm, 1.15);
       for (let r = 1; r < (this.rings || 4); r++) {
         const ringArr = ringsMap.get(r);
-        if (!ringArr) continue;
+        if (!ringArr || ringArr.length === 0) continue;
         const nS = ringArr.length;
         const maxGates = Math.max(1, Math.round(nS * targetGateRatio));
         const minGates = chal >= 75 ? 1 : Math.min(2, maxGates);
         const openSecs = [];
         for (let s = 0; s < nS; s++) {
-          if (ringArr[s].walls.get('in') === false) openSecs.push(s);
+          if (ringArr[s] && ringArr[s].walls.get('in') === false) openSecs.push(s);
         }
         if (openSecs.length > maxGates) {
           for (let i = openSecs.length - 1; i > 0; i--) {
@@ -1871,7 +2048,7 @@ export class Grid {
           let openIn = openSecs.length;
           for (let s = 0; s < nS && openIn < minGates; s++) {
             const idx = (s * 3 + r) % nS;
-            if (ringArr[idx].walls.get('in') !== false) {
+            if (ringArr[idx] && ringArr[idx].walls.get('in') !== false) {
               this.setWallSymmetric(ringArr[idx], 'in', false);
               openIn++;
             }
@@ -1879,69 +2056,211 @@ export class Grid {
         }
       }
     } else if (this.meshType === 'hexagon') {
-      const rowsMap = new Map();
+      const spec = this.getHexSlideSpec(this.slideAxis);
+      const byLane = new Map();
+      let minLane = Infinity, maxLane = -Infinity;
       for (const c of this.cells) {
-        if (!rowsMap.has(c.r)) rowsMap.set(c.r, []);
-        rowsMap.get(c.r).push(c);
+        const l = spec.laneOf(c);
+        if (l < minLane) minLane = l;
+        if (l > maxLane) maxLane = l;
+        if (!byLane.has(l)) byLane.set(l, []);
+        byLane.get(l).push(c);
       }
+      this._slidingHexSpec = spec;
+      this._slidingHexLaneBounds = { minLane, maxLane };
+
       const targetGateRatio = 0.34 - 0.24 * Math.pow(chalNorm, 1.15);
-      for (const [r, arr] of rowsMap.entries()) {
-        arr.sort((a, b) => a.q - b.q);
-        this.slidingWrapWalls.set(r, Math.random() < (0.45 + 0.30 * chalNorm));
-        // Sparse cross-row gates on down-left / down-right seams
-        const openDown = [];
-        for (const c of arr) {
-          if (c.neighbors.has('down-left') && c.walls.get('down-left') === false) openDown.push({ c, d: 'down-left' });
-          if (c.neighbors.has('down-right') && c.walls.get('down-right') === false) openDown.push({ c, d: 'down-right' });
-        }
-        const maxGates = Math.max(1, Math.round(arr.length * targetGateRatio));
-        if (openDown.length > maxGates) {
-          for (let i = openDown.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const tmp = openDown[i]; openDown[i] = openDown[j]; openDown[j] = tmp;
+      for (const [laneIdx, laneCells] of byLane.entries()) {
+        laneCells.sort((a, b) => spec.posOf(a) - spec.posOf(b));
+        let run = [];
+        const flushHexRun = () => {
+          if (run.length === 0) return;
+          const len = run.length;
+          const normL = laneIdx - minLane;
+          const dir = len > 1 ? (((normL % 2 === 0) ? 1 : -1) * spec.flip) : 0;
+          const hasNextLane = byLane.has(laneIdx + spec.nextLaneDelta);
+          const seg = {
+            id: this._slidingSegments.length,
+            laneIdx,
+            dir,
+            cells: run.slice(),
+            spec,
+            hasNextLane,
+            wrapWall: len > 1 ? (Math.random() < (0.45 + 0.30 * chalNorm)) : true
+          };
+          this._slidingSegments.push(seg);
+          this.slidingWrapWalls.set(seg.id, seg.wrapWall);
+          if (!this._slidingLaneMap.has(laneIdx)) this._slidingLaneMap.set(laneIdx, []);
+          this._slidingLaneMap.get(laneIdx).push(seg);
+          for (let i = 0; i < len; i++) this._cellSlideSeg.set(run[i], seg);
+
+          // Keep intra-lane corridors navigable (~50% open)
+          let openFwd = 0;
+          for (let i = 0; i < len - 1; i++) {
+            if (run[i].walls.get(spec.fwdDir) === false) openFwd++;
           }
-          for (const item of openDown.slice(maxGates)) {
-            this.setWallSymmetric(item.c, item.d, true);
+          const minOpenH = Math.max(1, Math.floor(len * 0.50));
+          for (let i = 0; i < len - 1 && openFwd < minOpenH; i++) {
+            if (run[i].walls.get(spec.fwdDir) !== false && Math.random() < 0.65) {
+              this.setWallSymmetric(run[i], spec.fwdDir, false);
+              openFwd++;
+            }
           }
+
+          // Sparse cross-lane chevron gates on single-owner (seamA, seamB)
+          if (hasNextLane) {
+            const openSeam = [];
+            for (const c of run) {
+              if (c.neighbors.has(spec.seamA) && c.walls.get(spec.seamA) === false) openSeam.push({ c, d: spec.seamA });
+              if (c.neighbors.has(spec.seamB) && c.walls.get(spec.seamB) === false) openSeam.push({ c, d: spec.seamB });
+            }
+            const maxGates = Math.max(1, Math.round(len * targetGateRatio));
+            const minGates = chal >= 75 ? 1 : Math.min(2, maxGates);
+            if (openSeam.length > maxGates) {
+              for (let i = openSeam.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const tmp = openSeam[i]; openSeam[i] = openSeam[j]; openSeam[j] = tmp;
+              }
+              for (const item of openSeam.slice(maxGates)) {
+                this.setWallSymmetric(item.c, item.d, true);
+              }
+            } else if (openSeam.length < minGates) {
+              let curOpen = openSeam.length;
+              for (let i = 0; i < len && curOpen < minGates; i++) {
+                const c = run[(i * 2 + Math.abs(laneIdx)) % len];
+                const d = (i % 2 === 0) ? spec.seamA : spec.seamB;
+                if (c.neighbors.has(d) && c.walls.get(d) !== false) {
+                  this.setWallSymmetric(c, d, false);
+                  curOpen++;
+                }
+              }
+            }
+          }
+          run = [];
+        };
+
+        for (let i = 0; i < laneCells.length; i++) {
+          const c = laneCells[i];
+          if (run.length > 0 && run[run.length - 1].neighbors.get(spec.fwdDir) !== c) {
+            flushHexRun();
+          }
+          run.push(c);
         }
+        flushHexRun();
       }
-      this._slidingHexRows = rowsMap;
-    } else if (this.shape === 'triangle') {
-      const rowsMap = new Map();
+      // Keep backwards-compatible _slidingHexRows map for any callers inspecting row arrays
+      this._slidingHexRows = byLane;
+    } else if (this.meshType === 'triangle') {
+      const spec = this.getTriSlideSpec(this.slideAxis);
+      this._slidingTriSpec = spec;
+      const visited = new Set();
+
+      const getBackNb = (c) => c.neighbors.get(c.isUpright ? spec.uBwd : spec.iBwd) || null;
+      const getFwdNb = (c) => c.neighbors.get(c.isUpright ? spec.uFwd : spec.iFwd) || null;
+
+      // Collect all ribbon starts (cells with no backward ribbon neighbor)
+      const starts = [];
       for (const c of this.cells) {
-        if (!rowsMap.has(c.row)) rowsMap.set(c.row, []);
-        rowsMap.get(c.row)[c.col] = c;
+        if (!getBackNb(c)) starts.push(c);
       }
+
       const targetGateRatio = 0.34 - 0.24 * Math.pow(chalNorm, 1.15);
-      for (const [r, arr] of rowsMap.entries()) {
-        this.slidingWrapWalls.set(r, Math.random() < (0.45 + 0.30 * chalNorm));
-        const openDown = [];
-        for (const c of arr) {
-          if (c && c.isUpright && c.neighbors.has('down') && c.walls.get('down') === false) {
-            openDown.push(c);
+      // Sort starts consistently by geometric lane coordinate perpendicular to slide vector
+      const perpOf = (c) => {
+        const px = c.customTriCols ? (c.col - (c.customTriCols - 1) / 2) * 0.5 : (c.col - c.row) * 0.5;
+        const py = (c.row + 0.5) * 0.8660254;
+        return -spec.uy * px + spec.ux * py;
+      };
+      starts.sort((a, b) => perpOf(a) - perpOf(b));
+
+      let laneCounter = 0;
+      for (const st of starts) {
+        if (visited.has(st)) continue;
+        const ribbon = [];
+        let cur = st;
+        while (cur && !visited.has(cur)) {
+          visited.add(cur);
+          ribbon.push(cur);
+          cur = getFwdNb(cur);
+        }
+        const uprights = ribbon.filter(c => c.isUpright);
+        const inverteds = ribbon.filter(c => !c.isUpright);
+        const laneIdx = laneCounter++;
+        const canSlide = uprights.length >= 2 && inverteds.length >= 1;
+        const dir = canSlide ? ((laneIdx % 2 === 0) ? 1 : -1) : 0;
+
+        const seg = {
+          id: this._slidingSegments.length,
+          laneIdx,
+          dir,
+          cells: ribbon,
+          uprights,
+          inverteds,
+          spec,
+          wrapWall: canSlide ? (Math.random() < (0.45 + 0.30 * chalNorm)) : true
+        };
+        this._slidingSegments.push(seg);
+        this.slidingWrapWalls.set(seg.id, seg.wrapWall);
+        for (const c of ribbon) this._cellSlideSeg.set(c, seg);
+
+        // Keep intra-ribbon corridors navigable (~55% open)
+        let openIntra = 0;
+        for (let i = 0; i < ribbon.length - 1; i++) {
+          const c = ribbon[i];
+          const d = c.isUpright ? spec.uFwd : spec.iFwd;
+          if (c.walls.get(d) === false) openIntra++;
+        }
+        const minIntra = Math.max(1, Math.floor((ribbon.length - 1) * 0.55));
+        for (let i = 0; i < ribbon.length - 1 && openIntra < minIntra; i++) {
+          const c = ribbon[i];
+          const d = c.isUpright ? spec.uFwd : spec.iFwd;
+          if (c.walls.get(d) !== false && Math.random() < 0.7) {
+            this.setWallSymmetric(c, d, false);
+            openIntra++;
           }
         }
-        const maxGates = Math.max(1, Math.round(Math.max(1, arr.length / 2) * targetGateRatio));
-        if (openDown.length > maxGates) {
-          for (let i = openDown.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const tmp = openDown[i]; openDown[i] = openDown[j]; openDown[j] = tmp;
-          }
-          for (const c of openDown.slice(maxGates)) {
-            this.setWallSymmetric(c, 'down', true);
+
+        // Enforce sparse cross-ribbon seam gates on upright cells' `seamDir`
+        const seamOpen = uprights.filter(u => u.neighbors.has(spec.seamDir) && u.walls.get(spec.seamDir) === false);
+        const seamElig = uprights.filter(u => u.neighbors.has(spec.seamDir));
+        if (seamElig.length > 0) {
+          const maxGates = Math.max(1, Math.round(seamElig.length * targetGateRatio));
+          const minGates = chal >= 75 ? 1 : Math.min(2, maxGates);
+          if (seamOpen.length > maxGates) {
+            for (let i = seamOpen.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              const tmp = seamOpen[i]; seamOpen[i] = seamOpen[j]; seamOpen[j] = tmp;
+            }
+            for (const u of seamOpen.slice(maxGates)) {
+              this.setWallSymmetric(u, spec.seamDir, true);
+            }
+          } else if (seamOpen.length < minGates) {
+            let curOpen = seamOpen.length;
+            for (let i = 0; i < seamElig.length && curOpen < minGates; i++) {
+              const u = seamElig[(i * 2 + laneIdx) % seamElig.length];
+              if (u.walls.get(spec.seamDir) !== false) {
+                this.setWallSymmetric(u, spec.seamDir, false);
+                curOpen++;
+              }
+            }
           }
         }
       }
-      this._slidingTriRows = rowsMap;
     }
 
     this.slidingInitialized = true;
   }
 
-  // Returns live physically-aligned open neighbors for `cell` at the exact fractional `slideProgress` [0, 1).
-  // Intra-lane moves follow the cell's own sliding walls; cross-lane moves dynamically align doorways!
+  // Returns live physically-aligned open neighbors for `cell` at fractional `slideProgress` [0, 1).
   getSlidingOpenNeighbors(cell, slideProgress = 0) {
     if (!cell) return [];
+    if (this.hasWeave) {
+      const list = [];
+      for (const [dir, nb] of cell.neighbors.entries()) {
+        if (nb && cell.walls.get(dir) === false) list.push({ dir, neighbor: nb });
+      }
+      return list;
+    }
     if (!this.slidingInitialized) this.initSlidingLanes();
     const p = slideProgress || 0;
     const result = [];
@@ -1953,64 +2272,75 @@ export class Grid {
       }
     };
 
-    if (this.shape === 'square' || this.shape === 'rectangle') {
-      const grid2D = this._slidingGrid2D;
-      const r = cell.row, c = cell.col;
-      const cols = this.cols;
-      const myDir = this.getSlidingLaneDir(cell);
+    if (this.meshType === 'square') {
+      const seg = this._cellSlideSeg.get(cell);
+      if (!seg) return result;
+      const isVert = (this.slideAxis === 'vert');
+      const { fwdDir, bwdDir, seamDir } = seg;
+      const oppSeamDir = isVert ? 'left' : 'up';
+      const posOf = (c) => (isVert ? c.row : c.col);
+      const len = seg.cells.length;
+      const idx = seg.cells.indexOf(cell);
 
-      // Intra-row horizontal movement (walls ride WITH row `r`)
-      if (c < cols - 1) {
-        if (cell.walls.get('right') === false) pushUnique(grid2D[r][c + 1], 'right');
-      } else if (!this.slidingWrapWalls.get(r)) {
-        pushUnique(grid2D[r][0], 'right');
+      // Intra-segment movement (with seamless cylindrical wrap!)
+      if (idx < len - 1) {
+        if (cell.walls.get(fwdDir) === false) pushUnique(seg.cells[idx + 1], fwdDir);
+      } else if (len > 1 && !seg.wrapWall) {
+        pushUnique(seg.cells[0], fwdDir);
       }
-      if (c > 0) {
-        if (cell.walls.get('left') === false) pushUnique(grid2D[r][c - 1], 'left');
-      } else if (!this.slidingWrapWalls.get(r)) {
-        pushUnique(grid2D[r][cols - 1], 'left');
+      if (idx > 0) {
+        if (seg.cells[idx - 1].walls.get(fwdDir) === false) pushUnique(seg.cells[idx - 1], bwdDir);
+      } else if (len > 1 && !seg.wrapWall) {
+        pushUnique(seg.cells[len - 1], bwdDir);
       }
 
-      // Cross-lane DOWN (row r -> row r+1): check MY sliding floor doorway & align with row r+1!
-      if (r < this.rows - 1 && cell.walls.get('down') === false) {
-        const belowDir = (r + 1) % 2 === 0 ? 1 : -1;
-        const cBelowFloat = c + (myDir - belowDir) * p;
-        const cBelow = ((Math.round(cBelowFloat) % cols) + cols) % cols;
-        const frac = Math.abs(cBelowFloat - Math.round(cBelowFloat));
-        if (frac <= 0.44) {
-          pushUnique(grid2D[r + 1][cBelow], 'down');
+      const wrappedPos = (c, s) => {
+        const raw = posOf(c) + s.dir * p;
+        const slen = s.cells.length;
+        if (slen <= 1) return raw;
+        const minP = s.minPos - 0.5;
+        return minP + ((((raw - minP) % slen) + slen) % slen);
+      };
+      const myPos = wrappedPos(cell, seg);
+
+      // Cross-lane forward (`down` for horiz, `right` for vert): owned by `cell`'s `seamDir`!
+      const nextLaneSegs = this._slidingLaneMap.get(seg.laneIdx + 1) || [];
+      if (cell.walls.get(seamDir) === false) {
+        for (const nSeg of nextLaneSegs) {
+          for (const nc of nSeg.cells) {
+            if (Math.abs(wrappedPos(nc, nSeg) - myPos) <= 0.48) {
+              pushUnique(nc, seamDir);
+            }
+          }
         }
       }
 
-      // Cross-lane UP (row r -> row r-1): find overhead cell in row r-1 aligned right now & check ITS floor doorway!
-      if (r > 0) {
-        const aboveDir = (r - 1) % 2 === 0 ? 1 : -1;
-        const cAboveFloat = c + (myDir - aboveDir) * p;
-        const cAbove = ((Math.round(cAboveFloat) % cols) + cols) % cols;
-        const frac = Math.abs(cAboveFloat - Math.round(cAboveFloat));
-        const aboveCell = grid2D[r - 1][cAbove];
-        if (frac <= 0.44 && aboveCell && aboveCell.walls.get('down') === false) {
-          pushUnique(aboveCell, 'up');
+      // Cross-lane backward (`up` for horiz, `left` for vert): owned by prev lane's `seamDir`!
+      const prevLaneSegs = this._slidingLaneMap.get(seg.laneIdx - 1) || [];
+      for (const pSeg of prevLaneSegs) {
+        for (const pc of pSeg.cells) {
+          if (pc.walls.get(seamDir) === false && Math.abs(wrappedPos(pc, pSeg) - myPos) <= 0.48) {
+            pushUnique(pc, oppSeamDir);
+          }
         }
       }
       return result;
     }
 
-    if (this.shape === 'circle' || this.shape === 'star') {
+    if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
       const ringsMap = this._slidingRings;
+      if (!ringsMap) return result;
       const r = cell.row;
       if (r === 0) {
-        // Center hub: any Ring 1 sector whose 'in' doorway is currently open
         const ring1 = ringsMap.get(1) || [];
         for (let s = 0; s < ring1.length; s++) {
-          if (ring1[s].walls.get('in') === false) {
+          if (ring1[s] && ring1[s].walls.get('in') === false) {
             pushUnique(ring1[s], `out_${s}`);
           }
         }
         return result;
       }
 
-      // Intra-ring CW / CCW movement (spokes rotate WITH ring `r`)
       if (cell.walls.get('cw') === false) pushUnique(cell.neighbors.get('cw'), 'cw');
       if (cell.walls.get('ccw') === false) pushUnique(cell.neighbors.get('ccw'), 'ccw');
 
@@ -2018,7 +2348,6 @@ export class Grid {
       const myDir = this.getSlidingLaneDir(cell);
       const myTurn = (((cell.col + 0.5 + myDir * p) / nS) % 1 + 1) % 1;
 
-      // Cross-ring INWARD (r -> r-1): check MY 'in' doorway & align to Ring r-1's current angle!
       if (cell.walls.get('in') === false) {
         if (r === 1) {
           const ring0 = ringsMap.get(0);
@@ -2028,22 +2357,21 @@ export class Grid {
           const innerRing = ringsMap.get(r - 1);
           if (innerRing && innerRing.length > 0) {
             const nIn = innerRing.length;
-            const inDir = ((r - 1) % 2 === 1) ? 1 : -1;
+            const inDir = this.getSlidingLaneDir(innerRing[0]);
             const sIn = ((Math.floor(myTurn * nIn - inDir * p) % nIn) + nIn) % nIn;
             pushUnique(innerRing[sIn], 'in');
           }
         }
       }
 
-      // Cross-ring OUTWARD (r -> r+1): find Ring r+1 sectors aligned with myTurn whose 'in' doorway is open!
       const outerRing = ringsMap.get(r + 1);
       if (outerRing && outerRing.length > 0) {
         const nOut = outerRing.length;
-        const outDir = ((r + 1) % 2 === 1) ? 1 : -1;
+        const outDir = this.getSlidingLaneDir(outerRing[0]);
         const halfSpan = 0.52 / nS;
         for (let s = 0; s < nOut; s++) {
           const oc = outerRing[s];
-          if (oc.walls.get('in') !== false) continue;
+          if (!oc || oc.walls.get('in') !== false) continue;
           const outTurn = (((s + 0.5 + outDir * p) / nOut) % 1 + 1) % 1;
           let diff = Math.abs(outTurn - myTurn);
           if (diff > 0.5) diff = 1 - diff;
@@ -2055,45 +2383,59 @@ export class Grid {
       return result;
     }
 
-    // Hexagon & Triangle: intra-row uses left/right, cross-row checks aligned neighbor visually
-    if (this.shape === 'hexagon') {
-      const rowsMap = this._slidingHexRows;
-      const rowArr = rowsMap.get(cell.r) || [];
-      const idx = rowArr.indexOf(cell);
-      const len = rowArr.length;
-      if (idx < len - 1 && cell.walls.get('right') === false) pushUnique(rowArr[idx + 1], 'right');
-      else if (idx === len - 1 && len > 1 && !this.slidingWrapWalls.get(cell.r)) pushUnique(rowArr[0], 'right');
-      if (idx > 0 && cell.walls.get('left') === false) pushUnique(rowArr[idx - 1], 'left');
-      else if (idx === 0 && len > 1 && !this.slidingWrapWalls.get(cell.r)) pushUnique(rowArr[len - 1], 'left');
+    if (this.meshType === 'hexagon') {
+      const seg = this._cellSlideSeg.get(cell);
+      if (!seg) return result;
+      const spec = seg.spec;
+      const len = seg.cells.length;
+      const idx = seg.cells.indexOf(cell);
 
-      const myDir = this.getSlidingLaneDir(cell);
-      const myX = (cell.q + cell.r * 0.5) + myDir * p;
+      if (idx < len - 1 && cell.walls.get(spec.fwdDir) === false) pushUnique(seg.cells[idx + 1], spec.fwdDir);
+      else if (idx === len - 1 && len > 1 && !seg.wrapWall) pushUnique(seg.cells[0], spec.fwdDir);
+      if (idx > 0 && seg.cells[idx - 1].walls.get(spec.fwdDir) === false) pushUnique(seg.cells[idx - 1], spec.bwdDir);
+      else if (idx === 0 && len > 1 && !seg.wrapWall) pushUnique(seg.cells[len - 1], spec.bwdDir);
 
-      // Cross-row DOWN (r -> r+1)
-      const downRow = rowsMap.get(cell.r + 1);
-      if (downRow && (cell.walls.get('down-left') === false || cell.walls.get('down-right') === false)) {
-        const dDir = -myDir;
-        for (const dc of downRow) {
-          const dx = Math.abs(((dc.q + dc.r * 0.5) + dDir * p) - myX);
-          if (dx <= 0.72) {
-            const wantRight = ((dc.q + dc.r * 0.5) + dDir * p) >= myX;
-            if ((wantRight && cell.walls.get('down-right') === false) || (!wantRight && cell.walls.get('down-left') === false)) {
-              pushUnique(dc, wantRight ? 'down-right' : 'down-left');
+      // Compute exact 2D sliding hex position projected along the slide unit vector (ux, uy)
+      const projAlong = (c, s) => {
+        const bx = c.q + c.r * 0.5;
+        const by = c.r * 0.8660254;
+        const baseProj = bx * spec.ux + by * spec.uy;
+        const slen = s.cells.length;
+        if (slen <= 1) return baseProj;
+        const b0 = (s.cells[0].q + s.cells[0].r * 0.5) * spec.ux + (s.cells[0].r * 0.8660254) * spec.uy;
+        const minP = b0 - 0.5;
+        const raw = baseProj + s.dir * p;
+        return minP + ((((raw - minP) % slen) + slen) % slen);
+      };
+
+      const myP = projAlong(cell, seg);
+
+      // Cross-lane forward (owned by `cell`'s `seamA` / `seamB`)
+      const nextSegs = this._slidingLaneMap.get(seg.laneIdx + spec.nextLaneDelta) || [];
+      if (cell.walls.get(spec.seamA) === false || cell.walls.get(spec.seamB) === false) {
+        for (const nSeg of nextSegs) {
+          for (const dc of nSeg.cells) {
+            const dP = projAlong(dc, nSeg) - myP;
+            if (Math.abs(dP) <= 0.72) {
+              const wantA = dP >= 0;
+              if ((wantA && cell.walls.get(spec.seamA) === false) || (!wantA && cell.walls.get(spec.seamB) === false)) {
+                pushUnique(dc, wantA ? spec.seamA : spec.seamB);
+              }
             }
           }
         }
       }
-      // Cross-row UP (r -> r-1)
-      const upRow = rowsMap.get(cell.r - 1);
-      if (upRow) {
-        const uDir = -myDir;
-        for (const uc of upRow) {
-          const ux = (uc.q + uc.r * 0.5) + uDir * p;
-          const dx = Math.abs(ux - myX);
-          if (dx <= 0.72) {
-            const fromRight = myX >= ux;
-            if ((fromRight && uc.walls.get('down-right') === false) || (!fromRight && uc.walls.get('down-left') === false)) {
-              pushUnique(uc, fromRight ? 'up-left' : 'up-right');
+
+      // Cross-lane backward (owned by previous lane's `seamA` / `seamB`)
+      const prevSegs = this._slidingLaneMap.get(seg.laneIdx - spec.nextLaneDelta) || [];
+      for (const pSeg of prevSegs) {
+        for (const uc of pSeg.cells) {
+          if (uc.walls.get(spec.seamA) !== false && uc.walls.get(spec.seamB) !== false) continue;
+          const dP = myP - projAlong(uc, pSeg);
+          if (Math.abs(dP) <= 0.72) {
+            const fromA = dP >= 0;
+            if ((fromA && uc.walls.get(spec.seamA) === false) || (!fromA && uc.walls.get(spec.seamB) === false)) {
+              pushUnique(uc, fromA ? spec.seamB : spec.seamA);
             }
           }
         }
@@ -2101,37 +2443,61 @@ export class Grid {
       return result;
     }
 
-    if (this.shape === 'triangle') {
-      const rowsMap = this._slidingTriRows;
-      const rowArr = rowsMap.get(cell.row) || [];
-      const len = rowArr.length;
-      if (cell.col < len - 1 && cell.walls.get('right') === false) pushUnique(rowArr[cell.col + 1], 'right');
-      else if (cell.col === len - 1 && len > 2 && !this.slidingWrapWalls.get(cell.row)) pushUnique(rowArr[0], 'right');
-      if (cell.col > 0 && cell.walls.get('left') === false) pushUnique(rowArr[cell.col - 1], 'left');
-      else if (cell.col === 0 && len > 2 && !this.slidingWrapWalls.get(cell.row)) pushUnique(rowArr[len - 1], 'left');
+    if (this.meshType === 'triangle') {
+      const seg = this._cellSlideSeg.get(cell);
+      if (!seg) return result;
+      const spec = seg.spec;
+      const idx = seg.cells.indexOf(cell);
+      const len = seg.cells.length;
+      const fwdD = cell.isUpright ? spec.uFwd : spec.iFwd;
+      const bwdD = cell.isUpright ? spec.uBwd : spec.iBwd;
 
-      const myDir = this.getSlidingLaneDir(cell);
-      const myX = (cell.col - cell.row) * 0.5 + myDir * p;
+      if (idx < len - 1 && cell.walls.get(fwdD) === false) pushUnique(seg.cells[idx + 1], fwdD);
+      else if (idx === len - 1 && len > 2 && !seg.wrapWall) pushUnique(seg.cells[0], fwdD);
+      if (idx > 0 && cell.walls.get(bwdD) === false) pushUnique(seg.cells[idx - 1], bwdD);
+      else if (idx === 0 && len > 2 && !seg.wrapWall) pushUnique(seg.cells[len - 1], bwdD);
 
-      if (cell.isUpright && cell.walls.get('down') === false) {
-        const downRow = rowsMap.get(cell.row + 1);
-        if (downRow) {
-          const dDir = ((cell.row + 1) % 2 === 0) ? 1 : -1;
-          for (const dc of downRow) {
-            if (dc.isUpright) continue;
-            const dx = Math.abs(((dc.col - dc.row) * 0.5 + dDir * p) - myX);
-            if (dx <= 0.55) pushUnique(dc, 'down');
+      const triPos = (c, s) => {
+        const bx = c.customTriCols ? (c.col - (c.customTriCols - 1) / 2) * 0.5 : (c.col - c.row) * 0.5;
+        const by = (c.row + 0.5) * 0.8660254;
+        const m = Math.max(1, s.uprights.length);
+        const ox = s.dir * p * spec.ux;
+        const oy = s.dir * p * spec.uy;
+        let px = bx + ox, py = by + oy;
+        if (s.dir !== 0 && m > 1) {
+          const u0 = s.uprights[0];
+          const b0x = u0.customTriCols ? (u0.col - (u0.customTriCols - 1) / 2) * 0.5 : (u0.col - u0.row) * 0.5;
+          const b0y = (u0.row + 0.5) * 0.8660254;
+          const relProj = (px - b0x) * spec.ux + (py - b0y) * spec.uy;
+          const wrapped = (((relProj + 0.5) % m) + m) % m - 0.5;
+          const diff = wrapped - relProj;
+          px += diff * spec.ux;
+          py += diff * spec.uy;
+        }
+        return { x: px, y: py };
+      };
+
+      const myPt = triPos(cell, seg);
+
+      if (cell.isUpright && cell.walls.get(spec.seamDir) === false) {
+        for (const oSeg of this._slidingSegments) {
+          if (oSeg === seg) continue;
+          for (const inv of oSeg.inverteds) {
+            const pt = triPos(inv, oSeg);
+            if (Math.hypot(pt.x - myPt.x, pt.y - myPt.y) <= 0.72) {
+              pushUnique(inv, spec.seamDir);
+            }
           }
         }
-      }
-      if (!cell.isUpright && cell.row > 0) {
-        const upRow = rowsMap.get(cell.row - 1);
-        if (upRow) {
-          const uDir = (cell.row - 1 === 0) ? 0 : (((cell.row - 1) % 2 === 0) ? 1 : -1);
-          for (const uc of upRow) {
-            if (!uc.isUpright || uc.walls.get('down') !== false) continue;
-            const dx = Math.abs(((uc.col - uc.row) * 0.5 + uDir * p) - myX);
-            if (dx <= 0.55) pushUnique(uc, 'up');
+      } else if (!cell.isUpright) {
+        for (const oSeg of this._slidingSegments) {
+          if (oSeg === seg) continue;
+          for (const up of oSeg.uprights) {
+            if (up.walls.get(spec.seamDir) !== false) continue;
+            const pt = triPos(up, oSeg);
+            if (Math.hypot(pt.x - myPt.x, pt.y - myPt.y) <= 0.72) {
+              pushUnique(up, spec.seamInvDir);
+            }
           }
         }
       }
@@ -2145,9 +2511,8 @@ export class Grid {
   }
 
   // Advances EVERY sliding lane/ring by 1 seamless cylindrical step when slideProgress wraps 1 -> 0.
-  // ZERO walls created or destroyed — pure physical translation of all walls, player, start, and goal!
   stepSlidingLanes(playerCell = null, pathHistory = []) {
-    if (!this.cells || this.cells.length < 4) {
+    if (!this.cells || this.cells.length < 4 || this.hasWeave) {
       return { nextPlayerCell: playerCell, shiftedPathHistory: pathHistory };
     }
     if (!this.slidingInitialized) this.initSlidingLanes();
@@ -2157,66 +2522,57 @@ export class Grid {
 
     const shiftCellAlongLane = (c) => {
       if (!c) return c;
-      const dir = this.getSlidingLaneDir(c);
-      if (dir === 0) return c;
-
-      if (this.shape === 'square' || this.shape === 'rectangle') {
-        const nextCol = ((c.col + dir) % this.cols + this.cols) % this.cols;
-        return this._slidingGrid2D[c.row][nextCol];
-      }
-      if (this.shape === 'circle' || this.shape === 'star') {
-        const ringArr = this._slidingRings.get(c.row);
-        if (!ringArr) return c;
+      if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+        const dir = this.getSlidingLaneDir(c);
+        if (dir === 0) return c;
+        const ringArr = this._slidingRings ? this._slidingRings.get(c.row) : null;
+        if (!ringArr || ringArr.length === 0) return c;
         const nS = ringArr.length;
         return ringArr[((c.col + dir) % nS + nS) % nS];
       }
-      if (this.shape === 'hexagon') {
-        const rowArr = this._slidingHexRows.get(c.r);
-        if (!rowArr || rowArr.length <= 1) return c;
-        const idx = rowArr.indexOf(c);
-        return rowArr[((idx + dir) % rowArr.length + rowArr.length) % rowArr.length];
+      const seg = this._cellSlideSeg ? this._cellSlideSeg.get(c) : null;
+      if (!seg || seg.dir === 0) return c;
+      if (this.meshType === 'triangle') {
+        const list = c.isUpright ? seg.uprights : seg.inverteds;
+        if (!list || list.length <= 1) return c;
+        const idx = list.indexOf(c);
+        if (idx === -1) return c;
+        return list[((idx + seg.dir) % list.length + list.length) % list.length];
       }
-      if (this.shape === 'triangle') {
-        const rowArr = this._slidingTriRows.get(c.row);
-        if (!rowArr || rowArr.length <= 2) return c;
-        const step = dir * 2;
-        const nextCol = ((c.col + step) % rowArr.length + rowArr.length) % rowArr.length;
-        return rowArr[nextCol];
-      }
-      return c;
+      const len = seg.cells.length;
+      if (len <= 1) return c;
+      const idx = seg.cells.indexOf(c);
+      if (idx === -1) return c;
+      return seg.cells[((idx + seg.dir) % len + len) % len];
     };
 
-    if (this.shape === 'square' || this.shape === 'rectangle') {
-      const grid2D = this._slidingGrid2D;
-      const cols = this.cols;
-      for (let r = 0; r < this.rows; r++) {
-        const dir = (r % 2 === 0) ? 1 : -1;
-        const oldWrap = this.slidingWrapWalls.get(r);
-        const oldRight = new Array(cols);
-        const oldDown = new Array(cols);
-        for (let c = 0; c < cols; c++) {
-          oldRight[c] = (c < cols - 1) ? (oldWalls.get(grid2D[r][c]).get('right') !== false) : oldWrap;
-          oldDown[c] = oldWalls.get(grid2D[r][c]).get('down') !== false;
-        }
-        // Cylindrical shift by `dir` (+1 right, -1 left)
-        for (let c = 0; c < cols; c++) {
-          const src = ((c - dir) % cols + cols) % cols;
-          if (c < cols - 1) {
-            this.setWallSymmetric(grid2D[r][c], 'right', oldRight[src]);
+    if (this.meshType === 'square') {
+      for (const seg of this._slidingSegments) {
+        const len = seg.cells.length;
+        if (len <= 1 || seg.dir === 0) continue;
+        const { fwdDir, bwdDir, seamDir, dir } = seg;
+        const oldFwd = seg.cells.map((c, i) => (i < len - 1 ? (oldWalls.get(c).get(fwdDir) !== false) : seg.wrapWall));
+        const oldSeam = seg.cells.map(c => oldWalls.get(c).get(seamDir) !== false);
+
+        for (let i = 0; i < len; i++) {
+          const src = ((i - dir) % len + len) % len;
+          if (i < len - 1) {
+            seg.cells[i].walls.set(fwdDir, oldFwd[src]);
+            seg.cells[i + 1].walls.set(bwdDir, oldFwd[src]);
           } else {
-            this.slidingWrapWalls.set(r, oldRight[src]);
+            seg.wrapWall = oldFwd[src];
+            this.slidingWrapWalls.set(seg.id, seg.wrapWall);
           }
-          if (r < this.rows - 1) {
-            this.setWallSymmetric(grid2D[r][c], 'down', oldDown[src]);
-          }
+          seg.cells[i].walls.set(seamDir, oldSeam[src]);
         }
       }
-    } else if (this.shape === 'circle' || this.shape === 'star') {
+    } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
       for (let r = 1; r < (this.rings || 4); r++) {
-        const ringArr = this._slidingRings.get(r);
-        if (!ringArr) continue;
+        const ringArr = this._slidingRings ? this._slidingRings.get(r) : null;
+        if (!ringArr || ringArr.length === 0) continue;
+        const dir = this.getSlidingLaneDir(ringArr[0]);
+        if (dir === 0) continue;
         const nS = ringArr.length;
-        const dir = (r % 2 === 1) ? 1 : -1;
         for (let s = 0; s < nS; s++) {
           const src = ((s - dir) % nS + nS) % nS;
           const srcW = oldWalls.get(ringArr[src]);
@@ -2225,38 +2581,48 @@ export class Grid {
         }
       }
     } else if (this.meshType === 'hexagon') {
-      for (const [r, rowArr] of this._slidingHexRows.entries()) {
-        const len = rowArr.length;
-        if (len <= 1) continue;
-        const dir = ((r + (this.hexRadius || 2)) % 2 === 0) ? 1 : -1;
-        const oldWrap = this.slidingWrapWalls.get(r);
-        const oldR = rowArr.map((c, i) => (i < len - 1 ? (oldWalls.get(c).get('right') !== false) : oldWrap));
-        const oldDL = rowArr.map(c => oldWalls.get(c).get('down-left') !== false);
-        const oldDR = rowArr.map(c => oldWalls.get(c).get('down-right') !== false);
+      for (const seg of this._slidingSegments) {
+        const len = seg.cells.length;
+        if (len <= 1 || seg.dir === 0) continue;
+        const { spec, dir } = seg;
+        const oldFwd = seg.cells.map((c, i) => (i < len - 1 ? (oldWalls.get(c).get(spec.fwdDir) !== false) : seg.wrapWall));
+        const oldA = seg.cells.map(c => oldWalls.get(c).get(spec.seamA) !== false);
+        const oldB = seg.cells.map(c => oldWalls.get(c).get(spec.seamB) !== false);
+
         for (let i = 0; i < len; i++) {
           const src = ((i - dir) % len + len) % len;
-          if (i < len - 1) this.setWallSymmetric(rowArr[i], 'right', oldR[src]);
-          else this.slidingWrapWalls.set(r, oldR[src]);
-          if (rowArr[i].neighbors.has('down-left')) this.setWallSymmetric(rowArr[i], 'down-left', oldDL[src]);
-          if (rowArr[i].neighbors.has('down-right')) this.setWallSymmetric(rowArr[i], 'down-right', oldDR[src]);
+          if (i < len - 1) {
+            seg.cells[i].walls.set(spec.fwdDir, oldFwd[src]);
+            seg.cells[i + 1].walls.set(spec.bwdDir, oldFwd[src]);
+          } else {
+            seg.wrapWall = oldFwd[src];
+            this.slidingWrapWalls.set(seg.id, seg.wrapWall);
+          }
+          if (seg.hasNextLane) {
+            seg.cells[i].walls.set(spec.seamA, oldA[src]);
+            seg.cells[i].walls.set(spec.seamB, oldB[src]);
+          }
         }
       }
-    } else if (this.shape === 'triangle') {
-      for (const [r, rowArr] of this._slidingTriRows.entries()) {
-        const len = rowArr.length;
-        if (r === 0 || len <= 2) continue;
-        const dir = (r % 2 === 0) ? 1 : -1;
-        const step = dir * 2;
-        const oldWrap = this.slidingWrapWalls.get(r);
-        const oldR = rowArr.map((c, i) => (i < len - 1 ? (oldWalls.get(c).get('right') !== false) : oldWrap));
-        const oldD = rowArr.map(c => oldWalls.get(c).get('down') !== false);
-        for (let i = 0; i < len; i++) {
-          const src = ((i - step) % len + len) % len;
-          if (i < len - 1) this.setWallSymmetric(rowArr[i], 'right', oldR[src]);
-          else this.slidingWrapWalls.set(r, oldR[src]);
-          if (rowArr[i].isUpright && rowArr[i].neighbors.has('down')) {
-            this.setWallSymmetric(rowArr[i], 'down', oldD[src]);
-          }
+    } else if (this.meshType === 'triangle') {
+      for (const seg of this._slidingSegments) {
+        if (seg.dir === 0 || seg.uprights.length <= 1) continue;
+        const { spec, dir, uprights } = seg;
+        const m = uprights.length;
+        const oldUFwd = uprights.map(u => oldWalls.get(u).get(spec.uFwd) !== false);
+        const oldUBwd = uprights.map(u => oldWalls.get(u).get(spec.uBwd) !== false);
+        const oldSeam = uprights.map(u => oldWalls.get(u).get(spec.seamDir) !== false);
+
+        for (let i = 0; i < m; i++) {
+          const src = ((i - dir) % m + m) % m;
+          const u = uprights[i];
+          const fNb = u.neighbors.get(spec.uFwd);
+          const bNb = u.neighbors.get(spec.uBwd);
+          u.walls.set(spec.uFwd, oldUFwd[src]);
+          if (fNb && this._cellSlideSeg.get(fNb) === seg) fNb.walls.set(spec.iBwd, oldUFwd[src]);
+          u.walls.set(spec.uBwd, oldUBwd[src]);
+          if (bNb && this._cellSlideSeg.get(bNb) === seg) bNb.walls.set(spec.iFwd, oldUBwd[src]);
+          u.walls.set(spec.seamDir, oldSeam[src]);
         }
       }
     }
@@ -2266,16 +2632,16 @@ export class Grid {
     if (this.startCell) this.startCell = shiftCellAlongLane(this.startCell);
     if (this.endCell) this.endCell = shiftCellAlongLane(this.endCell);
 
-    // Keep only the current-lane contiguous tail of pathHistory so trails never stretch across sheared rows
     const shiftedPathHistory = [];
     if (pathHistory && pathHistory.length > 0) {
       const shiftedAll = pathHistory.map(c => shiftCellAlongLane(c));
-      // Walk backward from player, keeping cells that remain adjacent (within same row without wrap jump)
       shiftedPathHistory.unshift(nextPlayerCell);
       for (let i = shiftedAll.length - 2; i >= 0; i--) {
         const a = shiftedAll[i];
         const b = shiftedPathHistory[0];
-        if (a && b && a !== b && a.row === b.row && a.neighbors && [...a.neighbors.values()].includes(b)) {
+        const sameSeg = this._cellSlideSeg && this._cellSlideSeg.get(a) === this._cellSlideSeg.get(b);
+        const samePolarRing = (this.meshType === 'polar_circle' || this.meshType === 'polar_star') && a && b && a.row === b.row;
+        if (a && b && a !== b && (sameSeg || samePolarRing) && a.neighbors && [...a.neighbors.values()].includes(b)) {
           shiftedPathHistory.unshift(a);
         } else {
           break;
@@ -4417,7 +4783,65 @@ export class Grid {
 
     const chal = Math.min(100, Math.max(0, typeof challenge === 'number' ? challenge : 50));
     const x = chal / 100;
-    const smartProb = 0.25 + 0.72 * Math.pow(x, 0.85);
+    const smartProb = 0.30 + 0.68 * Math.pow(x, 0.78);
+    // Lookahead depth for Voronoi safe-territory & loop-escape planning scales with Challenge
+    const lookDepth = chal >= 75 ? 11 : (chal >= 40 ? 7 : 3);
+
+    const getOr = (map, k, fb) => {
+      if (!map) return fb;
+      const v = map.get(k);
+      return v !== undefined ? v : fb;
+    };
+
+    // Evaluates true Voronoi escape territory reachable from `startNode` BEFORE the player (or snake)
+    // can intercept it! Refuses deep dead-end traps and actively navigates toward open loops & junctions!
+    const evaluateSafeTerritory = (startNode) => {
+      const mDist = new Map([[startNode, 1]]);
+      const parent = new Map([[startNode, currGoal]]);
+      const q = [startNode];
+      let safeCount = 0;
+      let safeJunctions = 0;
+      let safeCycles = 0;
+      let maxSafeThreatDist = 0;
+      const maxNodes = 48;
+
+      for (let i = 0; i < q.length && safeCount < maxNodes; i++) {
+        const cur = q[i];
+        const md = mDist.get(cur);
+        const pd = getOr(distFromPlayer, cur, 99);
+        const sd = distFromSnake ? getOr(distFromSnake, cur, 99) : 99;
+        const minThreat = Math.min(pd, sd);
+
+        // Only cells the mouse reaches BEFORE the hunter can cut them off count as safe territory
+        if (md > minThreat) continue;
+        safeCount++;
+        if (minThreat > maxSafeThreatDist && minThreat < 99) maxSafeThreatDist = minThreat;
+
+        let deg = 0;
+        for (const [dir, n2] of cur.neighbors.entries()) {
+          if (!n2 || cur.walls.get(dir) !== false) continue;
+          if (n2 === playerCell || n2 === snakeCell) continue;
+          deg++;
+          if (n2 === currGoal) continue;
+          if (mDist.has(n2)) {
+            if (n2 !== parent.get(cur)) safeCycles++;
+            continue;
+          }
+          if (md < lookDepth) {
+            const nextPd = getOr(distFromPlayer, n2, 99);
+            const nextSd = distFromSnake ? getOr(distFromSnake, n2, 99) : 99;
+            if (md + 1 <= Math.min(nextPd, nextSd)) {
+              mDist.set(n2, md + 1);
+              parent.set(n2, cur);
+              q.push(n2);
+            }
+          }
+        }
+        if (deg >= 3) safeJunctions++;
+      }
+
+      return { safeCount, safeJunctions, safeCycles, maxSafeThreatDist };
+    };
 
     let chosen;
     if (Math.random() > smartProb) {
@@ -4425,47 +4849,47 @@ export class Grid {
       const pool = nonBack.length > 0 ? nonBack : openNeighbors;
       chosen = pool[Math.floor(Math.random() * pool.length)];
     } else {
-      const getOr = (map, k, fb) => {
-        if (!map) return fb;
-        const v = map.get(k);
-        return v !== undefined ? v : fb;
-      };
       const currDist = getOr(distFromPlayer, currGoal, 0);
       const currSnakeDist = getOr(distFromSnake, currGoal, 99);
       const currSnakeGrid = getOr(gridDistFromSnake, currGoal, 99);
+
       const scored = openNeighbors.map(nb => {
         const d = getOr(distFromPlayer, nb, 0);
         const ds = getOr(distFromSnake, nb, 99);
         const dg = getOr(gridDistFromSnake, nb, 99);
 
         let openDeg = 0;
-        let twoStepReach = 0;
         for (let [dir, n2] of nb.neighbors.entries()) {
           if (n2 && nb.walls.get(dir) === false && n2 !== playerCell && n2 !== snakeCell) {
             openDeg++;
-            if (n2 !== currGoal) {
-              for (let [d2, n3] of n2.neighbors.entries()) {
-                if (n3 && n2.walls.get(d2) === false && n3 !== nb && n3 !== playerCell && n3 !== snakeCell) {
-                  twoStepReach++;
-                }
-              }
-            }
           }
         }
 
+        const terr = evaluateSafeTerritory(nb);
         const isBack = (nb === prevGoalCell) ? 1 : 0;
-        const deadEndPenalty = (openDeg <= 1 && chal >= 45) ? (4 + 8 * x) : 0;
-        const distGain = (d - currDist) * (3.5 + 3.0 * x);
-        const snakeAvoid = (distFromSnake ? ((ds - currSnakeDist) * 2.8 + Math.min(ds, 6) * 0.6) : 0)
-          + (gridDistFromSnake ? ((dg - currSnakeGrid) * 3.4 + Math.min(dg, 5) * 0.8) : 0);
-        const mobilityBonus = (openDeg * 1.4 + Math.min(twoStepReach, 4) * 0.9) * x;
-        const backtrackPenalty = isBack * (1.8 + 1.5 * x);
-        const jitter = (Math.random() - 0.5) * (1.5 - 1.1 * x);
 
-        return {
-          nb,
-          score: d * 0.8 + distGain + snakeAvoid + mobilityBonus - deadEndPenalty - backtrackPenalty + jitter
-        };
+        // Heavily penalize stepping into a dead-end pocket (even a long hallway with no loop/exit!)
+        const isPocketTrap = (terr.safeCycles === 0 && terr.safeJunctions === 0 && terr.safeCount <= 5);
+        const trapPenalty = (openDeg <= 1 ? (10 + 18 * x) : 0) + (isPocketTrap ? (6 + 14 * x) : 0);
+
+        // Reward large Voronoi safe territory, escape cycles (loops!), and multi-way junctions!
+        const territoryScore =
+          Math.log2(1 + terr.safeCount) * (3.2 + 4.8 * x) +
+          Math.min(terr.safeJunctions, 6) * (1.5 + 2.2 * x) +
+          Math.min(terr.safeCycles, 4) * (2.6 + 3.6 * x) +
+          Math.min(terr.maxSafeThreatDist, 14) * (0.45 + 0.55 * x);
+
+        // Immediate distance gain matters, but won't override fleeing into a dead-end trap!
+        // Also strongly avoid stepping right next to the player (d === 1) unless forced.
+        const dangerPenalty = (d <= 1 ? (14 + 10 * x) : (d === 2 ? 3.5 : 0)) + (ds <= 1 ? 16 : 0);
+        const distGain = (d - currDist) * (2.4 + 1.8 * x);
+        const snakeAvoid = (distFromSnake ? ((ds - currSnakeDist) * 2.8 + Math.min(ds, 6) * 0.7) : 0)
+          + (gridDistFromSnake ? ((dg - currSnakeGrid) * 3.4 + Math.min(dg, 5) * 0.8) : 0);
+        const backtrackPenalty = isBack * (1.6 + 1.0 * x);
+        const jitter = (Math.random() - 0.5) * (1.4 - 1.15 * x);
+
+        const score = territoryScore + distGain + snakeAvoid - trapPenalty - dangerPenalty - backtrackPenalty + jitter;
+        return { nb, score };
       }).sort((a, b) => b.score - a.score);
 
       chosen = scored[0].nb;

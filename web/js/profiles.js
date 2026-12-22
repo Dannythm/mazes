@@ -1,4 +1,4 @@
-import { APIClient } from './api.js?v=2.0.0';
+import { APIClient } from './api.js?v=2.0.2';
 
 export class ProfileManager {
   constructor(onProfileChanged, onOpenMainMenu) {

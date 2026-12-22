@@ -1,13 +1,13 @@
-import { Grid } from './engine/grid.js?v=2.0.0';
-import { MazeGenerator } from './engine/generator.js?v=2.0.0';
-import { Renderer2D } from './engine/renderer2d.js?v=2.0.0';
-import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.0';
-import { InputHandler } from './input.js?v=2.0.0';
-import { sound } from './audio.js?v=2.0.0';
-import { ProfileManager } from './profiles.js?v=2.0.0';
-import { CustomMode } from './modes/customMode.js?v=2.0.0';
-import { StoryMode } from './modes/storyMode.js?v=2.0.0';
-import { APIClient } from './api.js?v=2.0.0';
+import { Grid } from './engine/grid.js?v=2.0.2';
+import { MazeGenerator } from './engine/generator.js?v=2.0.2';
+import { Renderer2D } from './engine/renderer2d.js?v=2.0.2';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=2.0.2';
+import { InputHandler } from './input.js?v=2.0.2';
+import { sound } from './audio.js?v=2.0.2';
+import { ProfileManager } from './profiles.js?v=2.0.2';
+import { CustomMode } from './modes/customMode.js?v=2.0.2';
+import { StoryMode } from './modes/storyMode.js?v=2.0.2';
+import { APIClient } from './api.js?v=2.0.2';
 
 class App {
   constructor() {
@@ -58,7 +58,7 @@ class App {
     this.itemsTotal = 0;
 
     this.storyConfig = { chapter: 1, level: 1, size: 6, itemCount: 1, seed: '1266974_ch1_lvl1' };
-    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slitherWalls: false, turnstiles: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initModes();
@@ -154,8 +154,8 @@ class App {
             // Turning Sliding off mid-game freezes the maze cleanly as a 100% connected static maze
             this.grid.ensureMazeConnected(this.playerCell, this.activeMazeHasLoops, this.fluidPhase);
           }
-        } else if (this.grid && cfg.visualOnly && !this.grid.slidingInitialized) {
-          this.grid.initSlidingLanes(cfg.challenge);
+        } else if (this.grid && !this.grid.hasWeave && cfg.visualOnly && !this.grid.slidingInitialized) {
+          this.grid.initSlidingLanes(cfg.challenge, cfg.slideAxis);
         }
         if (this.mode === 'custom') {
           if (cfg.visualOnly) {
@@ -307,7 +307,8 @@ class App {
         shifting: Boolean(this.customConfig.shifting),
         catMouse: Boolean(this.customConfig.catMouse),
         snake: Boolean(this.customConfig.snake),
-        sliding: Boolean(this.customConfig.sliding),
+        sliding: Boolean(this.customConfig.sliding) && !weave,
+        slideAxis: this.customConfig.slideAxis || null,
         slitherWalls: Boolean(this.customConfig.slitherWalls),
         turnstiles: Boolean(this.customConfig.turnstiles),
         rotating: Boolean(this.customConfig.rotating)
@@ -362,8 +363,8 @@ class App {
     this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
-    if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
-      this.grid.initSlidingLanes(this.customConfig.challenge);
+    if (this.mode === 'custom' && this.customConfig.sliding && this.grid && !this.grid.hasWeave) {
+      this.grid.initSlidingLanes(this.customConfig.challenge, this.customConfig.slideAxis);
     } else if (this.mode === 'custom' && this.customConfig.turnstiles && this.grid && (!this.grid.turnstiles || this.grid.turnstiles.length === 0)) {
       this.grid.initTurnstiles(this.customConfig.challenge);
     }
@@ -417,8 +418,8 @@ class App {
     this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
-    if (this.mode === 'custom' && this.customConfig.sliding && this.grid) {
-      this.grid.initSlidingLanes(this.customConfig.challenge);
+    if (this.mode === 'custom' && this.customConfig.sliding && this.grid && !this.grid.hasWeave) {
+      this.grid.initSlidingLanes(this.customConfig.challenge, this.customConfig.slideAxis);
     } else if (this.mode === 'custom' && this.customConfig.turnstiles && this.grid) {
       if (this.grid.turnstiles && this.grid.turnstiles.length > 0) {
         this.grid.resetTurnstiles();
@@ -524,14 +525,14 @@ class App {
     if (this.customConfig.catMouse) {
       let mouseMs = Math.round(1400 - 1020 * Math.pow(x, 1.1)); // 1.4s (0%) -> 0.85s (50%) -> 0.38s (100%)
       if (this.activeMazeHasLoops) {
-        mouseMs = Math.round(mouseMs * 1.22);
+        mouseMs = Math.round(mouseMs * (chal >= 75 ? 1.08 : 1.15));
       }
       this.catMouseTickCount = 0;
 
       this.catMouseInterval = setInterval(() => {
         if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) return;
         this.catMouseTickCount++;
-        if (this.activeMazeHasLoops && this.catMouseTickCount % 5 === 0) return;
+        if (this.activeMazeHasLoops && chal < 75 && this.catMouseTickCount % 7 === 0) return;
 
         const oldPos = this.visualGoalPos || this.renderer.getCellScreenPos(this.grid.endCell, this.grid);
         const activeSnakeThreat = (this.customConfig.snake && chal > 50) ? this.snakeOriginCell : null;
@@ -624,8 +625,8 @@ class App {
     }
 
     // 3. Initialize Sliding Lanes or Living Wall-Snakes if enabled
-    if (this.customConfig.sliding && !this.grid.slidingInitialized) {
-      this.grid.initSlidingLanes(chal);
+    if (this.customConfig.sliding && !this.grid.hasWeave && !this.grid.slidingInitialized) {
+      this.grid.initSlidingLanes(chal, this.customConfig.slideAxis);
     }
     if (this.customConfig.slitherWalls) {
       if (!this.grid.wallSnakes || this.grid.wallSnakesDirty) {
@@ -650,7 +651,7 @@ class App {
   // Returns live open neighbors (uses dynamic cross-lane doorway alignment when Sliding is active!)
   getLiveOpenNeighbors(cell) {
     if (!cell || !this.grid) return [];
-    if (this.mode === 'custom' && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave) {
+    if (this.mode === 'custom' && this.customConfig.sliding && !this.grid.hasWeave) {
       return this.grid.getSlidingOpenNeighbors(cell, this.slideProgress);
     }
     const list = [];
@@ -1069,8 +1070,8 @@ class App {
       }
 
       // 0d. Physical Sliding Walls (Counter-flowing Lanes / Cryptex Rings — ZERO wall popping!)
-      if (liveDynamic && this.customConfig.sliding && !this.grid.isCustomMesh && !this.grid.hasWeave) {
-        if (!this.grid.slidingInitialized) this.grid.initSlidingLanes(chal);
+      if (liveDynamic && this.customConfig.sliding && !this.grid.hasWeave) {
+        if (!this.grid.slidingInitialized) this.grid.initSlidingLanes(chal, this.customConfig.slideAxis);
         const slidePeriodSec = 2.15 - 1.40 * Math.pow(chalNorm, 1.1); // 2.15s (0%) -> 1.45s (50%) -> 0.75s (100%)
         this.slideProgress += dt / Math.max(0.45, slidePeriodSec);
         if (this.slideProgress >= 1.0) {

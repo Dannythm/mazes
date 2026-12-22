@@ -1011,16 +1011,19 @@ export class Renderer2D {
       }
     }
 
-    if (this.slidingEnabled) {
-      // Counter-flowing sliding lane / Cryptex ring directional tracks
+    if (this.slidingEnabled && !grid.hasWeave) {
+      // Counter-flowing sliding lane / Cryptex ring directional tracks (aligned to active mesh & slideAxis!)
       ctx.lineWidth = 1.8;
-      if (grid.shape === 'circle' || grid.shape === 'star') {
+      const mType = grid.meshType || 'square';
+      if (mType === 'polar_circle' || mType === 'polar_star') {
         const cx = width / 2, cy = height / 2;
         const maxR = Math.min(width, height) / 2 - 36;
         const totalRings = grid.rings || 4;
         for (let r = 1; r < totalRings; r++) {
-          const dir = (r % 2 === 1) ? 1 : -1;
-          const rad = ((r + 0.5) / totalRings) * maxR * (grid.shape === 'star' ? 0.72 : 1.0);
+          const ringArr = grid._slidingRings ? grid._slidingRings.get(r) : null;
+          const dir = (ringArr && ringArr[0]) ? grid.getSlidingLaneDir(ringArr[0]) : ((r % 2 === 1) ? 1 : -1);
+          if (dir === 0) continue;
+          const rad = ((r + 0.5) / totalRings) * maxR * (mType === 'polar_star' ? 0.72 : 1.0);
           ctx.strokeStyle = `rgba(${dir > 0 ? baseRgb : altRgb}, 0.20)`;
           ctx.setLineDash([14, 18]);
           ctx.lineDashOffset = -this.fluidPhase * 42 * dir;
@@ -1029,47 +1032,72 @@ export class Renderer2D {
           ctx.stroke();
         }
         ctx.setLineDash([]);
-      } else if (grid.shape === 'square' || grid.shape === 'rectangle') {
+      } else if (mType === 'square') {
         const padding = 36;
         const cellSize = Math.min((width - padding * 2) / grid.cols, (height - padding * 2) / grid.rows);
         const offX = (width - cellSize * grid.cols) / 2;
         const offY = (height - cellSize * grid.rows) / 2;
         const boardW = cellSize * grid.cols;
-        for (let r = 0; r < grid.rows; r++) {
-          const dir = (r % 2 === 0) ? 1 : -1;
-          // Very subtle alternating conveyor lane tint
+        const boardH = cellSize * grid.rows;
+        const isVert = grid.slideAxis === 'vert';
+        const count = isVert ? grid.cols : grid.rows;
+        for (let i = 0; i < count; i++) {
+          const dir = (i % 2 === 0) ? 1 : -1;
           ctx.fillStyle = dir > 0
             ? `rgba(${baseRgb}, ${isSpace ? 0.045 : 0.06})`
             : `rgba(${altRgb}, ${isSpace ? 0.045 : 0.06})`;
-          ctx.fillRect(offX, offY + r * cellSize, boardW, cellSize);
+          if (isVert) {
+            ctx.fillRect(offX + i * cellSize, offY, cellSize, boardH);
+          } else {
+            ctx.fillRect(offX, offY + i * cellSize, boardW, cellSize);
+          }
 
-          const y = offY + (r + 0.5) * cellSize;
           ctx.strokeStyle = `rgba(${dir > 0 ? baseRgb : altRgb}, 0.16)`;
           ctx.setLineDash([14, 22]);
           ctx.lineDashOffset = -this.fluidPhase * 44 * dir;
           ctx.beginPath();
-          ctx.moveTo(offX, y);
-          ctx.lineTo(offX + boardW, y);
+          if (isVert) {
+            const x = offX + (i + 0.5) * cellSize;
+            ctx.moveTo(x, offY);
+            ctx.lineTo(x, offY + boardH);
+          } else {
+            const y = offY + (i + 0.5) * cellSize;
+            ctx.moveTo(offX, y);
+            ctx.lineTo(offX + boardW, y);
+          }
           ctx.stroke();
         }
         ctx.setLineDash([]);
       } else {
-        const lanes = Math.min(20, Math.max(6, grid.rows || 8));
-        const pad = 32;
-        const bh = Math.max(10, height - pad * 2);
-        const laneH = bh / lanes;
-        for (let i = 0; i < lanes; i++) {
-          const dir = (i % 2 === 0) ? 1 : -1;
-          const y = pad + (i + 0.5) * laneH;
-          ctx.strokeStyle = `rgba(${dir > 0 ? baseRgb : altRgb}, 0.16)`;
+        let ang = 0;
+        let flip = 1;
+        if (mType === 'hexagon' && typeof grid.getHexSlideSpec === 'function') {
+          const hs = grid.getHexSlideSpec(grid.slideAxis);
+          ang = Math.atan2(hs.uy, hs.ux);
+          flip = hs.flip;
+        } else if (mType === 'triangle' && typeof grid.getTriSlideSpec === 'function') {
+          const ts = grid.getTriSlideSpec(grid.slideAxis);
+          ang = Math.atan2(ts.uy, ts.ux);
+        }
+        const diag = Math.hypot(width, height);
+        const lanes = Math.min(20, Math.max(6, grid.rows || (grid.hexRadius ? grid.hexRadius * 2 + 1 : 8)));
+        const laneH = (Math.min(width, height) - 64) / lanes;
+        ctx.save();
+        ctx.translate(width / 2, height / 2);
+        ctx.rotate(ang);
+        for (let i = -lanes; i <= lanes; i++) {
+          const dir = ((Math.abs(i) % 2 === 0) ? 1 : -1) * flip;
+          const y = i * laneH;
+          ctx.strokeStyle = `rgba(${dir > 0 ? baseRgb : altRgb}, 0.15)`;
           ctx.setLineDash([14, 22]);
           ctx.lineDashOffset = -this.fluidPhase * 40 * dir;
           ctx.beginPath();
-          ctx.moveTo(pad, y);
-          ctx.lineTo(width - pad, y);
+          ctx.moveTo(-diag * 0.6, y);
+          ctx.lineTo(diag * 0.6, y);
           ctx.stroke();
         }
         ctx.setLineDash([]);
+        ctx.restore();
       }
     }
 
@@ -1522,19 +1550,31 @@ export class Renderer2D {
     const offsetY = (height - cellSize * grid.rows) / 2;
     const boardW = cellSize * grid.cols;
     const boardH = cellSize * grid.rows;
-    const isSliding = this.slidingEnabled && !grid.isCustomMesh && !grid.hasWeave;
+    const isSliding = this.slidingEnabled && !grid.hasWeave && Boolean(grid.slidingInitialized && grid._slidingSegments && grid._slidingSegments.length > 0);
+    const isVertSlide = isSliding && grid.slideAxis === 'vert';
     const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
     const isSpace = this.theme === 'space';
 
     const getCellSlidCenter = (c) => {
       let cx = offsetX + (c.col + 0.5) * cellSize;
-      const cy = offsetY + (c.row + 0.5) * cellSize;
+      let cy = offsetY + (c.row + 0.5) * cellSize;
       if (isSliding) {
-        const dir = grid.getSlidingLaneDir(c);
-        cx += dir * slideP * cellSize;
-        if (cx >= offsetX + boardW) cx -= boardW;
-        if (cx < offsetX) cx += boardW;
+        const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
+        if (seg && seg.dir !== 0 && seg.cells.length > 1) {
+          const span = seg.cells.length * cellSize;
+          if (isVertSlide) {
+            const minY = offsetY + seg.minPos * cellSize;
+            cy += seg.dir * slideP * cellSize;
+            while (cy >= minY + span) cy -= span;
+            while (cy < minY) cy += span;
+          } else {
+            const minX = offsetX + seg.minPos * cellSize;
+            cx += seg.dir * slideP * cellSize;
+            while (cx >= minX + span) cx -= span;
+            while (cx < minX) cx += span;
+          }
+        }
       }
       return { x: cx, y: cy };
     };
@@ -1547,10 +1587,17 @@ export class Renderer2D {
       this.ctx.strokeStyle = frameColor;
       if (isSliding) {
         this.ctx.beginPath();
-        this.ctx.moveTo(offsetX, offsetY);
-        this.ctx.lineTo(offsetX + boardW, offsetY);
-        this.ctx.moveTo(offsetX, offsetY + boardH);
-        this.ctx.lineTo(offsetX + boardW, offsetY + boardH);
+        if (isVertSlide) {
+          this.ctx.moveTo(offsetX, offsetY);
+          this.ctx.lineTo(offsetX, offsetY + boardH);
+          this.ctx.moveTo(offsetX + boardW, offsetY);
+          this.ctx.lineTo(offsetX + boardW, offsetY + boardH);
+        } else {
+          this.ctx.moveTo(offsetX, offsetY);
+          this.ctx.lineTo(offsetX + boardW, offsetY);
+          this.ctx.moveTo(offsetX, offsetY + boardH);
+          this.ctx.lineTo(offsetX + boardW, offsetY + boardH);
+        }
         this.ctx.stroke();
 
         this.ctx.save();
@@ -1558,10 +1605,17 @@ export class Renderer2D {
         this.ctx.strokeStyle = isSpace ? 'rgba(85, 239, 196, 0.55)' : 'rgba(155, 89, 182, 0.55)';
         this.ctx.lineWidth = Math.max(3, frameW * 0.55);
         this.ctx.beginPath();
-        this.ctx.moveTo(offsetX, offsetY);
-        this.ctx.lineTo(offsetX, offsetY + boardH);
-        this.ctx.moveTo(offsetX + boardW, offsetY);
-        this.ctx.lineTo(offsetX + boardW, offsetY + boardH);
+        if (isVertSlide) {
+          this.ctx.moveTo(offsetX, offsetY);
+          this.ctx.lineTo(offsetX + boardW, offsetY);
+          this.ctx.moveTo(offsetX, offsetY + boardH);
+          this.ctx.lineTo(offsetX + boardW, offsetY + boardH);
+        } else {
+          this.ctx.moveTo(offsetX, offsetY);
+          this.ctx.lineTo(offsetX, offsetY + boardH);
+          this.ctx.moveTo(offsetX + boardW, offsetY);
+          this.ctx.lineTo(offsetX + boardW, offsetY + boardH);
+        }
         this.ctx.stroke();
         this.ctx.restore();
       } else {
@@ -1653,7 +1707,14 @@ export class Renderer2D {
     this.ctx.save();
     if (isSliding) {
       this.ctx.beginPath();
-      this.ctx.rect(offsetX, offsetY, boardW, boardH);
+      if (grid.isCustomMesh) {
+        for (let i = 0; i < grid.cells.length; i++) {
+          const c = grid.cells[i];
+          this.ctx.rect(offsetX + c.col * cellSize, offsetY + c.row * cellSize, cellSize, cellSize);
+        }
+      } else {
+        this.ctx.rect(offsetX, offsetY, boardW, boardH);
+      }
       this.ctx.clip();
     }
 
@@ -1662,30 +1723,40 @@ export class Renderer2D {
     const wallColor = isSpace ? '#81ecec' : '#6c5ce7';
 
     if (isSliding) {
-      grid.cells.forEach(c => {
-        const dir = grid.getSlidingLaneDir(c);
-        const dx = dir * slideP * cellSize;
-        const wrapShift = -dir * boardW;
-        const y = offsetY + c.row * cellSize;
-        const baseX = offsetX + c.col * cellSize;
+      for (const seg of grid._slidingSegments) {
+        const len = seg.cells.length;
+        const span = len * cellSize;
+        const delta = seg.dir * slideP * cellSize;
+        const shifts = (seg.dir !== 0 && len > 1) ? [delta, delta - seg.dir * span] : [0];
 
-        const hasRightWall = (c.col < grid.cols - 1)
-          ? (c.walls.get('right') !== false)
-          : Boolean(grid.slidingWrapWalls && grid.slidingWrapWalls.get(c.row));
-        const hasDownWall = (c.row < grid.rows - 1) && (c.walls.get('down') !== false);
+        for (let idx = 0; idx < len; idx++) {
+          const c = seg.cells[idx];
+          const baseX = offsetX + c.col * cellSize;
+          const baseY = offsetY + c.row * cellSize;
+          const hasFwdWall = (idx < len - 1) ? (c.walls.get(seg.fwdDir) !== false) : Boolean(seg.wrapWall);
+          const hasSeamWall = (c.walls.get(seg.seamDir) !== false) && (grid.isCustomMesh || (isVertSlide ? c.col < grid.cols - 1 : c.row < grid.rows - 1));
 
-        const shifts = [dx, dx + wrapShift];
-        for (let k = 0; k < 2; k++) {
-          const sx = baseX + shifts[k];
-          if (sx + cellSize < offsetX - cellSize || sx > offsetX + boardW + cellSize) continue;
-          if (hasRightWall) {
-            this.traceWallSegment(this.ctx, sx + cellSize, y, sx + cellSize, y + cellSize, grid, width, height);
-          }
-          if (hasDownWall) {
-            this.traceWallSegment(this.ctx, sx, y + cellSize, sx + cellSize, y + cellSize, grid, width, height);
+          for (let k = 0; k < shifts.length; k++) {
+            const sx = isVertSlide ? baseX : (baseX + shifts[k]);
+            const sy = isVertSlide ? (baseY + shifts[k]) : baseY;
+            if (isVertSlide) {
+              if (hasFwdWall) {
+                this.traceWallSegment(this.ctx, sx, sy + cellSize, sx + cellSize, sy + cellSize, grid, width, height);
+              }
+              if (hasSeamWall) {
+                this.traceWallSegment(this.ctx, sx + cellSize, sy, sx + cellSize, sy + cellSize, grid, width, height);
+              }
+            } else {
+              if (hasFwdWall) {
+                this.traceWallSegment(this.ctx, sx + cellSize, sy, sx + cellSize, sy + cellSize, grid, width, height);
+              }
+              if (hasSeamWall) {
+                this.traceWallSegment(this.ctx, sx, sy + cellSize, sx + cellSize, sy + cellSize, grid, width, height);
+              }
+            }
           }
         }
-      });
+      }
     } else {
       grid.cells.forEach(c => {
         if (c.isUnder || c.isOver) return; // Bridge decks & guardrails drawn cleanly in Layer 3!
@@ -1715,6 +1786,21 @@ export class Renderer2D {
     this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(baseWallW, wallColor);
     this.ctx.restore();
+
+    // For Custom Shape + Square mesh + Sliding, stroke the exact static outer silhouette boundary ON TOP!
+    if (isSliding && grid.isCustomMesh) {
+      this.ctx.beginPath();
+      for (let i = 0; i < grid.cells.length; i++) {
+        const c = grid.cells[i];
+        const x = offsetX + c.col * cellSize;
+        const y = offsetY + c.row * cellSize;
+        if (!c.neighbors.has('up')) this.traceWallSegment(this.ctx, x, y, x + cellSize, y, grid, width, height);
+        if (!c.neighbors.has('right')) this.traceWallSegment(this.ctx, x + cellSize, y, x + cellSize, y + cellSize, grid, width, height);
+        if (!c.neighbors.has('down')) this.traceWallSegment(this.ctx, x, y + cellSize, x + cellSize, y + cellSize, grid, width, height);
+        if (!c.neighbors.has('left')) this.traceWallSegment(this.ctx, x, y, x, y + cellSize, grid, width, height);
+      }
+      this.strokeStyledWalls(Math.max(baseWallW, 4.5), frameColor);
+    }
 
     // If Player is currently diving UNDER a Weave bridge, draw their dimmed avatar below the overpass deck!
     if (this.playerCell && this.playerCell.isUnder) {
@@ -2097,15 +2183,28 @@ export class Renderer2D {
       this.ctx.stroke();
     }
 
-    const isSliding = this.slidingEnabled && !grid.isCustomMesh && !grid.hasWeave;
+    const isSliding = this.slidingEnabled && !grid.hasWeave && Boolean(grid.slidingInitialized && grid._slidingSegments && grid._slidingSegments.length > 0);
     const slideP = isSliding ? this.slideProgress : 0;
-    const hexStepX = hexR * 1.732;
+    const hexStepX = hexR * 1.7320508;
     const isSwirl = this.isPaintSwirlActive();
 
     const getHexSlidCenter = (c) => {
       const pt = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
       if (isSliding) {
-        pt.x += grid.getSlidingLaneDir(c) * slideP * hexStepX;
+        const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
+        if (seg && seg.dir !== 0 && seg.cells.length > 1) {
+          const spec = seg.spec;
+          const p0 = this.getAxialHexCenter(seg.cells[0].q, seg.cells[0].r, hexR, centerX, centerY);
+          const span = seg.cells.length * hexStepX;
+          const rawX = pt.x + seg.dir * slideP * hexStepX * spec.ux;
+          const rawY = pt.y + seg.dir * slideP * hexStepX * spec.uy;
+          const rel = (rawX - p0.x) * spec.ux + (rawY - p0.y) * spec.uy;
+          const minP = -hexStepX * 0.5;
+          const wrapped = minP + ((((rel - minP) % span) + span) % span);
+          const diff = wrapped - rel;
+          pt.x = rawX + diff * spec.ux;
+          pt.y = rawY + diff * spec.uy;
+        }
       }
       return pt;
     };
@@ -2148,31 +2247,102 @@ export class Renderer2D {
 
     this.ctx.save();
     if (isSliding) {
-      this.traceMazeClipPath(grid, width, height);
-      this.ctx.clip();
+      if (grid.isCustomMesh) {
+        this.ctx.beginPath();
+        for (let ci = 0; ci < grid.cells.length; ci++) {
+          const cell = grid.cells[ci];
+          const ctr = this.getAxialHexCenter(cell.q, cell.r, hexR, centerX, centerY);
+          for (let k = 0; k < 6; k++) {
+            const ang = (k * 60 - 30) * (Math.PI / 180);
+            const vx = ctr.x + hexR * Math.cos(ang);
+            const vy = ctr.y + hexR * Math.sin(ang);
+            if (k === 0) this.ctx.moveTo(vx, vy);
+            else this.ctx.lineTo(vx, vy);
+          }
+          this.ctx.closePath();
+        }
+        this.ctx.clip();
+      } else {
+        this.traceMazeClipPath(grid, width, height);
+        this.ctx.clip();
+      }
     }
 
     const baseWallW = Math.max(3, hexR * 0.14);
     const wallColor = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
     this.ctx.beginPath();
 
-    grid.cells.forEach(c => {
-      if (c.isUnder) return;
-      const baseCenter = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
-      if (isSliding) {
-        const dir = grid.getSlidingLaneDir(c);
-        const dx = dir * slideP * hexStepX;
-        const rowLen = (grid._slidingHexRows && grid._slidingHexRows.get(c.r)) ? grid._slidingHexRows.get(c.r).length : (2 * R + 1);
-        const wrapShift = -dir * rowLen * hexStepX;
-        this.traceAxialHexWalls(baseCenter.x + dx, baseCenter.y, hexR, c, true, isSwirl ? grid : null, width, height);
-        this.traceAxialHexWalls(baseCenter.x + dx + wrapShift, baseCenter.y, hexR, c, true, isSwirl ? grid : null, width, height);
-      } else {
-        this.traceAxialHexWalls(baseCenter.x, baseCenter.y, hexR, c, false, isSwirl ? grid : null, width, height);
+    if (isSliding) {
+      // Single-owner multi-axis Hexagon Sliding walls (works for ALL 6 faces & custom hex meshes!):
+      for (const seg of grid._slidingSegments) {
+        const len = seg.cells.length;
+        if (len === 0) continue;
+        const spec = seg.spec;
+        const delta = seg.dir * slideP * hexStepX;
+        const wrapShift = -seg.dir * len * hexStepX;
+        const shifts = (seg.dir !== 0 && len > 1) ? [delta, delta + wrapShift] : [0];
+        const sideIndices = [spec.sideFwd, spec.sideA, spec.sideB];
+
+        for (let idx = 0; idx < len; idx++) {
+          const c = seg.cells[idx];
+          if (c.isUnder) continue;
+          const baseCenter = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
+          const fwdClosed = (idx < len - 1) ? (c.walls.get(spec.fwdDir) !== false) : Boolean(seg.wrapWall);
+          const aClosed = seg.hasNextLane && (c.walls.get(spec.seamA) !== false);
+          const bClosed = seg.hasNextLane && (c.walls.get(spec.seamB) !== false);
+
+          for (let sh = 0; sh < shifts.length; sh++) {
+            const cx = baseCenter.x + shifts[sh] * spec.ux;
+            const cy = baseCenter.y + shifts[sh] * spec.uy;
+            this.traceSlidingHexCellWalls(cx, cy, hexR, sideIndices, [fwdClosed, aClosed, bClosed], isSwirl ? grid : null, width, height);
+          }
+        }
       }
-    });
+    } else {
+      grid.cells.forEach(c => {
+        if (c.isUnder) return;
+        const baseCenter = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
+        this.traceAxialHexWalls(baseCenter.x, baseCenter.y, hexR, c, false, isSwirl ? grid : null, width, height);
+      });
+    }
     this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(baseWallW, wallColor);
     this.ctx.restore();
+
+    // Re-stroke crisp outer border ON TOP of clipped sliding walls (native hex OR custom masked hex silhouette!)
+    if (isSliding) {
+      const borderColor = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+      if (!grid.isCustomMesh) {
+        this.ctx.beginPath();
+        this.ctx.lineWidth = 6;
+        this.ctx.strokeStyle = borderColor;
+        const outerRadius = (R + 0.5) * hexR * 1.732;
+        for (let i = 0; i < 6; i++) {
+          const angle = (i * 60) * (Math.PI / 180);
+          const x = centerX + outerRadius * Math.cos(angle);
+          const y = centerY + outerRadius * Math.sin(angle);
+          if (i === 0) this.ctx.moveTo(x, y);
+          else this.ctx.lineTo(x, y);
+        }
+        this.ctx.closePath();
+        this.ctx.stroke();
+      } else {
+        const hexDirs = ['right', 'down-right', 'down-left', 'left', 'up-left', 'up-right'];
+        this.ctx.beginPath();
+        for (let ci = 0; ci < grid.cells.length; ci++) {
+          const c = grid.cells[ci];
+          const ctr = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
+          for (let k = 0; k < 6; k++) {
+            if (!c.neighbors.has(hexDirs[k])) {
+              const a1 = (k * 60 - 30) * (Math.PI / 180);
+              const a2 = ((k + 1) * 60 - 30) * (Math.PI / 180);
+              this.traceWallSegment(this.ctx, ctr.x + hexR * Math.cos(a1), ctr.y + hexR * Math.sin(a1), ctr.x + hexR * Math.cos(a2), ctr.y + hexR * Math.sin(a2), grid, width, height, 4);
+            }
+          }
+        }
+        this.strokeStyledWalls(Math.max(baseWallW, 4), borderColor);
+      }
+    }
 
     if (grid.startCell) {
       const pt = getHexSlidCenter(grid.startCell);
@@ -2220,6 +2390,26 @@ export class Renderer2D {
     const x = cx + hexR * 1.732 * (q + r / 2);
     const y = cy + hexR * 1.5 * r;
     return { x, y };
+  }
+
+  traceSlidingHexCellWalls(cx, cy, radius, sideIndices, flags, swirlGrid = null, width = 0, height = 0) {
+    for (let k = 0; k < sideIndices.length; k++) {
+      if (!flags[k]) continue;
+      const i = sideIndices[k];
+      const angle = (i * 60 - 30) * (Math.PI / 180);
+      const nextAngle = ((i + 1) * 60 - 30) * (Math.PI / 180);
+      const x1 = cx + radius * Math.cos(angle);
+      const y1 = cy + radius * Math.sin(angle);
+      const x2 = cx + radius * Math.cos(nextAngle);
+      const y2 = cy + radius * Math.sin(nextAngle);
+
+      if (swirlGrid) {
+        this.traceWallSegment(this.ctx, x1, y1, x2, y2, swirlGrid, width, height, 4);
+      } else {
+        this.ctx.moveTo(x1, y1);
+        this.ctx.lineTo(x2, y2);
+      }
+    }
   }
 
   traceAxialHexWalls(cx, cy, radius, cell, skipOuterLeft = false, swirlGrid = null, width = 0, height = 0) {
@@ -2292,14 +2482,28 @@ export class Renderer2D {
       this.ctx.stroke();
     }
 
-    const isSliding = this.slidingEnabled && !grid.isCustomMesh && !grid.hasWeave;
+    const isSliding = this.slidingEnabled && !grid.hasWeave && Boolean(grid.slidingInitialized && grid._slidingSegments && grid._slidingSegments.length > 0);
     const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
 
     const getTriSlidCenter = (c) => {
       const pt = this.getTriCellCentroid(c, side, centerX, topY);
       if (isSliding) {
-        pt.x += grid.getSlidingLaneDir(c) * slideP * side;
+        const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
+        if (seg && seg.dir !== 0 && seg.uprights.length > 1) {
+          const spec = seg.spec;
+          const m = seg.uprights.length;
+          const span = m * side;
+          const u0Pt = this.getTriCellCentroid(seg.uprights[0], side, centerX, topY);
+          const rawX = pt.x + seg.dir * slideP * side * spec.ux;
+          const rawY = pt.y + seg.dir * slideP * side * spec.uy;
+          const rel = (rawX - u0Pt.x) * spec.ux + (rawY - u0Pt.y) * spec.uy;
+          const minP = -side * 0.5;
+          const wrapped = minP + ((((rel - minP) % span) + span) % span);
+          const diff = wrapped - rel;
+          pt.x = rawX + diff * spec.ux;
+          pt.y = rawY + diff * spec.uy;
+        }
       }
       return pt;
     };
@@ -2344,41 +2548,99 @@ export class Renderer2D {
 
     this.ctx.save();
     if (isSliding) {
-      this.traceMazeClipPath(grid, width, height);
-      this.ctx.clip();
+      if (grid.isCustomMesh) {
+        this.ctx.beginPath();
+        for (let ci = 0; ci < grid.cells.length; ci++) {
+          const c = grid.cells[ci];
+          const yT = topY + c.row * h, yB = yT + h;
+          const mid = (c.customTriCols - 1) / 2;
+          const xM = centerX + (c.col - mid) * side * 0.5;
+          if (c.isUpright) {
+            this.ctx.moveTo(xM, yT);
+            this.ctx.lineTo(xM + side * 0.5, yB);
+            this.ctx.lineTo(xM - side * 0.5, yB);
+          } else {
+            this.ctx.moveTo(xM - side * 0.5, yT);
+            this.ctx.lineTo(xM + side * 0.5, yT);
+            this.ctx.lineTo(xM, yB);
+          }
+          this.ctx.closePath();
+        }
+        this.ctx.clip();
+      } else {
+        this.traceMazeClipPath(grid, width, height);
+        this.ctx.clip();
+      }
     }
 
     const baseWallW = Math.max(2.6, Math.min(4.2, side * 0.11));
     const wallColor = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
     this.ctx.beginPath();
 
-    grid.cells.forEach(c => {
-      if (c.isUnder) return;
-      const r = c.row;
-      const col = c.col;
-      const isUpright = c.isUpright;
-      const hideDir = c.isOver ? c.bridgeHiddenDir : null;
+    if (isSliding) {
+      // Single-owner multi-axis Triangle Sliding: every wall belongs uniquely to an upright triangle!
+      for (const seg of grid._slidingSegments) {
+        const spec = seg.spec;
+        const m = seg.uprights.length;
+        const span = Math.max(1, m) * side;
+        const delta = seg.dir * slideP * side;
+        const shifts = (seg.dir !== 0 && m > 1) ? [delta, delta - seg.dir * span] : [0];
 
-      const yTop = topY + r * h;
-      const yBot = yTop + h;
-      const dir = isSliding ? grid.getSlidingLaneDir(c) : 0;
-      const dx = dir * slideP * side;
-      const rowW = (r + 1) * side;
-      const shifts = (isSliding && dir !== 0) ? [dx, dx - dir * rowW] : [0];
+        for (let ui = 0; ui < m; ui++) {
+          const c = seg.uprights[ui];
+          if (c.isUnder) continue;
+          const r = c.row, col = c.col;
+          const yTop0 = topY + r * h;
+          const yBot0 = yTop0 + h;
+          let xL0, xR0, xA0;
+          if (c.customTriCols) {
+            const mid = (c.customTriCols - 1) / 2;
+            xA0 = centerX + (col - mid) * side * 0.5;
+            xL0 = xA0 - side * 0.5;
+            xR0 = xA0 + side * 0.5;
+          } else {
+            const rowLeft = centerX - (r + 1) * side * 0.5;
+            xL0 = rowLeft + (col / 2) * side;
+            xR0 = xL0 + side;
+            xA0 = xL0 + side * 0.5;
+          }
 
-      for (let shIdx = 0; shIdx < shifts.length; shIdx++) {
-        const ox = shifts[shIdx];
+          const drawR = c.walls.get('right') !== false && (c.neighbors.has('right') || spec.seamDir === 'right');
+          const drawD = c.walls.get('down') !== false && (c.neighbors.has('down') || spec.seamDir === 'down');
+          const drawL = c.walls.get('left') !== false && (c.neighbors.has('left') || spec.seamDir === 'left');
+
+          for (let shIdx = 0; shIdx < shifts.length; shIdx++) {
+            const ox = shifts[shIdx] * spec.ux;
+            const oy = shifts[shIdx] * spec.uy;
+            const xL = xL0 + ox, xR = xR0 + ox, xA = xA0 + ox;
+            const yTop = yTop0 + oy, yBot = yBot0 + oy;
+            if (drawR) this.traceWallSegment(this.ctx, xA, yTop, xR, yBot, grid, width, height, 4);
+            if (drawD) this.traceWallSegment(this.ctx, xL, yBot, xR, yBot, grid, width, height, 4);
+            if (drawL) this.traceWallSegment(this.ctx, xL, yBot, xA, yTop, grid, width, height, 4);
+          }
+        }
+      }
+    } else {
+      grid.cells.forEach(c => {
+        if (c.isUnder) return;
+        const r = c.row;
+        const col = c.col;
+        const isUpright = c.isUpright;
+        const hideDir = c.isOver ? c.bridgeHiddenDir : null;
+
+        const yTop = topY + r * h;
+        const yBot = yTop + h;
         if (isUpright) {
           let xL, xR, xA;
           if (c.customTriCols) {
             const mid = (c.customTriCols - 1) / 2;
-            xA = centerX + (col - mid) * side * 0.5 + ox;
+            xA = centerX + (col - mid) * side * 0.5;
             xL = xA - side * 0.5;
             xR = xA + side * 0.5;
           } else {
             const rowLeft = centerX - (r + 1) * side * 0.5;
             const k = col / 2;
-            xL = rowLeft + k * side + ox;
+            xL = rowLeft + k * side;
             xR = xL + side;
             xA = xL + side * 0.5;
           }
@@ -2389,20 +2651,20 @@ export class Renderer2D {
           if (hideDir !== 'down' && c.walls.get('down') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('down'))) {
             this.traceWallSegment(this.ctx, xL, yBot, xR, yBot, grid, width, height, 4);
           }
-          if (hideDir !== 'left' && c.walls.get('left') !== false && !(isSliding && col === 0) && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
+          if (hideDir !== 'left' && c.walls.get('left') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
             this.traceWallSegment(this.ctx, xL, yBot, xA, yTop, grid, width, height, 4);
           }
         } else {
           let xTL, xTR, xBA;
           if (c.customTriCols) {
             const mid = (c.customTriCols - 1) / 2;
-            xBA = centerX + (col - mid) * side * 0.5 + ox;
+            xBA = centerX + (col - mid) * side * 0.5;
             xTL = xBA - side * 0.5;
             xTR = xBA + side * 0.5;
           } else {
             const rowLeft = centerX - (r + 1) * side * 0.5;
             const k = (col - 1) / 2;
-            xTL = rowLeft + (k + 0.5) * side + ox;
+            xTL = rowLeft + (k + 0.5) * side;
             xTR = xTL + side;
             xBA = xTL + side * 0.5;
           }
@@ -2410,18 +2672,51 @@ export class Renderer2D {
           if (hideDir !== 'right' && c.walls.get('right') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('right'))) {
             this.traceWallSegment(this.ctx, xTR, yTop, xBA, yBot, grid, width, height, 4);
           }
-          if (hideDir !== 'up' && c.walls.get('up') !== false && !isSliding && !this.isGrowingHeadEdge(c, c.neighbors.get('up'))) {
+          if (hideDir !== 'up' && c.walls.get('up') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('up'))) {
             this.traceWallSegment(this.ctx, xTL, yTop, xTR, yTop, grid, width, height, 4);
           }
           if (hideDir !== 'left' && c.walls.get('left') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('left'))) {
             this.traceWallSegment(this.ctx, xTL, yTop, xBA, yBot, grid, width, height, 4);
           }
         }
-      }
-    });
+      });
+    }
     this.traceSlitherWallSegments(grid, width, height);
     this.strokeStyledWalls(baseWallW, wallColor);
     this.ctx.restore();
+
+    // Re-stroke crisp outer border ON TOP of clipped sliding triangle walls
+    if (isSliding) {
+      const borderColor = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+      if (!grid.isCustomMesh) {
+        this.ctx.beginPath();
+        this.ctx.lineWidth = 6;
+        this.ctx.strokeStyle = borderColor;
+        this.ctx.moveTo(centerX, topY);
+        this.ctx.lineTo(centerX + numRows * side * 0.5, topY + numRows * h);
+        this.ctx.lineTo(centerX - numRows * side * 0.5, topY + numRows * h);
+        this.ctx.closePath();
+        this.ctx.stroke();
+      } else {
+        this.ctx.beginPath();
+        for (let ci = 0; ci < grid.cells.length; ci++) {
+          const c = grid.cells[ci];
+          const yT = topY + c.row * h, yB = yT + h;
+          const mid = (c.customTriCols - 1) / 2;
+          const xM = centerX + (c.col - mid) * side * 0.5;
+          if (c.isUpright) {
+            if (!c.neighbors.has('right')) this.traceWallSegment(this.ctx, xM, yT, xM + side * 0.5, yB, grid, width, height, 4);
+            if (!c.neighbors.has('down')) this.traceWallSegment(this.ctx, xM - side * 0.5, yB, xM + side * 0.5, yB, grid, width, height, 4);
+            if (!c.neighbors.has('left')) this.traceWallSegment(this.ctx, xM - side * 0.5, yB, xM, yT, grid, width, height, 4);
+          } else {
+            if (!c.neighbors.has('right')) this.traceWallSegment(this.ctx, xM + side * 0.5, yT, xM, yB, grid, width, height, 4);
+            if (!c.neighbors.has('up')) this.traceWallSegment(this.ctx, xM - side * 0.5, yT, xM + side * 0.5, yT, grid, width, height, 4);
+            if (!c.neighbors.has('left')) this.traceWallSegment(this.ctx, xM - side * 0.5, yT, xM, yB, grid, width, height, 4);
+          }
+        }
+        this.strokeStyledWalls(Math.max(baseWallW, 3.8), borderColor);
+      }
+    }
 
     if (grid.startCell) {
       const rawS = getTriSlidCenter(grid.startCell);
@@ -2578,7 +2873,7 @@ export class Renderer2D {
     const getCellAngle = (c) => {
       if (c.row === 0) return -Math.PI / 2;
       const numS = c.numSectors || 1;
-      const dir = alternating ? ((c.row % 2 === 1) ? 1 : -1) : 1;
+      const dir = alternating ? grid.getSlidingLaneDir(c) : 1;
       return ((c.col + 0.5 + dir * slideP) / numS) * 2 * Math.PI + angleOffset;
     };
 
@@ -2704,7 +2999,7 @@ export class Renderer2D {
     const isSliding = this.slidingEnabled && !grid.hasWeave;
     const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
-    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (((c.row % 2 === 1) ? 1 : -1) * slideP);
+    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (grid.getSlidingLaneDir(c) * slideP);
 
     const drawStarTrailSlice = (cells, dimmed = false) => {
       if (!cells || cells.length < 2) return;
@@ -2849,7 +3144,7 @@ export class Renderer2D {
     const isSliding = this.slidingEnabled && !grid.hasWeave;
     const slideP = isSliding ? this.slideProgress : 0;
     const isSwirl = this.isPaintSwirlActive();
-    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (((c.row % 2 === 1) ? 1 : -1) * slideP);
+    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (grid.getSlidingLaneDir(c) * slideP);
 
     const drawCircTrailSlice = (cells, dimmed = false) => {
       if (!cells || cells.length < 2) return;
@@ -2997,7 +3292,7 @@ export class Renderer2D {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     const mType = grid.meshType || (grid.shape === 'circle' ? 'polar_circle' : (grid.shape === 'star' ? 'polar_star' : (grid.shape === 'hexagon' ? 'hexagon' : (grid.shape === 'triangle' ? 'triangle' : 'square'))));
-    const isSliding = this.slidingEnabled && !grid.isCustomMesh && !grid.hasWeave;
+    const isSliding = this.slidingEnabled && !grid.hasWeave && Boolean(grid.slidingInitialized);
     const slideP = isSliding ? this.slideProgress : 0;
     const dir = isSliding ? grid.getSlidingLaneDir(c) : 0;
     let pt;
@@ -3005,11 +3300,42 @@ export class Renderer2D {
     if (mType === 'hexagon') {
       const { hexR, centerX, centerY } = this.getHexLayout(grid, width, height);
       pt = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
-      if (isSliding) pt.x += dir * slideP * hexR * 1.732;
+      if (isSliding) {
+        const hexStepX = hexR * 1.7320508;
+        const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
+        if (seg && seg.dir !== 0 && seg.cells.length > 1) {
+          const spec = seg.spec;
+          const p0 = this.getAxialHexCenter(seg.cells[0].q, seg.cells[0].r, hexR, centerX, centerY);
+          const span = seg.cells.length * hexStepX;
+          const rawX = pt.x + seg.dir * slideP * hexStepX * spec.ux;
+          const rawY = pt.y + seg.dir * slideP * hexStepX * spec.uy;
+          const rel = (rawX - p0.x) * spec.ux + (rawY - p0.y) * spec.uy;
+          const minP = -hexStepX * 0.5;
+          const wrapped = minP + ((((rel - minP) % span) + span) % span);
+          const diff = wrapped - rel;
+          pt.x = rawX + diff * spec.ux;
+          pt.y = rawY + diff * spec.uy;
+        }
+      }
     } else if (mType === 'triangle') {
       const { side, centerX, topY } = this.getTriLayout(grid, width, height);
       pt = this.getTriCellCentroid(c, side, centerX, topY);
-      if (isSliding) pt.x += dir * slideP * side;
+      if (isSliding) {
+        const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
+        if (seg && seg.dir !== 0 && seg.uprights.length > 1) {
+          const spec = seg.spec;
+          const span = seg.uprights.length * side;
+          const u0Pt = this.getTriCellCentroid(seg.uprights[0], side, centerX, topY);
+          const rawX = pt.x + seg.dir * slideP * side * spec.ux;
+          const rawY = pt.y + seg.dir * slideP * side * spec.uy;
+          const rel = (rawX - u0Pt.x) * spec.ux + (rawY - u0Pt.y) * spec.uy;
+          const minP = -side * 0.5;
+          const wrapped = minP + ((((rel - minP) % span) + span) % span);
+          const diff = wrapped - rel;
+          pt.x = rawX + diff * spec.ux;
+          pt.y = rawY + diff * spec.uy;
+        }
+      }
     } else if (mType === 'polar_star') {
       const maxR = Math.min(width, height) / 2 - 36;
       pt = this.getStarCoords(c, width / 2, height / 2, grid.rings || 4, maxR, dir * slideP);
@@ -3022,14 +3348,26 @@ export class Renderer2D {
       const cellSize = Math.min((width - padding * 2) / grid.cols, (height - padding * 2) / grid.rows);
       const offX = (width - cellSize * grid.cols) / 2;
       const offY = (height - cellSize * grid.rows) / 2;
-      const boardW = cellSize * grid.cols;
       let cx = offX + (c.col + 0.5) * cellSize;
+      let cy = offY + (c.row + 0.5) * cellSize;
       if (isSliding) {
-        cx += dir * slideP * cellSize;
-        if (cx >= offX + boardW) cx -= boardW;
-        if (cx < offX) cx += boardW;
+        const seg = grid._cellSlideSeg ? grid._cellSlideSeg.get(c) : null;
+        if (seg && seg.dir !== 0 && seg.cells.length > 1) {
+          const span = seg.cells.length * cellSize;
+          if (grid.slideAxis === 'vert') {
+            const minY = offY + seg.minPos * cellSize;
+            cy += seg.dir * slideP * cellSize;
+            while (cy >= minY + span) cy -= span;
+            while (cy < minY) cy += span;
+          } else {
+            const minX = offX + seg.minPos * cellSize;
+            cx += seg.dir * slideP * cellSize;
+            while (cx >= minX + span) cx -= span;
+            while (cx < minX) cx += span;
+          }
+        }
       }
-      pt = { x: cx, y: offY + (c.row + 0.5) * cellSize };
+      pt = { x: cx, y: cy };
     }
 
     return this.isPaintSwirlActive() ? this.warpLiquidPoint(pt.x, pt.y, grid, width, height) : pt;
