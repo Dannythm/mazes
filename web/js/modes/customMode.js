@@ -1,5 +1,6 @@
-import { Renderer2D } from '../engine/renderer2d.js?v=2.0.7';
-import { Grid } from '../engine/grid.js?v=2.0.7';
+import { Renderer2D } from '../engine/renderer2d.js?v=3.0.0';
+import { Grid } from '../engine/grid.js?v=3.0.0';
+import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.0.0';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -32,6 +33,7 @@ export class CustomMode {
     this.size = 8;
     this.seed = '1266974';
     this._challengeDebounce = null;
+    this.unlocks = computeProfileUnlocks(null);
 
     this.initUI();
   }
@@ -45,7 +47,7 @@ export class CustomMode {
     const shapeBtns = document.querySelectorAll('#shapePicker .picker-btn');
     shapeBtns.forEach(btn => {
       btn.addEventListener('click', () => {
-        if (btn.classList.contains('disabled')) return;
+        if (btn.classList.contains('disabled') || btn.classList.contains('story-locked')) return;
         shapeBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.shape = btn.dataset.shape;
@@ -63,6 +65,7 @@ export class CustomMode {
     };
     meshBtns.forEach(btn => {
       btn.addEventListener('click', () => {
+        if (btn.classList.contains('story-locked')) return;
         const nextMesh = btn.dataset.mesh || 'auto';
         this.setMeshUI(nextMesh);
         if (this.syncSlideAxisUI) this.syncSlideAxisUI();
@@ -75,6 +78,7 @@ export class CustomMode {
     const wallStyleBtns = document.querySelectorAll('#wallStylePicker .fog-trace-btn');
     wallStyleBtns.forEach(btn => {
       btn.addEventListener('click', () => {
+        if (btn.classList.contains('story-locked')) return;
         wallStyleBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.wallStyle = btn.dataset.wallStyle || 'crisp';
@@ -86,6 +90,7 @@ export class CustomMode {
     const styleBtns = document.querySelectorAll('#stylePicker .picker-btn');
     styleBtns.forEach(btn => {
       btn.addEventListener('click', () => {
+        if (btn.classList.contains('story-locked')) return;
         styleBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.style = btn.dataset.style;
@@ -292,54 +297,77 @@ export class CustomMode {
     };
 
     syncExclusiveModifiers = () => {
+      const uMods = this.unlocks ? this.unlocks.modifiers : null;
+      const isModUnlocked = (key) => !uMods || uMods.has(key);
+      const lockHint = (key, fallbackTitle) => {
+        const wId = (this.unlocks && this.unlocks.requiredWorldFor && this.unlocks.requiredWorldFor.modifier[key]) || 1;
+        const w = getStoryWorld(wId);
+        return `🔒 Master World ${w.id} (${w.name}) in Story Mode to unlock!`;
+      };
+
       if (this.sliding && (this.slitherWalls || this.turnstiles || this.weave)) {
         this.slitherWalls = false;
         this.turnstiles = false;
         this.weave = false;
       }
-      const blockSliding = this.slitherWalls || this.turnstiles || this.weave;
+      const slidingLockedByStory = !isModUnlocked('sliding');
+      const blockSliding = slidingLockedByStory || this.slitherWalls || this.turnstiles || this.weave;
       if (slidingToggle) {
+        if (slidingLockedByStory) this.sliding = false;
         slidingToggle.checked = this.sliding;
         slidingToggle.disabled = blockSliding;
       }
       if (slidingLabel) {
         slidingLabel.classList.toggle('disabled', blockSliding);
-        slidingLabel.title = blockSliding
-          ? 'Unavailable while Weave, Slither Walls, or Turnstiles is active'
-          : slidingOrigTitle;
+        slidingLabel.title = slidingLockedByStory
+          ? lockHint('sliding')
+          : (blockSliding ? 'Unavailable while Weave, Slither Walls, or Turnstiles is active' : slidingOrigTitle);
       }
+
+      const weaveLockedByStory = !isModUnlocked('weave');
+      const blockWeave = weaveLockedByStory || this.sliding;
       if (weaveToggle) {
+        if (weaveLockedByStory) this.weave = false;
         weaveToggle.checked = this.weave;
-        weaveToggle.disabled = this.sliding;
+        weaveToggle.disabled = blockWeave;
       }
       if (weaveLabel) {
-        weaveLabel.classList.toggle('disabled', this.sliding);
-        weaveLabel.title = this.sliding
-          ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
-          : weaveOrigTitle;
+        weaveLabel.classList.toggle('disabled', blockWeave);
+        weaveLabel.title = weaveLockedByStory
+          ? lockHint('weave')
+          : (this.sliding ? 'Unavailable while Sliding mode is active (turn off Sliding first)' : weaveOrigTitle);
       }
+
+      const slitherLockedByStory = !isModUnlocked('slitherWalls');
+      const blockSlither = slitherLockedByStory || this.sliding;
       if (slitherWallsToggle) {
+        if (slitherLockedByStory) this.slitherWalls = false;
         slitherWallsToggle.checked = this.slitherWalls;
-        slitherWallsToggle.disabled = this.sliding;
+        slitherWallsToggle.disabled = blockSlither;
       }
       if (slitherLabel) {
-        slitherLabel.classList.toggle('disabled', this.sliding);
-        slitherLabel.title = this.sliding
-          ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
-          : slitherOrigTitle;
+        slitherLabel.classList.toggle('disabled', blockSlither);
+        slitherLabel.title = slitherLockedByStory
+          ? lockHint('slitherWalls')
+          : (this.sliding ? 'Unavailable while Sliding mode is active (turn off Sliding first)' : slitherOrigTitle);
       }
+
+      const turnLockedByStory = !isModUnlocked('turnstiles');
+      const blockTurn = turnLockedByStory || this.sliding;
       if (turnstilesToggle) {
+        if (turnLockedByStory) this.turnstiles = false;
         turnstilesToggle.checked = this.turnstiles;
-        turnstilesToggle.disabled = this.sliding;
+        turnstilesToggle.disabled = blockTurn;
       }
       if (turnstilesLabel) {
-        turnstilesLabel.classList.toggle('disabled', this.sliding);
-        turnstilesLabel.title = this.sliding
-          ? 'Unavailable while Sliding mode is active (turn off Sliding first)'
-          : turnstilesOrigTitle;
+        turnstilesLabel.classList.toggle('disabled', blockTurn);
+        turnstilesLabel.title = turnLockedByStory
+          ? lockHint('turnstiles')
+          : (this.sliding ? 'Unavailable while Sliding mode is active (turn off Sliding first)' : turnstilesOrigTitle);
       }
       this.syncSlideAxisUI();
     };
+    this._syncExclusiveModifiers = syncExclusiveModifiers;
 
     if (slidingToggle) {
       slidingToggle.addEventListener('change', (e) => {
@@ -484,6 +512,121 @@ export class CustomMode {
     });
 
     this.updateDifficulty();
+    this.applyProfileUnlocks(null, false);
+  }
+
+  applyProfileUnlocks(profile, emitChange = true) {
+    this.unlocks = computeProfileUnlocks(profile);
+    const u = this.unlocks;
+    let changed = false;
+
+    const hintFor = (cat, key) => {
+      const wId = (u.requiredWorldFor && u.requiredWorldFor[cat] && u.requiredWorldFor[cat][key]) || 1;
+      const w = getStoryWorld(wId);
+      return `🔒 Master World ${w.id} (${w.name}) in Story Mode to unlock!`;
+    };
+
+    // 1. Shapes
+    const shapeBtns = document.querySelectorAll('#shapePicker .picker-btn');
+    shapeBtns.forEach(btn => {
+      const sh = btn.dataset.shape;
+      const ok = u.shapes.has(sh);
+      btn.classList.toggle('story-locked', !ok);
+      if (!ok) btn.title = hintFor('shape', sh);
+      else btn.removeAttribute('title');
+    });
+    if (!u.shapes.has(this.shape)) {
+      this.shape = 'square';
+      shapeBtns.forEach(b => b.classList.toggle('active', b.dataset.shape === 'square'));
+      changed = true;
+    }
+
+    // 2. Meshes
+    const meshBtns = document.querySelectorAll('#meshPicker .fog-trace-btn');
+    meshBtns.forEach(btn => {
+      const m = btn.dataset.mesh || 'auto';
+      const ok = u.meshes.has(m);
+      btn.classList.toggle('story-locked', !ok);
+      if (!ok) btn.title = hintFor('mesh', m);
+    });
+    if (!u.meshes.has(this.mesh)) {
+      this.mesh = 'auto';
+      meshBtns.forEach(b => b.classList.toggle('active', b.dataset.mesh === 'auto'));
+      changed = true;
+    }
+
+    // 3. Wall styles
+    const wallBtns = document.querySelectorAll('#wallStylePicker .fog-trace-btn');
+    wallBtns.forEach(btn => {
+      const ws = btn.dataset.wallStyle || 'crisp';
+      const ok = u.wallStyles.has(ws);
+      btn.classList.toggle('story-locked', !ok);
+      if (!ok) btn.title = hintFor('wallStyle', ws);
+    });
+    if (!u.wallStyles.has(this.wallStyle)) {
+      this.wallStyle = 'crisp';
+      wallBtns.forEach(b => b.classList.toggle('active', b.dataset.wallStyle === 'crisp'));
+      changed = true;
+    }
+
+    // 4. Personalities
+    const styleBtns = document.querySelectorAll('#stylePicker .picker-btn');
+    styleBtns.forEach(btn => {
+      const st = btn.dataset.style || 'balanced';
+      const ok = u.styles.has(st);
+      btn.classList.toggle('story-locked', !ok);
+      if (!ok) btn.title = hintFor('style', st);
+    });
+    if (!u.styles.has(this.style)) {
+      this.style = 'balanced';
+      styleBtns.forEach(b => b.classList.toggle('active', b.dataset.style === 'balanced'));
+      changed = true;
+    }
+
+    // 5. Simple non-exclusive modifiers
+    const simpleMods = [
+      { key: 'loops', id: 'loopsToggle' },
+      { key: 'fog', id: 'fogToggle', rowId: 'fogTraceRow' },
+      { key: 'shifting', id: 'shiftingToggle' },
+      { key: 'catMouse', id: 'catMouseToggle' },
+      { key: 'snake', id: 'snakeToggle' },
+      { key: 'rotating', id: 'rotatingToggle' },
+      { key: 'paintSwirl', id: 'paintSwirlToggle' },
+      { key: 'collectibles', id: 'collectiblesToggle', rowId: 'collectiblesRow' }
+    ];
+    simpleMods.forEach(m => {
+      const ok = u.modifiers.has(m.key);
+      const cb = document.getElementById(m.id);
+      const lbl = cb ? cb.closest('label.loops-toggle') : null;
+      if (cb) {
+        if (!ok && this[m.key]) {
+          this[m.key] = false;
+          changed = true;
+        }
+        cb.checked = Boolean(this[m.key]);
+        cb.disabled = !ok;
+      }
+      if (lbl) {
+        if (!lbl.dataset.origTitle) lbl.dataset.origTitle = lbl.title || '';
+        lbl.classList.toggle('disabled', !ok);
+        lbl.title = ok ? lbl.dataset.origTitle : hintFor('modifier', m.key);
+      }
+      if (m.rowId) {
+        const rEl = document.getElementById(m.rowId);
+        if (rEl) rEl.classList.toggle('hidden', !this[m.key]);
+      }
+    });
+
+    // 6. Mutually exclusive modifiers (Weave, Sliding, Slither Walls, Turnstiles)
+    const prevExcl = `${this.weave}|${this.sliding}|${this.slitherWalls}|${this.turnstiles}`;
+    if (this._syncExclusiveModifiers) this._syncExclusiveModifiers();
+    const nextExcl = `${this.weave}|${this.sliding}|${this.slitherWalls}|${this.turnstiles}`;
+    if (prevExcl !== nextExcl) changed = true;
+
+    this.updateDifficulty();
+    if (changed && emitChange) {
+      this.triggerChange();
+    }
   }
 
   updateDifficulty() {

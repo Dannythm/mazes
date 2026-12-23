@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -50,7 +51,7 @@ func getLocalIPs() []string {
 	return ips
 }
 
-func printQR(portStr string) {
+func printQR(portStr string, devNames []string) {
 	fmt.Printf("\n=======================================================\n")
 	fmt.Printf("   🧩 KID MAZE EXPLORER - SERVER STARTED 🧩\n")
 	fmt.Printf("=======================================================\n\n")
@@ -64,6 +65,10 @@ func printQR(portStr string) {
 		}
 	} else {
 		fmt.Printf("   -> http://<YOUR-PC-IP>%s/maze\n", portStr)
+	}
+
+	if len(devNames) > 0 {
+		fmt.Printf("\n 🛠️  Developer Mode enabled for: %s\n", strings.Join(devNames, ", "))
 	}
 
 	fmt.Printf("\n=======================================================\n")
@@ -117,6 +122,35 @@ func findProjectRoot() string {
 }
 
 func main() {
+	devFlag := flag.String("dev", "", "Optional username (or comma-separated usernames) to grant Developer Mode")
+	flag.Parse()
+
+	devUsers := make(map[string]bool)
+	var devNames []string
+	rawDev := strings.TrimSpace(*devFlag)
+	if rawDev != "" {
+		// Support unquoted multi-word usernames like `-dev Space Explorer` as well as quoted/comma-separated lists
+		if len(flag.Args()) > 0 {
+			rawDev = rawDev + " " + strings.Join(flag.Args(), " ")
+		}
+		for _, part := range strings.Split(rawDev, ",") {
+			name := strings.TrimSpace(part)
+			if name != "" {
+				lower := strings.ToLower(name)
+				if !devUsers[lower] {
+					devUsers[lower] = true
+					devNames = append(devNames, name)
+				}
+			}
+		}
+	}
+
+	withDevMode := func(p *models.Profile) models.Profile {
+		cp := *p
+		cp.DevMode = devUsers[strings.ToLower(strings.TrimSpace(cp.Name))]
+		return cp
+	}
+
 	rootDir := findProjectRoot()
 	dataDir := filepath.Join(rootDir, "data")
 	webDir := filepath.Join(rootDir, "web")
@@ -151,7 +185,11 @@ func main() {
 
 		if r.Method == http.MethodGet {
 			profiles := store.GetAllProfiles()
-			_ = json.NewEncoder(w).Encode(profiles)
+			out := make([]models.Profile, 0, len(profiles))
+			for _, p := range profiles {
+				out = append(out, withDevMode(p))
+			}
+			_ = json.NewEncoder(w).Encode(out)
 			return
 		}
 
@@ -166,7 +204,7 @@ func main() {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(p)
+			_ = json.NewEncoder(w).Encode(withDevMode(p))
 			return
 		}
 
@@ -197,7 +235,7 @@ func main() {
 				http.Error(w, "Profile not found", http.StatusNotFound)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(p)
+			_ = json.NewEncoder(w).Encode(withDevMode(p))
 			return
 		}
 
@@ -212,7 +250,7 @@ func main() {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(updated)
+			_ = json.NewEncoder(w).Encode(withDevMode(updated))
 			return
 		}
 
@@ -256,7 +294,7 @@ func main() {
 			return
 		}
 
-		_ = json.NewEncoder(w).Encode(updatedProf)
+		_ = json.NewEncoder(w).Encode(withDevMode(updatedProf))
 	}
 
 	// API routes
@@ -307,7 +345,7 @@ func main() {
 		portStr = ""
 	}
 
-	printQR(portStr)
+	printQR(portStr, devNames)
 	if err := http.Serve(listener, nil); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

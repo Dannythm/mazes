@@ -887,6 +887,13 @@ export class Grid {
           if (wantFogSpread) {
             modeBonus += g.forks * (1.8 + 1.5 * exp) + euclidDist(candidateStart, g.cell) * 18;
           }
+          // Static high-challenge (>55%): reward visually close Start & Goal separated by a long detour!
+          if (chal > 55 && !wantPhysicalSpread && !wantFogSpread && !wantLaneSpread) {
+            const eDist = euclidDist(candidateStart, g.cell);
+            if (eDist < 0.56 && g.dist >= diameter * 0.52) {
+              modeBonus += (0.62 - eDist) * (42 + 64 * exp);
+            }
+          }
           // Reward Weave paths that force crossing multiple bridges (and especially self-crossing bridges!)
           let weaveBonus = 0;
           if (this.hasWeave && g.bridges > 0) {

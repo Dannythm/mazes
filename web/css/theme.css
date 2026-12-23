@@ -205,3 +205,121 @@ body.theme-space .stats-replay-btn {
   border-color: #55efc4;
   color: #0f2027;
 }
+
+body.theme-space .story-map-overlay {
+  background: linear-gradient(180deg, #0f2027 0%, #1a2f3a 100%);
+  color: #ffffff;
+}
+
+body.theme-space .story-toolkit-bar,
+body.theme-space .story-act-section,
+body.theme-space .story-briefing-card,
+body.theme-space .btn-world-step {
+  background: rgba(20, 34, 44, 0.92);
+  border-color: #34495e;
+  color: #ffffff;
+}
+
+body.theme-space .world-node {
+  background: #1e272e;
+  color: #ffffff;
+}
+
+body.theme-space .world-node.is-mastered {
+  background: linear-gradient(180deg, #1e272e 0%, #2b2919 100%);
+}
+
+body.theme-space .world-node.is-locked {
+  background: #141b20;
+  color: #7f8c8d;
+}
+
+body.theme-space .world-node-stars {
+  color: #fdcb6e;
+}
+
+body.theme-space .briefing-pill,
+body.theme-space .toolkit-chip {
+  background: rgba(0, 206, 201, 0.16);
+  border-color: rgba(0, 206, 201, 0.45);
+  color: #81ecec;
+}
+
+body.theme-space .toolkit-chip.locked {
+  background: #141b20;
+  border-color: #2c3e50;
+  color: #636e72;
+}
+
+body.theme-space .briefing-tip {
+  background: rgba(253, 203, 110, 0.14);
+  border-color: rgba(253, 203, 110, 0.45);
+  color: #ffeaa7;
+}
+
+body.theme-space .unlock-modal-content {
+  background: linear-gradient(180deg, #162632 0%, #292412 100%);
+  border-color: #f1c40f;
+  color: #ffffff;
+}
+
+body.theme-space .unlock-banner {
+  color: #ffeaa7;
+}
+
+body.theme-space .unlock-reward-pill {
+  background: rgba(0, 206, 201, 0.18);
+  border-color: #00cec9;
+  color: #81ecec;
+}
+
+body.theme-space .ach-filter-btn {
+  background: #141b20;
+  border-color: #2c3e50;
+  color: #b2bec3;
+}
+
+body.theme-space .ach-filter-btn.active {
+  background: #00cec9;
+  border-color: #55efc4;
+  color: #0f2027;
+}
+
+body.theme-space .ach-card {
+  background: rgba(253, 203, 110, 0.12);
+  border-color: rgba(253, 203, 110, 0.45);
+  color: #ffffff;
+}
+
+body.theme-space .ach-card.tier-brutal {
+  border-color: rgba(255, 118, 117, 0.7);
+}
+
+body.theme-space .ach-card.tier-mythic {
+  border-color: rgba(162, 155, 254, 0.85);
+  background: linear-gradient(135deg, rgba(108, 92, 231, 0.22) 0%, rgba(0, 206, 201, 0.14) 100%);
+}
+
+body.theme-space .ach-card.locked {
+  background: #141b20;
+  border-color: #2c3e50;
+  color: #95a5a6;
+}
+
+body.theme-space .dev-mode-badge {
+  background: rgba(0, 206, 201, 0.16);
+  border-color: #00cec9;
+  color: #55efc4;
+}
+
+body.theme-space .story-tier-btn {
+  background: #141b20;
+  border-color: #2c3e50;
+  color: #b2bec3;
+}
+
+body.theme-space .story-tier-btn.active {
+  background: #00cec9;
+  border-color: #55efc4;
+  color: #0f2027;
+}

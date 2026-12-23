@@ -217,52 +217,118 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 	p.TotalMoves += payload.Moves
 	p.TotalTimeSec += payload.TimeSec
 	p.TotalResets += payload.Resets
+	if len(payload.EarnedAchievements) > 0 {
+		existingSet := make(map[string]bool, len(p.EarnedAchievements))
+		for _, id := range p.EarnedAchievements {
+			existingSet[id] = true
+		}
+		for _, id := range payload.EarnedAchievements {
+			if id != "" && !existingSet[id] {
+				p.EarnedAchievements = append(p.EarnedAchievements, id)
+				existingSet[id] = true
+			}
+		}
+	}
 	p.UpdatedAt = time.Now()
 
 	if payload.Mode == "story" {
+		const maxStoryWorlds = 20
+		worldLevelCounts := [maxStoryWorlds]int{
+			10, 12, 15, 15, 18, // Act I: 70 levels
+			15, 16, 18, 20, 20, // Act II: 89 levels
+			20, 22, 24, 24, 26, // Act III: 116 levels
+			28, 30, 32, 35, 100, // Act IV: 225 levels (Total: 500 levels!)
+		}
+		getWorldMaxLevel := func(ch int) int {
+			if ch < 1 || ch > maxStoryWorlds {
+				return 10
+			}
+			return worldLevelCounts[ch-1]
+		}
+		getRequiredStarsToPassWorld := func(ch int) int {
+			cum := 0
+			for i := 0; i < ch && i < maxStoryWorlds; i++ {
+				cum += worldLevelCounts[i]
+			}
+			return (cum * 3) / 2
+		}
+
 		levelKey := fmt.Sprintf("ch%d_lvl%d", payload.Chapter, payload.Level)
-		
-		stars := 1
-		if payload.ItemsTotal > 0 {
-			ratio := float64(payload.ItemsGot) / float64(payload.ItemsTotal)
-			if ratio >= 1.0 {
-				stars = 3
-			} else if ratio >= 0.5 {
-				stars = 2
+
+		// Honor calibrated Story Mode stars (1..3) sent by scoring engine; fallback to item ratio if omitted
+		stars := payload.Stars
+		if stars < 1 || stars > 3 {
+			if payload.ItemsTotal > 0 {
+				ratio := float64(payload.ItemsGot) / float64(payload.ItemsTotal)
+				if ratio >= 1.0 {
+					stars = 3
+				} else if ratio >= 0.5 {
+					stars = 2
+				} else {
+					stars = 1
+				}
 			} else {
 				stars = 1
 			}
-		} else {
-			stars = 3
 		}
 
 		oldStars := p.StoryProgress.LevelStars[levelKey]
 		if stars > oldStars {
 			p.StoryProgress.LevelStars[levelKey] = stars
-			total := 0
-			for _, st := range p.StoryProgress.LevelStars {
-				total += st
-			}
-			p.StoryProgress.TotalStars = total
 		}
-
-		p.StoryProgress.LevelScores[levelKey] = models.LevelRecord{
-			Stars:          stars,
-			Moves:          payload.Moves,
-			TimeSec:        payload.TimeSec,
-			ItemsCollected: payload.ItemsGot,
-			TotalItems:     payload.ItemsTotal,
-			CompletedAt:    time.Now(),
+		total := 0
+		for _, st := range p.StoryProgress.LevelStars {
+			total += st
 		}
+		p.StoryProgress.TotalStars = total
 
-		if payload.Level >= p.StoryProgress.UnlockedLevel && payload.Chapter == p.StoryProgress.UnlockedChapter {
-			if payload.Level < 10 {
-				p.StoryProgress.UnlockedLevel = payload.Level + 1
-			} else {
-				if p.StoryProgress.TotalStars >= p.StoryProgress.UnlockedChapter*25 {
-					p.StoryProgress.UnlockedChapter++
-					p.StoryProgress.UnlockedLevel = 1
+		// Keep best personal record per Story level (highest stars, then fewest moves / fastest time)
+		prevRec, hasPrev := p.StoryProgress.LevelScores[levelKey]
+		if !hasPrev || stars > prevRec.Stars || (stars == prevRec.Stars && (payload.TimeSec < prevRec.TimeSec || payload.Moves < prevRec.Moves)) {
+			bestMoves := payload.Moves
+			bestTime := payload.TimeSec
+			if hasPrev && stars == prevRec.Stars {
+				if prevRec.Moves > 0 && prevRec.Moves < bestMoves {
+					bestMoves = prevRec.Moves
 				}
+				if prevRec.TimeSec > 0 && prevRec.TimeSec < bestTime {
+					bestTime = prevRec.TimeSec
+				}
+			}
+			p.StoryProgress.LevelScores[levelKey] = models.LevelRecord{
+				Stars:          stars,
+				Moves:          bestMoves,
+				TimeSec:        bestTime,
+				ItemsCollected: payload.ItemsGot,
+				TotalItems:     payload.ItemsTotal,
+				CompletedAt:    time.Now(),
+			}
+		}
+
+		if p.StoryProgress.UnlockedChapter < 1 {
+			p.StoryProgress.UnlockedChapter = 1
+		}
+		if p.StoryProgress.UnlockedLevel < 1 {
+			p.StoryProgress.UnlockedLevel = 1
+		}
+
+		// Unlock next level within the current frontier world
+		curMaxLvl := getWorldMaxLevel(p.StoryProgress.UnlockedChapter)
+		if payload.Chapter == p.StoryProgress.UnlockedChapter && payload.Level >= p.StoryProgress.UnlockedLevel && payload.Level < curMaxLvl {
+			p.StoryProgress.UnlockedLevel = payload.Level + 1
+		}
+
+		// Re-check world promotion (supports both beating World's final Boss level AND earning stars on earlier levels to clear the 1.5★/level gate!)
+		for p.StoryProgress.UnlockedChapter < maxStoryWorlds {
+			curCh := p.StoryProgress.UnlockedChapter
+			bossLvl := getWorldMaxLevel(curCh)
+			bossKey := fmt.Sprintf("ch%d_lvl%d", curCh, bossLvl)
+			reqStars := getRequiredStarsToPassWorld(curCh)
+			if p.StoryProgress.LevelStars[bossKey] > 0 && p.StoryProgress.TotalStars >= reqStars {
+				p.StoryProgress.UnlockedChapter = curCh + 1
+				p.StoryProgress.UnlockedLevel = 1
+			} else {
+				break
 			}
 		}
 	} else {

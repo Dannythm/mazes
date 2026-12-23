@@ -174,6 +174,12 @@ export class MazeGenerator {
       MazeGenerator.applyChaseLoops(grid, postRng, chal, mods);
     }
 
+    // Controlled deceptive multi-path routes & non-obvious inter-branch trap cycles
+    // when Trap Loops or Weave is enabled at Challenge > 55% on 10x10+ mazes!
+    if ((loops || weave) && chal > 55 && grid.size >= 10 && !mods.sliding) {
+      MazeGenerator.applyDeceptiveMultiPaths(grid, postRng, chal, Boolean(loops), Boolean(weave));
+    }
+
     // Initialize structural dynamic-wall state directly as part of maze generation
     if (mods.turnstiles && !mods.sliding && typeof grid.initTurnstiles === 'function') {
       grid.initTurnstiles(chal);
@@ -753,6 +759,45 @@ export class MazeGenerator {
       if (eDist < 0.35) modeScore -= 60;
     }
 
+    // High-challenge (>55%) "Anxiety / Near-Miss Detour" psychology:
+    // Reward solution paths that approach visually close to the Goal early/mid-run and then
+    // pull away for a full detour before finally looping back, plus visually close Start/Goal detours!
+    let teaseDetourBonus = 0;
+    if (chal > 55 && !antiAdjacent && !mods.sliding && solLen >= 10 && typeof grid.getNormalizedCellCoords === 'function') {
+      const pe = grid.getNormalizedCellCoords(grid.endCell);
+      const ps = grid.getNormalizedCellCoords(grid.startCell);
+      const startGoalDist = Math.hypot(ps.nx - pe.nx, ps.ny - pe.ny);
+
+      if (!mods.catMouse && !mods.snake && !mods.rotating && !mods.fog && startGoalDist < 0.50) {
+        teaseDetourBonus += (0.54 - startGoalDist) * Math.min(solLen, 90) * (0.9 + 1.1 * exp);
+      }
+
+      const startIdx = Math.max(2, Math.floor(solLen * 0.14));
+      const endTeaseIdx = Math.floor(solLen * 0.72);
+      let minApp = Infinity;
+      let minAppIdx = -1;
+      for (let i = startIdx; i <= endTeaseIdx; i++) {
+        const pi = grid.getNormalizedCellCoords(solPath[i]);
+        const dGoalEuc = Math.hypot(pi.nx - pe.nx, pi.ny - pe.ny);
+        if (dGoalEuc < minApp) {
+          minApp = dGoalEuc;
+          minAppIdx = i;
+        }
+      }
+      if (minAppIdx >= 0 && minApp < 0.38 && (solLen - minAppIdx) >= Math.max(8, Math.floor(solLen * 0.26))) {
+        let maxPullback = minApp;
+        for (let i = minAppIdx + 1; i < solLen; i++) {
+          const pi = grid.getNormalizedCellCoords(solPath[i]);
+          const dGoalEuc = Math.hypot(pi.nx - pe.nx, pi.ny - pe.ny);
+          if (dGoalEuc > maxPullback) maxPullback = dGoalEuc;
+        }
+        const pullback = maxPullback - minApp;
+        if (pullback >= 0.22) {
+          teaseDetourBonus += (0.44 - minApp) * 120 + pullback * (70 + 95 * exp);
+        }
+      }
+    }
+
     if (mods.catMouse || mods.snake) {
       let totalJunctions = 0;
       for (let i = 0; i < grid.cells.length; i++) {
@@ -781,7 +826,8 @@ export class MazeGenerator {
       goalTraps * trapWeight +
       Math.min(earlyDecoyBonus, 4) * 16 +
       weaveBonus +
-      modeScore -
+      modeScore +
+      teaseDetourBonus -
       shortStubs * (3.0 + 2.0 * exp)
     );
   }
@@ -1062,6 +1108,271 @@ export class MazeGenerator {
         }
         opened++;
         break;
+      }
+    }
+  }
+
+  // Controlled Deceptive Multi-Path Routes & Non-Obvious Inter-Branch Trap Cycles:
+  // Activated when Trap Loops or Weave is enabled at Challenge > 55% on 10x10+ mazes.
+  // 1) Adds 1..4 size-scaled alternate routes to the Goal whose length is strictly LONGER
+  //    (1.12x..1.90x) than the true optimal path L — splitting early and rejoining late so
+  //    they are never obvious, never create shortcuts, and reward careful step/Star-Hunt routing!
+  // 2) On 14x14+ at Challenge >= 66%, also adds 1..3 non-obvious cross-branch figure-8 trap cycles
+  //    that defeat wall-following without ever shortening the optimal solution.
+  static applyDeceptiveMultiPaths(grid, rng, chal = 60, loops = false, weave = false) {
+    if (!grid || !grid.startCell || !grid.endCell || grid.size < 10) return;
+
+    const bfsFrom = (origin) => {
+      const dist = new Map([[origin, 0]]);
+      const parent = new Map([[origin, null]]);
+      const q = [origin];
+      let h = 0;
+      while (h < q.length) {
+        const c = q[h++];
+        const d = dist.get(c);
+        for (let [dir, n] of c.neighbors.entries()) {
+          if (n && c.walls.get(dir) === false && !dist.has(n)) {
+            dist.set(n, d + 1);
+            parent.set(n, c);
+            q.push(n);
+          }
+        }
+      }
+      return { dist, parent };
+    };
+
+    const fromStart = bfsFrom(grid.startCell);
+    const fromGoal = bfsFrom(grid.endCell);
+    const baseSolDist = fromStart.dist.get(grid.endCell);
+    if (!baseSolDist || baseSolDist < 8) return;
+
+    const solPath = [];
+    const solIndex = new Map();
+    let cur = grid.endCell;
+    while (cur) {
+      solPath.push(cur);
+      cur = fromStart.parent.get(cur);
+    }
+    solPath.reverse();
+    solPath.forEach((c, idx) => solIndex.set(c, idx));
+
+    // Tag every cell with its branch ID & solution-path root index
+    const branchId = new Map();
+    const branchRootIdx = new Map();
+    let nextBranchId = 1;
+    for (let idx = 0; idx < solPath.length; idx++) {
+      const sc = solPath[idx];
+      branchId.set(sc, 0);
+      branchRootIdx.set(sc, idx);
+      for (let [dir, n] of sc.neighbors.entries()) {
+        if (n && sc.walls.get(dir) === false && !solIndex.has(n) && !branchId.has(n)) {
+          const bId = nextBranchId++;
+          const bq = [n];
+          let bh = 0;
+          branchId.set(n, bId);
+          branchRootIdx.set(n, idx);
+          while (bh < bq.length) {
+            const node = bq[bh++];
+            for (let [dd, nn] of node.neighbors.entries()) {
+              if (nn && node.walls.get(dd) === false && !branchId.has(nn)) {
+                branchId.set(nn, bId);
+                branchRootIdx.set(nn, idx);
+                bq.push(nn);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const restoreWall = (c, dir) => {
+      c.walls.set(dir, true);
+      const nb = c.neighbors.get(dir);
+      if (!nb) return;
+      for (let [opDir, opCell] of nb.neighbors.entries()) {
+        if (opCell === c) {
+          nb.walls.set(opDir, true);
+          break;
+        }
+      }
+    };
+
+    const wouldCreate2x2 = (c, dir) => {
+      if (grid.shape !== 'square' && grid.shape !== 'rectangle') return false;
+      const nb = c.neighbors.get(dir);
+      if (!nb) return false;
+      const perpPairs = (dir === 'up' || dir === 'down') ? ['left', 'right'] : ['up', 'down'];
+      for (let pDir of perpPairs) {
+        const cSide = c.neighbors.get(pDir);
+        const nbSide = nb.neighbors.get(pDir);
+        if (!cSide || !nbSide) continue;
+        if (c.walls.get(pDir) === false && nb.walls.get(pDir) === false) {
+          for (let [d2, n2] of cSide.neighbors.entries()) {
+            if (n2 === nbSide && cSide.walls.get(d2) === false) return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const shortestBetween = (a, b, limit = Infinity) => {
+      if (a === b) return 0;
+      const dist = new Map([[a, 0]]);
+      const q = [a];
+      let h = 0;
+      while (h < q.length) {
+        const curr = q[h++];
+        const d = dist.get(curr);
+        if (d >= limit) continue;
+        for (let [dir, n] of curr.neighbors.entries()) {
+          if (n && curr.walls.get(dir) === false && !dist.has(n)) {
+            if (n === b) return d + 1;
+            dist.set(n, d + 1);
+            q.push(n);
+          }
+        }
+      }
+      return Infinity;
+    };
+
+    // Size-balanced extra goal-path budget:
+    // 10-13: 1 | 14-21: 1-2 | 22-31: 2-3 | 32+: 3-4
+    let maxExtraPaths = 1;
+    if (grid.size >= 32) maxExtraPaths = chal >= 82 ? 4 : 3;
+    else if (grid.size >= 22) maxExtraPaths = chal >= 78 ? 3 : 2;
+    else if (grid.size >= 14) maxExtraPaths = chal >= 74 ? 2 : 1;
+
+    const minRootSpan = Math.max(6, Math.round(baseSolDist * 0.28));
+    const minAltLen = Math.ceil(baseSolDist * 1.12);
+    const maxAltLen = Math.floor(baseSolDist * 1.90);
+    const seenPairs = new Set();
+    const candidates = [];
+
+    for (let i = 0; i < grid.cells.length; i++) {
+      const u = grid.cells[i];
+      if (!u || u.isOver || u.isUnder || u === grid.startCell || u === grid.endCell) continue;
+      const uS = fromStart.dist.get(u);
+      const uG = fromGoal.dist.get(u);
+      if (uS === undefined || uG === undefined || uS < 3 || uG < 3) continue;
+      const uB = branchId.get(u);
+      const uR = branchRootIdx.get(u);
+      if (uB === undefined || uR === undefined) continue;
+
+      for (let [dir, v] of u.neighbors.entries()) {
+        if (!v || v.isOver || v.isUnder || u.walls.get(dir) === false) continue;
+        if (v === grid.startCell || v === grid.endCell) continue;
+        const pairKey = u.id < v.id ? `${u.id}|${v.id}` : `${v.id}|${u.id}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+
+        const vS = fromStart.dist.get(v);
+        const vG = fromGoal.dist.get(v);
+        if (vS === undefined || vG === undefined || vS < 3 || vG < 3) continue;
+        const vB = branchId.get(v);
+        const vR = branchRootIdx.get(v);
+        if (vB === undefined || vR === undefined || uB === vB) continue;
+        if (wouldCreate2x2(u, dir)) continue;
+
+        const rootSpan = Math.abs(uR - vR);
+        const bestAlt = Math.min(uS + 1 + vG, vS + 1 + uG);
+        if (rootSpan >= minRootSpan && bestAlt >= minAltLen && bestAlt <= maxAltLen) {
+          // Prefer non-obvious links: both endpoints hidden inside false branches,
+          // moderate overhead (~1.25x..1.55x ideal) so the decoy path feels genuinely plausible!
+          const offSpineBonus = (uB > 0 ? 18 : 0) + (vB > 0 ? 18 : 0);
+          const ratio = bestAlt / baseSolDist;
+          const plausibility = 30 - Math.abs(ratio - 1.32) * 45;
+          const spanBonus = Math.min(35, (rootSpan / baseSolDist) * 45);
+          const weaveBonus = (weave && (u.bridgePartner || v.bridgePartner)) ? 12 : 0;
+          const jitter = rng.nextFloat() * 8;
+          candidates.push({
+            u, v, dir,
+            score: offSpineBonus + plausibility + spanBonus + weaveBonus + jitter
+          });
+        }
+      }
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+
+    const openedCells = [];
+    let openedPaths = 0;
+    const minSepHops = Math.max(5, Math.floor(grid.size * 0.45));
+
+    for (let i = 0; i < candidates.length && openedPaths < maxExtraPaths; i++) {
+      const cand = candidates[i];
+      if (cand.u.walls.get(cand.dir) === false || wouldCreate2x2(cand.u, cand.dir)) continue;
+
+      // Keep multiple decoy routes well-separated across different areas of the maze
+      let tooClose = false;
+      for (let k = 0; k < openedCells.length; k++) {
+        if (shortestBetween(cand.u, openedCells[k], minSepHops) < minSepHops) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      cand.u.removeWall(cand.dir);
+      // Bulletproof check: never shorten the true shortest path Start -> Goal!
+      const verifiedDist = shortestBetween(grid.startCell, grid.endCell, baseSolDist);
+      if (verifiedDist < baseSolDist) {
+        restoreWall(cand.u, cand.dir);
+        continue;
+      }
+      openedCells.push(cand.u);
+      openedPaths++;
+    }
+
+    // Step B: Non-obvious inter-branch trap cycles ("non-Hamiltonian" figure-8 webs)
+    // on larger high-challenge mazes (14x14+, Challenge >= 66%) to break wall-following!
+    if (grid.size >= 14 && chal >= 66) {
+      const maxTrapCross = grid.size >= 24 ? 3 : (grid.size >= 18 ? 2 : 1);
+      const trapCandidates = [];
+      const seenTrap = new Set();
+
+      for (let i = 0; i < grid.cells.length; i++) {
+        const u = grid.cells[i];
+        if (!u || u.isOver || u.isUnder || u === grid.startCell || u === grid.endCell) continue;
+        const uB = branchId.get(u);
+        if (!uB || uB <= 0) continue; // Strictly inside false branches
+        const uS = fromStart.dist.get(u);
+        const uG = fromGoal.dist.get(u);
+        if (uS === undefined || uG === undefined || uS < 3 || uG < 3) continue;
+
+        for (let [dir, v] of u.neighbors.entries()) {
+          if (!v || v.isOver || v.isUnder || u.walls.get(dir) === false) continue;
+          const vB = branchId.get(v);
+          if (!vB || vB <= 0 || vB === uB) continue;
+          const pairKey = u.id < v.id ? `${u.id}|${v.id}` : `${v.id}|${u.id}`;
+          if (seenTrap.has(pairKey)) continue;
+          seenTrap.add(pairKey);
+          if (wouldCreate2x2(u, dir)) continue;
+
+          const vS = fromStart.dist.get(v);
+          const vG = fromGoal.dist.get(v);
+          if (vS === undefined || vG === undefined || vS < 3 || vG < 3) continue;
+          const bestAlt = Math.min(uS + 1 + vG, vS + 1 + uG);
+          if (bestAlt < Math.ceil(baseSolDist * 1.25)) continue;
+
+          trapCandidates.push({ u, v, dir, r: rng.nextFloat() });
+        }
+      }
+
+      trapCandidates.sort((a, b) => b.r - a.r);
+      let trapOpened = 0;
+      for (let i = 0; i < trapCandidates.length && trapOpened < maxTrapCross; i++) {
+        const tc = trapCandidates[i];
+        if (tc.u.walls.get(tc.dir) === false || wouldCreate2x2(tc.u, tc.dir)) continue;
+        const cycleLen = shortestBetween(tc.u, tc.v, 10);
+        if (cycleLen < 8) continue;
+
+        tc.u.removeWall(tc.dir);
+        const verifiedDist = shortestBetween(grid.startCell, grid.endCell, baseSolDist);
+        if (verifiedDist < baseSolDist) {
+          restoreWall(tc.u, tc.dir);
+          continue;
+        }
+        trapOpened++;
       }
     }
   }

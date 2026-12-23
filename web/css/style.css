@@ -1278,6 +1278,588 @@ input[type=range] {
   text-align: center;
 }
 
+/* Story Mode v1.0: Mario World / Candy Crush Map, Briefing Card, Unlock Modal & Achievements */
+.story-map-btn {
+  width: 100%;
+  margin-bottom: 6px;
+}
+
+.story-world-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.story-world-title-wrap {
+  flex: 1;
+  text-align: center;
+  min-width: 0;
+}
+
+.story-act-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  opacity: 0.78;
+}
+
+.story-world-title-wrap h2 {
+  font-size: 1.05rem;
+  margin: 2px 0 0;
+  line-height: 1.2;
+}
+
+.btn-world-step {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 2px solid #dfe6e9;
+  background: #fff;
+  color: var(--primary-color);
+  font-weight: 900;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.btn-world-step:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.story-briefing-card {
+  background: rgba(255, 255, 255, 0.78);
+  border: 2px solid #dfe6e9;
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+
+.briefing-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 800;
+  font-size: 0.85rem;
+}
+
+.briefing-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.briefing-pill {
+  font-size: 0.71rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(155, 89, 182, 0.14);
+  color: var(--primary-color);
+  border: 1px solid rgba(155, 89, 182, 0.3);
+}
+
+.briefing-tip {
+  font-size: 0.76rem;
+  font-weight: 700;
+  background: #fff9e6;
+  color: #8a5a00;
+  border-radius: 8px;
+  padding: 5px 8px;
+  border: 1px solid #ffeaa7;
+}
+
+.briefing-best {
+  font-size: 0.74rem;
+  opacity: 0.82;
+  font-weight: 700;
+}
+
+.level-selector {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 7px;
+}
+
+.level-card {
+  position: relative;
+  padding: 8px 6px;
+}
+
+.level-card.active {
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 2px rgba(155, 89, 182, 0.28);
+}
+
+.level-card.is-boss {
+  border-color: #f39c12;
+}
+
+.level-num {
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.level-mini-tag {
+  font-size: 0.68rem;
+  opacity: 0.76;
+  font-weight: 700;
+  margin-top: 1px;
+  text-align: center;
+}
+
+.level-stars-mini {
+  font-size: 0.82rem;
+  margin-top: 2px;
+}
+
+/* Winding Mario World / Candy Crush World Map Overlay */
+.story-map-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: linear-gradient(180deg, #fff5fb 0%, #eef4ff 100%);
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.story-map-overlay.hidden {
+  display: none;
+}
+
+.story-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.story-map-title {
+  margin: 0;
+  font-size: 1.25rem;
+  color: var(--primary-color);
+}
+
+.story-map-sub {
+  font-size: 0.82rem;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.story-toolkit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 2px solid #dfe6e9;
+  border-radius: var(--radius-md);
+}
+
+.toolkit-chip {
+  font-size: 0.73rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(155, 89, 182, 0.14);
+  border: 1px solid rgba(155, 89, 182, 0.35);
+  color: var(--primary-color);
+}
+
+.toolkit-chip.locked {
+  opacity: 0.42;
+  filter: grayscale(90%);
+  background: #f1f2f6;
+  border-style: dashed;
+  color: #7f8c8d;
+}
+
+.story-map-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 4px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.story-act-section {
+  background: rgba(255, 255, 255, 0.76);
+  border: 2px solid #dfe6e9;
+  border-radius: var(--radius-lg);
+  padding: 12px 14px 16px;
+  position: relative;
+}
+
+.story-act-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+  gap: 8px;
+}
+
+.story-act-title {
+  font-size: 1rem;
+  font-weight: 900;
+  color: var(--primary-color);
+}
+
+.story-act-sub {
+  font-size: 0.78rem;
+  font-weight: 700;
+  opacity: 0.72;
+}
+
+.story-trail-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 8px 4px;
+}
+
+@media (max-width: 720px) {
+  .story-trail-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.story-trail-line {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 42%;
+  height: 6px;
+  background: repeating-linear-gradient(90deg, rgba(155, 89, 182, 0.32) 0 12px, transparent 12px 20px);
+  border-radius: 4px;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.world-node {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-radius: 16px;
+  border: 3px solid var(--node-accent, #9b59b6);
+  background: #ffffff;
+  cursor: pointer;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+  text-align: center;
+}
+
+.world-node:active {
+  transform: scale(0.96);
+}
+
+.world-node.is-current {
+  box-shadow: 0 0 0 4px rgba(243, 156, 18, 0.45), 0 6px 16px rgba(0, 0, 0, 0.14);
+}
+
+.world-node.is-mastered {
+  background: linear-gradient(180deg, #ffffff 0%, #fffbe6 100%);
+}
+
+.world-node.is-locked {
+  opacity: 0.55;
+  filter: grayscale(75%);
+  border-style: dashed;
+  cursor: not-allowed;
+  background: #f1f2f6;
+}
+
+.world-node-avatar {
+  position: absolute;
+  top: -14px;
+  right: -6px;
+  font-size: 1.35rem;
+  background: #fff;
+  border: 2px solid #f39c12;
+  border-radius: 50%;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}
+
+.world-node-icon {
+  font-size: 1.7rem;
+  line-height: 1;
+}
+
+.world-node-num {
+  font-size: 0.68rem;
+  font-weight: 900;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+
+.world-node-name {
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.world-node-stars {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #d35400;
+}
+
+.world-node-tag {
+  font-size: 0.64rem;
+  font-weight: 700;
+  opacity: 0.78;
+}
+
+/* Enhanced Start Overlay Badges */
+.start-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+  margin: 4px 0 6px;
+}
+
+.start-badges.hidden {
+  display: none;
+}
+
+/* Custom Mode Story-Locked Controls */
+.picker-btn.story-locked,
+.fog-trace-btn.story-locked {
+  opacity: 0.42;
+  filter: grayscale(85%);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.dev-mode-badge {
+  margin-top: 2px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 2px solid #00b894;
+  background: #e8fff9;
+  color: #007965;
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.dev-mode-badge.hidden {
+  display: none;
+}
+
+/* Unlock Celebration Modal */
+.unlock-modal-content {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  background: linear-gradient(180deg, #ffffff 0%, #fff9db 100%);
+  border: 4px solid #f1c40f;
+}
+
+.unlock-banner {
+  font-size: 1.45rem;
+  font-weight: 900;
+  color: #d35400;
+}
+
+.unlock-icon-big {
+  font-size: 3.4rem;
+  line-height: 1;
+}
+
+.unlock-reward-pill {
+  font-size: 0.96rem;
+  font-weight: 800;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgba(155, 89, 182, 0.14);
+  border: 2px solid var(--primary-color);
+  color: var(--primary-color);
+}
+
+.unlock-sub {
+  margin: 0;
+  font-size: 0.88rem;
+  opacity: 0.82;
+  font-weight: 700;
+}
+
+/* Achievement Toast Notification */
+.achievement-toast {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #2d3436 0%, #1e272e 100%);
+  color: #ffffff;
+  border: 2px solid #f1c40f;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+.achievement-toast.hidden {
+  display: none;
+}
+
+.ach-toast-icon {
+  font-size: 1.6rem;
+}
+
+.ach-toast-tag {
+  font-size: 0.65rem;
+  font-weight: 900;
+  letter-spacing: 0.8px;
+  color: #f1c40f;
+}
+
+.ach-toast-name {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+/* Achievements Grid inside Profile Stats Modal */
+.ach-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 10px 0;
+}
+
+.ach-filter-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 2px solid #dfe6e9;
+  background: #f8f9fa;
+  color: var(--text-color);
+  font-family: inherit;
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.ach-filter-btn.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.ach-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .ach-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ach-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  border: 2px solid #ffeaa7;
+  background: #fffdf0;
+}
+
+.ach-card.tier-brutal {
+  border-color: #ff7675;
+}
+
+.ach-card.tier-mythic {
+  border-color: #a29bfe;
+  background: linear-gradient(135deg, #fffdf0 0%, #f5f0ff 100%);
+}
+
+.ach-card.locked {
+  opacity: 0.56;
+  filter: grayscale(75%);
+  border-color: #dfe6e9;
+  border-style: dashed;
+  background: #f8f9fa;
+}
+
+.ach-card-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.ach-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ach-tier-badge {
+  font-size: 0.6rem;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.ach-tier-badge.tier-hard {
+  background: #ffeaa7;
+  color: #b7791f;
+}
+
+.ach-tier-badge.tier-brutal {
+  background: #fab1a0;
+  color: #b71c1c;
+}
+
+.ach-tier-badge.tier-mythic {
+  background: #6c5ce7;
+  color: #ffffff;
+}
+
+.ach-card-icon {
+  font-size: 1.65rem;
+  flex-shrink: 0;
+}
+
+.ach-card-name {
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.ach-card-desc {
+  font-size: 0.72rem;
+  opacity: 0.8;
+  font-weight: 600;
+}
+
 .level-card.active {
   border-color: var(--primary-color);
   background: #f0edff;
@@ -1291,4 +1873,35 @@ input[type=range] {
 .level-stars-mini {
   font-size: 0.8rem;
   color: #f1c40f;
+}
+
+.story-tier-pager {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.story-tier-btn {
+  flex: 1 0 18%;
+  padding: 4px 3px;
+  border-radius: 8px;
+  border: 2px solid #dfe6e9;
+  background: #ffffff;
+  color: var(--text-color);
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.story-tier-btn.active {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: #ffffff;
+}
+
+.story-tier-btn.locked {
+  opacity: 0.55;
 }

@@ -4,15 +4,17 @@ import "time"
 
 // Profile represents a child or user playing the game.
 type Profile struct {
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Avatar        string            `json:"avatar"`        // e.g. "unicorn", "fairy", "rocket", "dino", "car"
-	Theme         string            `json:"theme"`         // "magic" or "space"
-	TotalSolved   int               `json:"total_solved"`
+	ID              string            `json:"id"`
+	Name            string            `json:"name"`
+	Avatar          string            `json:"avatar"`           // e.g. "unicorn", "fairy", "rocket", "dino", "car"
+	Theme           string            `json:"theme"`               // "magic" or "space"
+	DevMode         bool              `json:"dev_mode,omitempty"`  // Runtime-only flag granted via server CLI `-dev <username>`
+	TotalSolved     int               `json:"total_solved"`
 	TotalMoves    int               `json:"total_moves"`
 	TotalTimeSec  float64           `json:"total_time_sec"`
-	TotalResets   int               `json:"total_resets"`
-	StoryProgress StoryProgress     `json:"story_progress"`
+	TotalResets        int               `json:"total_resets"`
+	EarnedAchievements []string          `json:"earned_achievements,omitempty"`
+	StoryProgress      StoryProgress     `json:"story_progress"`
 	MazeRecords   map[string]Record `json:"maze_records"`  // Record by maze seed/type
 	CreatedAt     time.Time         `json:"created_at"`
 	UpdatedAt     time.Time         `json:"updated_at"`
@@ -59,8 +61,9 @@ type MazeSolvePayload struct {
 	Resets     int     `json:"resets"`
 	ItemsGot   int     `json:"items_got,omitempty"`
 	ItemsTotal int     `json:"items_total,omitempty"`
-	Stars      int     `json:"stars,omitempty"`
-	Percentile int     `json:"percentile,omitempty"`
+	Stars              int      `json:"stars,omitempty"`
+	Percentile         int      `json:"percentile,omitempty"`
+	EarnedAchievements []string `json:"earned_achievements,omitempty"`
 }
 
 // CreateProfilePayload is sent when creating a new profile.

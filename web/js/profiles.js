@@ -1,4 +1,5 @@
-import { APIClient } from './api.js?v=2.0.7';
+import { APIClient } from './api.js?v=3.0.0';
+import { computeProfileAchievements } from './modes/storyCampaign.js?v=3.0.0';
 
 const AVATAR_ICONS = {
   unicorn: '🦄',
@@ -27,6 +28,7 @@ export class ProfileManager {
     this.activeProfile = null;
     this._openedCreateFromMenu = false;
     this.activeStatsTab = 'records';
+    this.activeAchFilter = 'all';
 
     this.initUI();
   }
@@ -74,6 +76,7 @@ export class ProfileManager {
     this.editNameInput = document.getElementById('editProfileName');
     this.editAvatarPicker = document.getElementById('editAvatarPicker');
     this.editThemePicker = document.getElementById('editThemePicker');
+    this.editDevModeBadge = document.getElementById('editDevModeBadge');
 
     // Stats & Records Modal Elements
     this.statsModal = document.getElementById('statsModal');
@@ -217,6 +220,9 @@ export class ProfileManager {
       this.editThemePicker.querySelectorAll('.avatar-opt').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.theme === curTheme);
       });
+    }
+    if (this.editDevModeBadge) {
+      this.editDevModeBadge.classList.toggle('hidden', !Boolean(this.activeProfile.dev_mode));
     }
 
     this.editModal.classList.remove('hidden');
@@ -476,7 +482,7 @@ export class ProfileManager {
     if (nameEl) nameEl.textContent = `${p.name}'s Stats & Records`;
     if (subEl) {
       const themeLabel = p.theme === 'space' ? '🚀 Space Dark' : '🌸 Magic Pink';
-      subEl.textContent = `${themeLabel} Theme`;
+      subEl.textContent = p.dev_mode ? `${themeLabel} Theme · 🛠️ Developer Mode` : `${themeLabel} Theme`;
     }
 
     const solved = p.total_solved || 0;
@@ -571,6 +577,80 @@ export class ProfileManager {
         list.appendChild(row);
       });
       body.appendChild(list);
+      return;
+    }
+
+    if (tabName === 'achievements') {
+      const ach = computeProfileAchievements(p);
+      const summary = document.createElement('div');
+      summary.className = 'stats-bests-row';
+      summary.innerHTML = `
+        <div class="stats-best-pill">
+          <div class="stats-best-val">🏅 ${ach.earnedCount} / ${ach.total}</div>
+          <div class="stats-best-lbl">Total Medals</div>
+        </div>
+        <div class="stats-best-pill">
+          <div class="stats-best-val">📖 ${ach.byCategory.story.earned}/${ach.byCategory.story.total}</div>
+          <div class="stats-best-lbl">Story Medals</div>
+        </div>
+        <div class="stats-best-pill">
+          <div class="stats-best-val">🎨 ${ach.byCategory.custom.earned}/${ach.byCategory.custom.total}</div>
+          <div class="stats-best-lbl">Custom Feats</div>
+        </div>
+      `;
+      body.appendChild(summary);
+
+      // Category filter pills (All / Story / Custom Feats / Milestones)
+      const filterRow = document.createElement('div');
+      filterRow.className = 'ach-filter-row';
+      const filters = [
+        { key: 'all', label: `All (${ach.earnedCount}/${ach.total})` },
+        { key: 'custom', label: `🎨 Custom Feats (${ach.byCategory.custom.earned}/${ach.byCategory.custom.total})` },
+        { key: 'story', label: `📖 Story (${ach.byCategory.story.earned}/${ach.byCategory.story.total})` },
+        { key: 'milestone', label: `🏆 Milestones (${ach.byCategory.milestone.earned}/${ach.byCategory.milestone.total})` }
+      ];
+      filters.forEach(f => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `ach-filter-btn${this.activeAchFilter === f.key ? ' active' : ''}`;
+        btn.textContent = f.label;
+        btn.addEventListener('click', () => {
+          this.activeAchFilter = f.key;
+          this.renderStatsTab('achievements');
+        });
+        filterRow.appendChild(btn);
+      });
+      body.appendChild(filterRow);
+
+      const grid = document.createElement('div');
+      grid.className = 'ach-grid';
+      const ordered = ach.earned.concat(ach.locked).filter(item =>
+        this.activeAchFilter === 'all' || item.category === this.activeAchFilter
+      );
+      const tierLabels = {
+        hard: '<span class="ach-tier-badge tier-hard">HARD</span>',
+        brutal: '<span class="ach-tier-badge tier-brutal">BRUTAL</span>',
+        mythic: '<span class="ach-tier-badge tier-mythic">MYTHIC</span>'
+      };
+      ordered.forEach(item => {
+        const isEarned = ach.earnedIds.has(item.id);
+        const card = document.createElement('div');
+        card.className = `ach-card${isEarned ? '' : ' locked'}${item.tier && item.tier !== 'normal' ? ` tier-${item.tier}` : ''}`;
+        const badgeHtml = tierLabels[item.tier] || '';
+        const catTag = item.category === 'custom' ? '🎨 ' : '';
+        card.innerHTML = `
+          <span class="ach-card-icon">${isEarned ? item.icon : '🔒'}</span>
+          <div class="ach-card-body">
+            <div class="ach-card-head">
+              <span class="ach-card-name">${catTag}${item.name}</span>
+              ${badgeHtml}
+            </div>
+            <div class="ach-card-desc">${item.desc}</div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+      body.appendChild(grid);
       return;
     }
 

@@ -44,6 +44,26 @@ export class Renderer2D {
     this.collectibleOrdered = false;
     this.nextItemOrder = 1;
     this.goalUnlockAnimProgress = 1;
+    this.worldPalette = null;
+  }
+
+  setWorldPalette(palette) {
+    this.worldPalette = palette || null;
+  }
+
+  getPaletteColors() {
+    const isSpace = this.theme === 'space';
+    if (this.worldPalette) {
+      const sub = isSpace ? this.worldPalette.dark : this.worldPalette.light;
+      if (sub) return sub;
+    }
+    return {
+      bg: null,
+      wall: isSpace ? '#81ecec' : '#6c5ce7',
+      outer: isSpace ? '#00cec9' : '#9b59b6',
+      trail: isSpace ? '#00cec9' : '#e84393',
+      glow: isSpace ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)'
+    };
   }
 
   setFog(enabled) {
@@ -265,6 +285,14 @@ export class Renderer2D {
 
     this.ctx.clearRect(0, 0, width, height);
     if (!grid || !grid.cells || grid.cells.length === 0) return;
+
+    const pal = this.getPaletteColors();
+    if (pal.bg) {
+      this.ctx.save();
+      this.ctx.fillStyle = pal.bg;
+      this.ctx.fillRect(0, 0, width, height);
+      this.ctx.restore();
+    }
 
     this.playerCell = playerCell;
     this.pathHistory = pathHistory;
@@ -1582,9 +1610,10 @@ export class Renderer2D {
     }
     if (pts.length < 2) return;
 
+    const pal = this.getPaletteColors();
     // Pass 1: Soft Translucent Outer Glow
     this.ctx.lineWidth = brushWidth * 1.25;
-    this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
+    this.ctx.strokeStyle = pal.glow;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     this.traceSmoothSplinePath(this.ctx, pts);
@@ -1592,7 +1621,7 @@ export class Renderer2D {
 
     // Pass 2: Solid Felt-Tip Core
     this.ctx.lineWidth = brushWidth;
-    this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#e84393';
+    this.ctx.strokeStyle = pal.trail;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     this.traceSmoothSplinePath(this.ctx, pts);
@@ -1622,9 +1651,10 @@ export class Renderer2D {
     }
     smoothed.push(pts[pts.length - 1]);
 
+    const pal = this.getPaletteColors();
     // Pass 1: Soft Translucent Outer Glow
     this.ctx.lineWidth = brushWidth * 1.25;
-    this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
+    this.ctx.strokeStyle = pal.glow;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     this.traceSmoothSplinePath(this.ctx, smoothed);
@@ -1632,7 +1662,7 @@ export class Renderer2D {
 
     // Pass 2: Solid Felt-Tip Core
     this.ctx.lineWidth = brushWidth;
-    this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#e84393';
+    this.ctx.strokeStyle = pal.trail;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     this.traceSmoothSplinePath(this.ctx, smoothed);
@@ -1684,7 +1714,7 @@ export class Renderer2D {
 
     // Outer frame: solid for native Square/Rect, portal-dashed on Sliding, omitted for custom masked shapes (boundary cell walls form the shape!)
     const frameW = Math.max(6, Math.floor(cellSize * 0.22));
-    const frameColor = isSpace ? '#00cec9' : '#9b59b6';
+    const frameColor = this.getPaletteColors().outer;
     if (!grid.isCustomMesh) {
       this.ctx.lineWidth = frameW;
       this.ctx.strokeStyle = frameColor;
@@ -1828,7 +1858,7 @@ export class Renderer2D {
 
     this.ctx.beginPath();
     const baseWallW = Math.max(4, Math.floor(cellSize * 0.14));
-    const wallColor = isSpace ? '#81ecec' : '#6c5ce7';
+    const wallColor = this.getPaletteColors().wall;
 
     if (isSliding) {
       for (const seg of grid._slidingSegments) {
@@ -2278,7 +2308,7 @@ export class Renderer2D {
     if (!grid.isCustomMesh) {
       this.ctx.beginPath();
       this.ctx.lineWidth = 6;
-      this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+      this.ctx.strokeStyle = this.getPaletteColors().outer;
       const outerRadius = (R + 0.5) * hexR * 1.732;
       for (let i = 0; i < 6; i++) {
         const angle = (i * 60) * (Math.PI / 180);
@@ -2388,7 +2418,7 @@ export class Renderer2D {
     }
 
     const baseWallW = Math.max(3, hexR * 0.14);
-    const wallColor = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
+    const wallColor = this.getPaletteColors().wall;
     this.ctx.beginPath();
 
     if (isSliding) {
@@ -2430,7 +2460,7 @@ export class Renderer2D {
 
     // Re-stroke crisp outer border ON TOP of clipped sliding walls (native hex OR custom masked hex silhouette!)
     if (isSliding) {
-      const borderColor = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+      const borderColor = this.getPaletteColors().outer;
       if (!grid.isCustomMesh) {
         this.ctx.beginPath();
         this.ctx.lineWidth = 6;
@@ -2600,7 +2630,7 @@ export class Renderer2D {
     if (!grid.isCustomMesh) {
       this.ctx.beginPath();
       this.ctx.lineWidth = 6;
-      this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+      this.ctx.strokeStyle = this.getPaletteColors().outer;
       this.ctx.moveTo(centerX, topY);
       this.ctx.lineTo(centerX + numRows * side * 0.5, topY + numRows * h);
       this.ctx.lineTo(centerX - numRows * side * 0.5, topY + numRows * h);
@@ -2712,7 +2742,7 @@ export class Renderer2D {
     }
 
     const baseWallW = Math.max(2.6, Math.min(4.2, side * 0.11));
-    const wallColor = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
+    const wallColor = this.getPaletteColors().wall;
     this.ctx.beginPath();
 
     if (isSliding) {
@@ -2825,7 +2855,7 @@ export class Renderer2D {
 
     // Re-stroke crisp outer border ON TOP of clipped sliding triangle walls
     if (isSliding) {
-      const borderColor = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+      const borderColor = this.getPaletteColors().outer;
       if (!grid.isCustomMesh) {
         this.ctx.beginPath();
         this.ctx.lineWidth = 6;
@@ -3107,9 +3137,10 @@ export class Renderer2D {
     const effectiveRingStep = isStar ? (outerR * 0.58) / totalRings : outerR / totalRings;
     const brushWidth = Math.max(3.5, Math.min(14, effectiveRingStep * 0.42));
 
+    const pal = this.getPaletteColors();
     // Pass 1: Soft Translucent Outer Glow
     this.ctx.lineWidth = brushWidth * 1.3;
-    this.ctx.strokeStyle = this.theme === 'space' ? 'rgba(0, 206, 201, 0.35)' : 'rgba(232, 67, 147, 0.35)';
+    this.ctx.strokeStyle = pal.glow;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     tracePath(this.ctx);
@@ -3117,7 +3148,7 @@ export class Renderer2D {
 
     // Pass 2: Solid Core
     this.ctx.lineWidth = brushWidth;
-    this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#e84393';
+    this.ctx.strokeStyle = pal.trail;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     tracePath(this.ctx);
@@ -3135,7 +3166,7 @@ export class Renderer2D {
 
     this.ctx.beginPath();
     this.ctx.lineWidth = Math.max(3.5, Math.min(6, valleyRingStep * 0.28));
-    this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+    this.ctx.strokeStyle = this.getPaletteColors().outer;
     this.ctx.lineCap = 'round';
     this.ctx.lineJoin = 'round';
     this.drawStarBoundary(centerX, centerY, outerR, 5);
@@ -3227,7 +3258,7 @@ export class Renderer2D {
     });
     const starWallW = Math.max(1.8, Math.min(3.5, valleyRingStep * 0.16));
     this.traceSlitherWallSegments(grid, width, height);
-    this.strokeStyledWalls(starWallW, this.theme === 'space' ? '#81ecec' : '#6c5ce7');
+    this.strokeStyledWalls(starWallW, this.getPaletteColors().wall);
 
     const markerR = Math.max(5.5, Math.min(18, valleyRingStep * 0.44));
     const avatarR = Math.max(6.5, Math.min(20, valleyRingStep * 0.48));
@@ -3289,7 +3320,7 @@ export class Renderer2D {
 
     this.ctx.beginPath();
     this.ctx.lineWidth = 6;
-    this.ctx.strokeStyle = this.theme === 'space' ? '#00cec9' : '#9b59b6';
+    this.ctx.strokeStyle = this.getPaletteColors().outer;
     this.ctx.arc(centerX, centerY, maxRadius, 0, Math.PI * 2);
     this.ctx.stroke();
 
@@ -3331,7 +3362,7 @@ export class Renderer2D {
     }
 
     const circWallW = isSwirl ? 3.5 : 3;
-    const circWallColor = this.theme === 'space' ? '#81ecec' : '#6c5ce7';
+    const circWallColor = this.getPaletteColors().wall;
     this.ctx.beginPath();
 
     grid.cells.forEach(c => {

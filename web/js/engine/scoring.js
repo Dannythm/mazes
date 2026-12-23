@@ -1,4 +1,4 @@
-import { Renderer2D } from './renderer2d.js?v=2.0.7';
+import { Renderer2D } from './renderer2d.js?v=3.0.0';
 
 // Abramowitz & Stegun 7.1.26 rational approximation for standard normal CDF Phi(z) (max error < 1.5e-7)
 function normalCDF(z) {
@@ -236,7 +236,9 @@ export function evaluateCustomScore({
   timeSec,
   resets = 0,
   mouseEscapeSteps = 0,
-  snakeRespawns = 0
+  snakeRespawns = 0,
+  minStars = 0,
+  threeStarPct = 90
 }) {
   const base = baseline || {
     optimalSteps: 12,
@@ -395,21 +397,21 @@ export function evaluateCustomScore({
   const timePercentile = toPct(zTime);
   const percentile = Math.max(0, Math.min(99, Math.round(normalCDF(zCombined) * 100)));
 
-  // Exact requested star thresholds:
-  // >= 90: 3 stars | 50..89: 2 stars | 20..49: 1 star | < 20: 0 stars
-  let stars = 0;
-  let rankLabel = 'Keep Practicing!';
-  let banner = '🧩 MAZE COMPLETED!';
-  if (percentile >= 90) {
+  // Calibrated star thresholds (Custom Mode: 90/50/20/0; Story Mode passes minStars=1 & forgiving threeStarPct in early worlds!)
+  const star3Cutoff = Math.max(70, Math.min(95, threeStarPct || 90));
+  let stars = Math.max(0, minStars || 0);
+  let rankLabel = stars >= 1 ? 'Level Cleared!' : 'Keep Practicing!';
+  let banner = stars >= 1 ? '✨ MAZE SOLVED! ✨' : '🧩 MAZE COMPLETED!';
+  if (percentile >= star3Cutoff) {
     stars = 3;
     rankLabel = 'Master Explorer!';
     banner = '🏆 MASTER SOLVE! 🏆';
   } else if (percentile >= 50) {
-    stars = 2;
+    stars = Math.max(2, stars);
     rankLabel = 'Great Job!';
     banner = '🎉 MAZE SOLVED! 🎉';
   } else if (percentile >= 20) {
-    stars = 1;
+    stars = Math.max(1, stars);
     rankLabel = 'Good Effort!';
     banner = '✨ MAZE SOLVED! ✨';
   }

@@ -13,8 +13,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=2.0.7">
-  <link rel="stylesheet" href="css/theme.css?v=2.0.7">
+  <link rel="stylesheet" href="css/style.css?v=3.0.0">
+  <link rel="stylesheet" href="css/theme.css?v=3.0.0">
 </head>
 <body class="theme-magic">
 
@@ -228,8 +228,20 @@
       <!-- Story Mode Control Panel -->
       <section id="storyControls" class="control-panel hidden">
         <div class="story-header">
-          <h2 id="storyWorldTitle">World 1: Magic Forest 🌲</h2>
-          <div class="story-stars-needed" id="storyGateInfo">Gather 25 ⭐ to unlock World 2</div>
+          <button type="button" id="btnOpenStoryMap" class="btn btn-primary btn-sm story-map-btn">🗺️ World Map (20 Worlds)</button>
+          <div class="story-world-nav">
+            <button type="button" id="btnPrevWorld" class="btn-world-step" title="Previous World">◀</button>
+            <div class="story-world-title-wrap">
+              <div class="story-act-badge" id="storyActBadge">🌱 Act I · Foundations</div>
+              <h2 id="storyWorldTitle">World 1: Magic Forest 🌲</h2>
+            </div>
+            <button type="button" id="btnNextWorld" class="btn-world-step" title="Next World">▶</button>
+          </div>
+          <div class="story-stars-needed" id="storyGateInfo">Gather 15 ⭐ to unlock World 2</div>
+        </div>
+
+        <div class="story-briefing-card" id="storyBriefingCard">
+          <!-- Active level modifiers, personal best & debut tip -->
         </div>
 
         <div class="level-selector" id="levelGrid">
@@ -255,11 +267,29 @@
         <div class="canvas-wrapper" id="canvasWrapper">
           <canvas id="gameCanvas"></canvas>
 
+          <!-- STORY MODE MARIO / CANDY CRUSH WORLD MAP OVERLAY -->
+          <div id="storyMapOverlay" class="story-map-overlay hidden">
+            <div class="story-map-header">
+              <div>
+                <h2 class="story-map-title">🗺️ Explorer's World Map</h2>
+                <div class="story-map-sub" id="storyMapProgress">0 / 600 ⭐ · 0 / 20 Worlds Mastered</div>
+              </div>
+              <button type="button" id="btnCloseStoryMap" class="btn btn-secondary btn-sm">▶️ Current Level</button>
+            </div>
+            <div class="story-toolkit-bar" id="storyToolkitBar">
+              <!-- Unlocked shapes & mechanics pills -->
+            </div>
+            <div class="story-map-scroll" id="storyMapScroll">
+              <!-- 4 Acts x winding Candy Crush / Mario World nodes rendered dynamically -->
+            </div>
+          </div>
+
           <!-- START MAZE OVERLAY -->
           <div id="startOverlay" class="start-overlay">
             <div class="start-box">
-              <h2>READY TO EXPLORE? 🚀</h2>
-              <p>Look at the maze, then click Start when ready!</p>
+              <h2 id="startTitle">READY TO EXPLORE? 🚀</h2>
+              <div class="start-badges hidden" id="startBadges"></div>
+              <p id="startSubtitle">Look at the maze, then click Start when ready!</p>
               <button id="btnStartMaze" class="btn btn-primary btn-large glow-btn">▶️ START MAZE!</button>
             </div>
           </div>
@@ -351,6 +381,9 @@
               <button type="button" class="avatar-opt" data-theme="space">🚀 Space Dark</button>
             </div>
           </div>
+          <div class="dev-mode-badge hidden" id="editDevModeBadge">
+            🛠️ Developer Mode Active — All Custom Modes & 500 Story Levels Unlocked
+          </div>
           <button id="btnSaveEditProfile" class="btn btn-primary">💾 Save Changes</button>
         </div>
       </div>
@@ -376,8 +409,9 @@
 
         <div class="stats-tabs" id="statsTabs">
           <button type="button" class="stats-tab active" data-tab="records">🏆 Records</button>
-          <button type="button" class="stats-tab" data-tab="story">⭐ Story Mode</button>
-          <button type="button" class="stats-tab" data-tab="family">👥 Leaderboard</button>
+          <button type="button" class="stats-tab" data-tab="story">⭐ Story</button>
+          <button type="button" class="stats-tab" data-tab="achievements">🏅 Medals</button>
+          <button type="button" class="stats-tab" data-tab="family">👥 Family</button>
         </div>
 
         <div class="stats-tab-body" id="statsTabBody">
@@ -425,6 +459,27 @@
       </div>
     </div>
 
+    <!-- New Sandbox Unlock Celebration Modal -->
+    <div id="unlockModal" class="modal hidden">
+      <div class="modal-content unlock-modal-content">
+        <div class="unlock-banner">🎉 NEW UNLOCK EARNED! 🎉</div>
+        <div class="unlock-icon-big" id="unlockIconBig">🌟</div>
+        <h3 id="unlockWorldClear">World 1 Mastered!</h3>
+        <div class="unlock-reward-pill" id="unlockRewardText">Unlocked in Custom Mazes!</div>
+        <p class="unlock-sub" id="unlockSubText">You can now use this in Custom Mazes anytime!</p>
+        <button type="button" id="btnCloseUnlockModal" class="btn btn-primary btn-large">✨ Awesome!</button>
+      </div>
+    </div>
+
+    <!-- Achievement Notification Toast -->
+    <div id="achievementToast" class="achievement-toast hidden">
+      <span class="ach-toast-icon" id="achToastIcon">🏅</span>
+      <div class="ach-toast-text">
+        <div class="ach-toast-tag">ACHIEVEMENT UNLOCKED!</div>
+        <div class="ach-toast-name" id="achToastName">First Footsteps</div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Lightweight diagnostic banner (stays invisible unless an uncaught JS error occurs on a device without DevTools) -->
@@ -451,6 +506,6 @@
   </script>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="js/main.js?v=2.0.7"></script>
+  <script type="module" src="js/main.js?v=3.0.0"></script>
 </body>
 </html>

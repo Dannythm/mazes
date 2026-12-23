@@ -221,6 +221,33 @@ class SoundSynth {
       osc.stop(now + offset + 0.05);
     });
   }
+
+  playUnlockFanfare() {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const notes = [
+      { f: 523.25, t: 0.00, d: 0.14 },
+      { f: 659.25, t: 0.09, d: 0.14 },
+      { f: 783.99, t: 0.18, d: 0.16 },
+      { f: 1046.50, t: 0.28, d: 0.22 },
+      { f: 1318.51, t: 0.40, d: 0.42 }
+    ];
+    notes.forEach(item => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(item.f, now + item.t);
+      gain.gain.setValueAtTime(0.24, now + item.t);
+      gain.gain.exponentialRampToValueAtTime(0.01, now + item.t + item.d);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now + item.t);
+      osc.stop(now + item.t + item.d);
+    });
+  }
 }
 
 export const sound = new SoundSynth();
