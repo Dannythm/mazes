@@ -1,4 +1,4 @@
-import { Renderer2D } from './renderer2d.js?v=3.0.0';
+import { Renderer2D } from './renderer2d.js?v=3.1.0';
 
 // Abramowitz & Stegun 7.1.26 rational approximation for standard normal CDF Phi(z) (max error < 1.5e-7)
 function normalCDF(z) {
@@ -286,6 +286,12 @@ export function evaluateCustomScore({
   if (cfg.fog) {
     idealStepMult *= (cfg.fogTrace === 'none' ? 1.35 : (cfg.fogTrace === 'ghost' ? 1.22 : 1.14));
   }
+  if (cfg.invisible) {
+    const invM = cfg.invisibleMode || 'reveal';
+    const invT = cfg.invisibleTrace || 'full';
+    const traceMult = invT === 'none' ? 1.18 : (invT === 'ghost' ? 1.09 : 1.0);
+    idealStepMult *= (invM === 'pure' ? 1.58 : (invM === 'pulse' ? 1.35 : 1.18)) * traceMult;
+  }
   if (cfg.snake) idealStepMult *= (chal > 85 ? 1.12 : 1.06);
   if (cfg.weave && dynCount === 0) idealStepMult *= 1.03;
   if (cfg.turnstiles && !cfg.sliding) idealStepMult *= (1.06 + 0.05 * chalNorm);
@@ -293,6 +299,12 @@ export function evaluateCustomScore({
   // Pure Fog search overhead on larger boards (finding the unseen goal takes scanning)
   const fogSearchBonus = cfg.fog
     ? Math.round(Math.sqrt(base.totalCells) * (cfg.fogTrace === 'none' ? 0.90 : (cfg.fogTrace === 'ghost' ? 0.45 : 0.20)))
+    : 0;
+  const invSearchBonus = cfg.invisible
+    ? Math.round(Math.sqrt(base.totalCells) * (
+        (cfg.invisibleMode === 'pure' ? 1.15 : (cfg.invisibleMode === 'pulse' ? 0.65 : 0.30)) +
+        (cfg.invisibleTrace === 'none' ? 0.45 : (cfg.invisibleTrace === 'ghost' ? 0.22 : 0))
+      ))
     : 0;
 
   // Cat & Mouse: bounded credit for steps the mouse genuinely fled during the chase
@@ -302,7 +314,7 @@ export function evaluateCustomScore({
 
   const idealSteps = Math.max(
     1,
-    Math.round(effectiveOptimalSteps * idealStepMult + fogSearchBonus + cappedMouseSteps * 0.50)
+    Math.round(effectiveOptimalSteps * idealStepMult + fogSearchBonus + invSearchBonus + cappedMouseSteps * 0.50)
   );
 
   // Realistic 50th-percentile (median) step ratio over ideal, with diminishing returns when stacked
@@ -311,6 +323,11 @@ export function evaluateCustomScore({
   if (cfg.weave && dynCount === 0) extraStepSpread += 0.14 + Math.min(0.16, base.selfCrossBridges * 0.035);
   if (cfg.fog) {
     extraStepSpread += (cfg.fogTrace === 'none' ? 0.48 : (cfg.fogTrace === 'ghost' ? 0.30 : 0.18));
+  }
+  if (cfg.invisible) {
+    const invM = cfg.invisibleMode || 'reveal';
+    const invT = cfg.invisibleTrace || 'full';
+    extraStepSpread += (invM === 'pure' ? 0.55 : (invM === 'pulse' ? 0.36 : 0.20)) + (invT === 'none' ? 0.22 : (invT === 'ghost' ? 0.10 : 0));
   }
   if (dynCount >= 1) extraStepSpread += 0.18;
   if (cfg.catMouse) extraStepSpread += 0.16;
@@ -356,6 +373,11 @@ export function evaluateCustomScore({
   if (cfg.fog) {
     extraTimeLoad += (cfg.fogTrace === 'none' ? 0.22 : (cfg.fogTrace === 'ghost' ? 0.12 : 0.06));
   }
+  if (cfg.invisible) {
+    const invM = cfg.invisibleMode || 'reveal';
+    const invT = cfg.invisibleTrace || 'full';
+    extraTimeLoad += (invM === 'pure' ? 0.34 : (invM === 'pulse' ? 0.22 : 0.12)) + (invT === 'none' ? 0.12 : (invT === 'ghost' ? 0.06 : 0));
+  }
   if (cfg.catMouse) extraTimeLoad += 0.10;
   if (cfg.snake) extraTimeLoad += (chal > 85 ? 0.12 : 0.08);
   if (cfg.rotating) extraTimeLoad += (0.12 + 0.10 * chalExp);
@@ -368,6 +390,7 @@ export function evaluateCustomScore({
 
   let extraTimeSpread = 0.34 * chalNorm;
   if (cfg.fog) extraTimeSpread += (cfg.fogTrace === 'none' ? 0.30 : 0.14);
+  if (cfg.invisible) extraTimeSpread += (cfg.invisibleMode === 'pure' ? 0.38 : (cfg.invisibleMode === 'pulse' ? 0.24 : 0.14));
   if (cfg.loops && dynCount === 0) extraTimeSpread += 0.14;
   if (cfg.weave && dynCount === 0) extraTimeSpread += 0.12;
   if (dynCount >= 1) extraTimeSpread += 0.16;
@@ -436,7 +459,10 @@ export function evaluateCustomScore({
     Boolean(cfg.turnstiles),
     Boolean(cfg.collectibles),
     cfg.collectibleOrder || 'free',
-    cfg.collectibleCount || (base.collectibleCount || 0)
+    cfg.collectibleCount || (base.collectibleCount || 0),
+    Boolean(cfg.invisible),
+    cfg.invisibleMode || 'reveal',
+    cfg.invisibleTrace || 'full'
   );
 
   return {

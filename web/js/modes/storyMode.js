@@ -1,16 +1,18 @@
 import {
   STORY_ACTS,
   STORY_WORLDS,
+  STORY_MAIN_WORLDS,
   STORY_MAX_WORLDS,
   STORY_TOTAL_LEVELS,
   STORY_MAX_STARS,
   getWorldLevelCount,
   getRequiredStarsForWorld,
+  getWorld21TierLabel,
   getStoryWorld,
   getStoryLevelConfig,
   getStoryLevelBadges,
   computeProfileUnlocks
-} from './storyCampaign.js?v=3.0.0';
+} from './storyCampaign.js?v=3.1.0';
 
 const AVATAR_ICONS = {
   unicorn: '🦄',
@@ -38,19 +40,20 @@ export class StoryMode {
   setProfile(profile, preserveSelection = false) {
     this.activeProfile = profile;
     const prog = (profile && profile.story_progress) ? profile.story_progress : null;
-    const unlockedCh = Math.max(1, Math.min(STORY_MAX_WORLDS, (prog && prog.unlocked_chapter) ? prog.unlocked_chapter : 1));
-    const maxChLv = getWorldLevelCount(unlockedCh);
+    const mainUnlockedCh = Math.max(1, Math.min(STORY_MAIN_WORLDS, (prog && prog.unlocked_chapter) ? prog.unlocked_chapter : 1));
+    const maxChLv = getWorldLevelCount(mainUnlockedCh);
     const unlockedLv = Math.max(1, Math.min(maxChLv, (prog && prog.unlocked_level) ? prog.unlocked_level : 1));
 
     if (!preserveSelection) {
-      this.currentChapter = unlockedCh;
+      this.currentChapter = mainUnlockedCh;
       this.currentLevel = unlockedLv;
     } else if (!this.isDevMode()) {
-      if (this.currentChapter > unlockedCh) {
-        this.currentChapter = unlockedCh;
+      if (!this.isWorldUnlocked(this.currentChapter)) {
+        this.currentChapter = mainUnlockedCh;
         this.currentLevel = unlockedLv;
-      } else if (this.currentChapter === unlockedCh && this.currentLevel > unlockedLv) {
-        this.currentLevel = unlockedLv;
+      } else {
+        const capLv = this.getUnlockedLevelInChapter(this.currentChapter);
+        if (this.currentLevel > capLv) this.currentLevel = capLv;
       }
     }
     this.currentPage = Math.floor((this.currentLevel - 1) / 10);
@@ -80,7 +83,9 @@ export class StoryMode {
     const prevBtn = document.getElementById('btnPrevWorld');
     if (prevBtn) {
       prevBtn.addEventListener('click', () => {
-        if (this.currentChapter > 1) {
+        if (this.currentChapter === 21) {
+          this.selectWorld(Math.min(STORY_MAIN_WORLDS, this.getMainUnlockedChapter()), false);
+        } else if (this.currentChapter > 1) {
           this.selectWorld(this.currentChapter - 1, false);
         }
       });
@@ -89,9 +94,9 @@ export class StoryMode {
     const nextBtn = document.getElementById('btnNextWorld');
     if (nextBtn) {
       nextBtn.addEventListener('click', () => {
-        const unlockedCh = this.getUnlockedChapter();
-        if (this.currentChapter < unlockedCh) {
-          this.selectWorld(this.currentChapter + 1, false);
+        const nextCh = this.getNextUnlockedWorld(this.currentChapter);
+        if (nextCh > 0) {
+          this.selectWorld(nextCh, false);
         }
       });
     }
@@ -101,19 +106,50 @@ export class StoryMode {
     return Boolean(this.activeProfile && this.activeProfile.dev_mode);
   }
 
-  getUnlockedChapter() {
-    if (this.isDevMode()) return STORY_MAX_WORLDS;
+  getMainUnlockedChapter() {
+    if (this.isDevMode()) return STORY_MAIN_WORLDS;
     const prog = (this.activeProfile && this.activeProfile.story_progress) ? this.activeProfile.story_progress : null;
-    return Math.max(1, Math.min(STORY_MAX_WORLDS, (prog && prog.unlocked_chapter) ? prog.unlocked_chapter : 1));
+    return Math.max(1, Math.min(STORY_MAIN_WORLDS, (prog && prog.unlocked_chapter) ? prog.unlocked_chapter : 1));
+  }
+
+  getUnlockedChapter() {
+    return this.getMainUnlockedChapter();
+  }
+
+  isWorldUnlocked(ch) {
+    if (this.isDevMode()) return ch >= 1 && ch <= STORY_MAX_WORLDS;
+    const w = getStoryWorld(ch);
+    if (!w) return false;
+    if (w.isBonus && w.unlockAtChapter) {
+      return this.getMainUnlockedChapter() >= w.unlockAtChapter;
+    }
+    return ch >= 1 && ch <= this.getMainUnlockedChapter();
+  }
+
+  getNextUnlockedWorld(fromCh) {
+    for (let ch = fromCh + 1; ch <= STORY_MAX_WORLDS; ch++) {
+      if (this.isWorldUnlocked(ch)) return ch;
+    }
+    return 0;
   }
 
   getUnlockedLevelInChapter(ch) {
     const maxLv = getWorldLevelCount(ch);
     if (this.isDevMode()) return maxLv;
+    if (!this.isWorldUnlocked(ch)) return 0;
     const prog = (this.activeProfile && this.activeProfile.story_progress) ? this.activeProfile.story_progress : null;
-    const unlockedCh = this.getUnlockedChapter();
+    const w = getStoryWorld(ch);
+    if (w && w.isBonus) {
+      // Bonus DLC worlds track their own sequential progress directly from saved level_stars!
+      const map = (prog && prog.level_stars) ? prog.level_stars : {};
+      let highestCleared = 0;
+      for (let i = 1; i <= maxLv; i++) {
+        if ((map[`ch${ch}_lvl${i}`] || 0) > 0) highestCleared = i;
+      }
+      return Math.min(maxLv, highestCleared + 1);
+    }
+    const unlockedCh = this.getMainUnlockedChapter();
     if (ch < unlockedCh) return maxLv;
-    if (ch > unlockedCh) return 0;
     return Math.max(1, Math.min(maxLv, (prog && prog.unlocked_level) ? prog.unlocked_level : 1));
   }
 
@@ -147,8 +183,7 @@ export class StoryMode {
   }
 
   selectWorld(chapter, autoLaunch = true) {
-    const unlockedCh = this.getUnlockedChapter();
-    if (chapter < 1 || chapter > unlockedCh) return;
+    if (!this.isWorldUnlocked(chapter)) return;
     this.currentChapter = chapter;
     // Pick the frontier unplayed level inside this world (or Level 1 if already mastered)
     const maxLv = this.getUnlockedLevelInChapter(chapter);
@@ -184,12 +219,11 @@ export class StoryMode {
   }
 
   advanceToNextLevel() {
-    const unlockedCh = this.getUnlockedChapter();
     const curWorldMax = getWorldLevelCount(this.currentChapter);
     if (this.currentLevel < curWorldMax) {
       const nextLv = Math.min(this.getUnlockedLevelInChapter(this.currentChapter), this.currentLevel + 1);
       this.currentLevel = nextLv;
-    } else if (this.currentChapter < unlockedCh) {
+    } else if (this.currentChapter < STORY_MAIN_WORLDS && this.isWorldUnlocked(this.currentChapter + 1)) {
       this.currentChapter++;
       this.currentLevel = 1;
     }
@@ -232,7 +266,8 @@ export class StoryMode {
         { label: '🔀 Slide', ok: unlocks.modifiers.has('sliding') },
         { label: '🐭 Mouse', ok: unlocks.modifiers.has('catMouse') },
         { label: '🐍 Snake', ok: unlocks.modifiers.has('snake') },
-        { label: '〰️ Slither', ok: unlocks.modifiers.has('slitherWalls') }
+        { label: '〰️ Slither', ok: unlocks.modifiers.has('slitherWalls') },
+        { label: '👻 Invisible', ok: unlocks.modifiers.has('invisible') }
       ];
       kitEl.innerHTML = '';
       toolkitItems.forEach(it => {
@@ -246,7 +281,7 @@ export class StoryMode {
     scrollEl.innerHTML = '';
     STORY_ACTS.forEach(act => {
       const sec = document.createElement('div');
-      sec.className = 'story-act-section';
+      sec.className = `story-act-section${act.isBonusAct ? ' is-bonus-act' : ''}`;
       sec.innerHTML = `
         <div class="story-act-header">
           <div class="story-act-title">${act.badge} ${act.name}</div>
@@ -255,43 +290,53 @@ export class StoryMode {
       `;
 
       const row = document.createElement('div');
-      row.className = 'story-trail-row';
-      const line = document.createElement('div');
-      line.className = 'story-trail-line';
-      row.appendChild(line);
+      row.className = `story-trail-row${act.isBonusAct ? ' is-bonus-row' : ''}`;
+      if (!act.isBonusAct) {
+        const line = document.createElement('div');
+        line.className = 'story-trail-line';
+        row.appendChild(line);
+      }
 
       // Alternating S-curve order (Mario World / Candy Crush winding path feel!)
       const worldIds = (act.id % 2 === 0) ? act.worlds.slice().reverse() : act.worlds.slice();
       worldIds.forEach(wId => {
         const w = getStoryWorld(wId);
-        const isUnlocked = wId <= unlockedCh;
+        const isUnlocked = this.isWorldUnlocked(wId);
         const isMastered = unlocks.worldsMastered.has(wId);
-        const isCurrent = this.isDevMode() ? (wId === this.currentChapter) : (wId === unlockedCh);
+        const isCurrent = this.isDevMode()
+          ? (wId === this.currentChapter)
+          : (!w.isBonus && wId === unlockedCh);
         const wStars = this.getWorldStars(wId);
 
         const node = document.createElement('button');
         node.type = 'button';
-        node.className = `world-node${!isUnlocked ? ' is-locked' : ''}${isMastered ? ' is-mastered' : ''}${isCurrent ? ' is-current' : ''}`;
+        node.className = `world-node${w.isBonus ? ' is-bonus-node' : ''}${!isUnlocked ? ' is-locked' : ''}${isMastered ? ' is-mastered' : ''}${isCurrent ? ' is-current' : ''}`;
         node.style.setProperty('--node-accent', w.accent);
         node.dataset.world = String(wId);
 
         const badgeAvatar = isCurrent
           ? `<span class="world-node-avatar" title="Current World">${avatarIcon}</span>`
-          : (isMastered ? `<span class="world-node-avatar" title="Mastered!">👑</span>` : '');
+          : (isMastered ? `<span class="world-node-avatar" title="Mastered!">👑</span>` : (w.isBonus ? `<span class="world-node-avatar" title="Bonus DLC Expansion">🌌</span>` : ''));
 
         const wMaxLv = w.levelCount || getWorldLevelCount(wId);
         const wMaxStars = wMaxLv * 3;
         const statusLine = !isUnlocked
-          ? `🔒 ${getRequiredStarsForWorld(wId)} ⭐ · ${wMaxLv} Lv`
+          ? (w.isBonus ? `🔒 Unlocks with Act IV (W${w.unlockAtChapter}) · ${wMaxLv} Lv` : `🔒 ${getRequiredStarsForWorld(wId)} ⭐ · ${wMaxLv} Lv`)
           : `⭐ ${wStars}/${wMaxStars} · ${wMaxLv} Lv`;
 
+        const artGrad = `linear-gradient(135deg, ${w.accent} 0%, ${(w.palette && w.palette.dark && w.palette.dark.bg) ? w.palette.dark.bg : '#1e272e'} 100%)`;
         node.innerHTML = `
           ${badgeAvatar}
-          <div class="world-node-icon">${isUnlocked ? w.icon : '🔒'}</div>
-          <div class="world-node-num">World ${wId}</div>
-          <div class="world-node-name">${w.name}</div>
-          <div class="world-node-stars">${statusLine}</div>
-          <div class="world-node-tag">${w.debutTag}</div>
+          <div class="world-node-art" style="background:${artGrad};">
+            <img class="world-node-art-img" src="${w.artPath}" alt="" loading="lazy" onerror="this.style.display='none'">
+            <span class="world-node-icon-badge">${isUnlocked ? w.icon : '🔒'}</span>
+          </div>
+          <div class="world-node-body">
+            <div class="world-node-num">World ${wId}</div>
+            <div class="world-node-name">${w.name}</div>
+            <div class="world-node-stars">${statusLine}</div>
+            <div class="world-node-tag">${w.debutTag}</div>
+          </div>
         `;
 
         if (isUnlocked) {
@@ -359,8 +404,19 @@ export class StoryMode {
 
     if (actEl) actEl.textContent = `${act.badge} ${act.name}`;
     if (titleEl) titleEl.textContent = `W${world.id}: ${world.name} ${world.icon}`;
+    const bannerEl = document.getElementById('storyWorldBanner');
+    const bannerImg = document.getElementById('storyWorldBannerImg');
+    if (bannerEl) {
+      const darkBg = (world.palette && world.palette.dark && world.palette.dark.bg) ? world.palette.dark.bg : '#1e272e';
+      bannerEl.style.background = `linear-gradient(135deg, ${world.accent} 0%, ${darkBg} 100%)`;
+    }
+    if (bannerImg) {
+      bannerImg.style.display = 'block';
+      bannerImg.onerror = () => { bannerImg.style.display = 'none'; };
+      bannerImg.src = world.artPath;
+    }
     if (prevBtn) prevBtn.disabled = this.currentChapter <= 1;
-    if (nextBtn) nextBtn.disabled = this.currentChapter >= unlockedCh;
+    if (nextBtn) nextBtn.disabled = this.getNextUnlockedWorld(this.currentChapter) === 0;
 
     const prog = (this.activeProfile && this.activeProfile.story_progress) ? this.activeProfile.story_progress : null;
     const totalStars = (prog && prog.total_stars) ? prog.total_stars : 0;
@@ -371,9 +427,11 @@ export class StoryMode {
     if (gateEl) {
       const wStars = this.getWorldStars(this.currentChapter);
       if (this.isDevMode()) {
-        gateEl.textContent = `🛠️ Dev Mode · All 20 Worlds Unlocked (${wStars}/${maxWorldStars} ⭐ here)`;
-      } else if (this.currentChapter >= STORY_MAX_WORLDS) {
-        gateEl.textContent = `👑 Final Pantheon (${maxLv} Levels · ${this.getWorldStars(STORY_MAX_WORLDS)}/${maxWorldStars} ⭐)`;
+        gateEl.textContent = `🛠️ Dev Mode · All Worlds + DLC Unlocked (${wStars}/${maxWorldStars} ⭐ here)`;
+      } else if (world.isBonus) {
+        gateEl.textContent = `🌌 Bonus DLC · ${maxLv} Invisible Trials (${wStars}/${maxWorldStars} ⭐)`;
+      } else if (this.currentChapter >= STORY_MAIN_WORLDS) {
+        gateEl.textContent = `👑 Final Pantheon (${maxLv} Levels · ${wStars}/${maxWorldStars} ⭐)`;
       } else if (this.currentChapter < unlockedCh) {
         gateEl.textContent = `✅ World ${this.currentChapter + 1} Unlocked! (${wStars}/${maxWorldStars} ⭐ here)`;
       } else {
@@ -387,13 +445,23 @@ export class StoryMode {
       }
     }
 
-    // For mega worlds (>35 levels, e.g. World 20's 100-level Pantheon), show compact 10-level Tier Jump pills!
+    // For mega worlds (>35 levels: World 20's 100 levels & World 21's 150 levels), show compact 10-level Tier Jump pills!
     let startIdx = 1;
     let endIdx = maxLv;
     if (maxLv > 35) {
       const totalPages = Math.ceil(maxLv / 10);
       if (this.currentPage >= totalPages) this.currentPage = totalPages - 1;
       if (this.currentPage < 0) this.currentPage = 0;
+
+      startIdx = this.currentPage * 10 + 1;
+      endIdx = Math.min(maxLv, startIdx + 9);
+
+      if (this.currentChapter === 21) {
+        const tierLabel = document.createElement('div');
+        tierLabel.className = 'story-tier-caption';
+        tierLabel.textContent = getWorld21TierLabel(startIdx);
+        gridEl.appendChild(tierLabel);
+      }
 
       const pager = document.createElement('div');
       pager.className = 'story-tier-pager';
@@ -411,9 +479,6 @@ export class StoryMode {
         pager.appendChild(btn);
       }
       gridEl.appendChild(pager);
-
-      startIdx = this.currentPage * 10 + 1;
-      endIdx = Math.min(maxLv, startIdx + 9);
     }
 
     for (let i = startIdx; i <= endIdx; i++) {
@@ -435,6 +500,7 @@ export class StoryMode {
       if (lvCfg.collectibles) miniIcons.push(lvCfg.collectibleOrder === 'ordered' ? '🔢' : '⭐');
       if (lvCfg.weave) miniIcons.push('🌉');
       if (lvCfg.fog) miniIcons.push('🔦');
+      if (lvCfg.invisible) miniIcons.push('👻');
       if (lvCfg.paintSwirl) miniIcons.push('🎨');
       if (lvCfg.rotating) miniIcons.push('🎡');
       if (lvCfg.shifting) miniIcons.push('🌀');

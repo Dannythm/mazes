@@ -335,3 +335,34 @@ body.theme-space .story-tier-btn.active {
   border-color: #55efc4;
   color: #0f2027;
 }
+
+body.theme-space .story-tier-caption {
+  color: #a29bfe;
+}
+
+body.theme-space .story-act-section.is-bonus-act {
+  border-color: #a29bfe;
+  background: linear-gradient(135deg, rgba(108, 92, 231, 0.22) 0%, rgba(15, 20, 38, 0.96) 100%);
+  box-shadow: 0 8px 24px rgba(108, 92, 231, 0.28);
+}
+
+body.theme-space .ach-popup-content {
+  background: linear-gradient(180deg, #162632 0%, #2b2412 100%);
+  border-color: #f1c40f;
+  color: #ffffff;
+}
+
+body.theme-space .ach-popup-banner {
+  color: #ffeaa7;
+}
+
+body.theme-space .ach-popup-item {
+  background: rgba(253, 203, 110, 0.14);
+  border-color: rgba(253, 203, 110, 0.5);
+  color: #ffffff;
+}
+
+body.theme-space .ach-popup-item.tier-mythic {
+  border-color: rgba(162, 155, 254, 0.9);
+  background: linear-gradient(135deg, rgba(108, 92, 231, 0.28) 0%, rgba(0, 206, 201, 0.16) 100%);
+}

@@ -13,8 +13,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=3.0.0">
-  <link rel="stylesheet" href="css/theme.css?v=3.0.0">
+  <link rel="stylesheet" href="css/style.css?v=3.1.0">
+  <link rel="stylesheet" href="css/theme.css?v=3.1.0">
 </head>
 <body class="theme-magic">
 
@@ -162,6 +162,28 @@
               <input type="checkbox" id="collectiblesToggle">
               <span class="loops-toggle-pill">⭐ Star Hunt</span>
             </label>
+            <label class="loops-toggle" title="Invisible Walls (Miyazaki Mode!): interior walls are completely hidden! Choose Reveal (glow & stay as you pass), Pulse (echo fades after 2.5s), or Pure (totally invisible — brief shimmer on bump only)!">
+              <input type="checkbox" id="invisibleToggle">
+              <span class="loops-toggle-pill">👻 Invisible</span>
+            </label>
+          </div>
+          <div class="collectibles-panel hidden" id="invisibleModeRow">
+            <div class="fog-trace-row">
+              <span class="fog-trace-label">Walls:</span>
+              <div class="fog-trace-group" id="invisibleModePicker">
+                <button type="button" class="fog-trace-btn active" data-inv="reveal" title="Easier mode: invisible walls glow and stay visible once you pass by or bump them">🗺️ Reveal</button>
+                <button type="button" class="fog-trace-btn" data-inv="pulse" title="Sonar Echo: nearby walls glow for 2.5s as you pass, then fade back to invisible">✨ Pulse</button>
+                <button type="button" class="fog-trace-btn" data-inv="pure" title="True Miyazaki Mode: walls stay 100% invisible — only a brief impact flash when you bump one!">👻 Pure</button>
+              </div>
+            </div>
+            <div class="fog-trace-row">
+              <span class="fog-trace-label">Trace:</span>
+              <div class="fog-trace-group" id="invisibleTracePicker">
+                <button type="button" class="fog-trace-btn active" data-inv-trace="full" title="Full explored path & dead-end ghost history stays visible">🗺️ Full</button>
+                <button type="button" class="fog-trace-btn" data-inv-trace="ghost" title="Only a fading ghost trail of your last 15 steps stays visible (+4% difficulty)">👻 Last 15</button>
+                <button type="button" class="fog-trace-btn" data-inv-trace="none" title="Pure Darkness: ZERO footsteps or trail — hold the entire invisible maze in your head (+9% difficulty)!">🌑 Off</button>
+              </div>
+            </div>
           </div>
           <div class="fog-trace-row hidden" id="fogTraceRow">
             <span class="fog-trace-label">Fog Trace:</span>
@@ -228,14 +250,18 @@
       <!-- Story Mode Control Panel -->
       <section id="storyControls" class="control-panel hidden">
         <div class="story-header">
-          <button type="button" id="btnOpenStoryMap" class="btn btn-primary btn-sm story-map-btn">🗺️ World Map (20 Worlds)</button>
-          <div class="story-world-nav">
-            <button type="button" id="btnPrevWorld" class="btn-world-step" title="Previous World">◀</button>
-            <div class="story-world-title-wrap">
-              <div class="story-act-badge" id="storyActBadge">🌱 Act I · Foundations</div>
-              <h2 id="storyWorldTitle">World 1: Magic Forest 🌲</h2>
+          <button type="button" id="btnOpenStoryMap" class="btn btn-primary btn-sm story-map-btn">🗺️ World Map (20 Worlds + DLC)</button>
+          <div class="story-world-banner" id="storyWorldBanner">
+            <img id="storyWorldBannerImg" class="story-world-banner-img" alt="" loading="lazy">
+            <div class="story-world-banner-scrim"></div>
+            <div class="story-world-nav">
+              <button type="button" id="btnPrevWorld" class="btn-world-step" title="Previous World">◀</button>
+              <div class="story-world-title-wrap">
+                <div class="story-act-badge" id="storyActBadge">🌱 Act I · Foundations</div>
+                <h2 id="storyWorldTitle">World 1: Magic Forest 🌲</h2>
+              </div>
+              <button type="button" id="btnNextWorld" class="btn-world-step" title="Next World">▶</button>
             </div>
-            <button type="button" id="btnNextWorld" class="btn-world-step" title="Next World">▶</button>
           </div>
           <div class="story-stars-needed" id="storyGateInfo">Gather 15 ⭐ to unlock World 2</div>
         </div>
@@ -477,6 +503,17 @@
       </div>
     </div>
 
+    <!-- Celebratory Achievement Unlocked Pop-up Modal -->
+    <div id="achievementModal" class="modal hidden">
+      <div class="modal-content ach-popup-content">
+        <div class="ach-popup-banner" id="achPopupBanner">🏅 ACHIEVEMENT UNLOCKED! 🏅</div>
+        <div class="ach-popup-list" id="achPopupList">
+          <!-- Populated dynamically with every newly earned medal -->
+        </div>
+        <button type="button" id="btnCloseAchModal" class="btn btn-primary btn-large">🎉 Claim Medals!</button>
+      </div>
+    </div>
+
     <!-- Achievement Notification Toast -->
     <div id="achievementToast" class="achievement-toast hidden">
       <span class="ach-toast-icon" id="achToastIcon">🏅</span>
@@ -512,6 +549,6 @@
   </script>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="js/main.js?v=3.0.0"></script>
+  <script type="module" src="js/main.js?v=3.1.0"></script>
 </body>
 </html>

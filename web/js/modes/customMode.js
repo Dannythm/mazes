@@ -1,6 +1,6 @@
-import { Renderer2D } from '../engine/renderer2d.js?v=3.0.0';
-import { Grid } from '../engine/grid.js?v=3.0.0';
-import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.0.0';
+import { Renderer2D } from '../engine/renderer2d.js?v=3.1.0';
+import { Grid } from '../engine/grid.js?v=3.1.0';
+import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.0';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -18,6 +18,9 @@ export class CustomMode {
     this.weave = false;
     this.fog = false;
     this.fogTrace = 'none';
+    this.invisible = false;
+    this.invisibleMode = 'reveal'; // 'reveal' | 'pulse' | 'pure'
+    this.invisibleTrace = 'full';  // 'full' | 'ghost' | 'none'
     this.shifting = false;
     this.catMouse = false;
     this.snake = false;
@@ -202,6 +205,45 @@ export class CustomMode {
         fogTraceBtns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         this.fogTrace = btn.dataset.trace;
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    });
+
+    // Invisible Walls (Miyazaki Mode!) toggle + Reveal / Pulse / Pure selector
+    const invisibleToggle = document.getElementById('invisibleToggle');
+    const invisibleModeRow = document.getElementById('invisibleModeRow');
+    const syncInvisibleUI = () => {
+      if (invisibleModeRow) {
+        invisibleModeRow.classList.toggle('hidden', !this.invisible);
+      }
+    };
+    if (invisibleToggle) {
+      invisibleToggle.checked = this.invisible;
+      syncInvisibleUI();
+      invisibleToggle.addEventListener('change', (e) => {
+        this.invisible = Boolean(e.target.checked);
+        syncInvisibleUI();
+        this.updateDifficulty();
+        this.triggerChange();
+      });
+    }
+    const invisibleModeBtns = document.querySelectorAll('#invisibleModePicker .fog-trace-btn');
+    invisibleModeBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        invisibleModeBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.invisibleMode = btn.dataset.inv || 'reveal';
+        this.updateDifficulty();
+        this.triggerChange({ visualOnly: true });
+      });
+    });
+    const invisibleTraceBtns = document.querySelectorAll('#invisibleTracePicker .fog-trace-btn');
+    invisibleTraceBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        invisibleTraceBtns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        this.invisibleTrace = btn.dataset.invTrace || 'full';
         this.updateDifficulty();
         this.triggerChange({ visualOnly: true });
       });
@@ -592,7 +634,8 @@ export class CustomMode {
       { key: 'snake', id: 'snakeToggle' },
       { key: 'rotating', id: 'rotatingToggle' },
       { key: 'paintSwirl', id: 'paintSwirlToggle' },
-      { key: 'collectibles', id: 'collectiblesToggle', rowId: 'collectiblesRow' }
+      { key: 'collectibles', id: 'collectiblesToggle', rowId: 'collectiblesRow' },
+      { key: 'invisible', id: 'invisibleToggle', rowId: 'invisibleModeRow' }
     ];
     simpleMods.forEach(m => {
       const ok = u.modifiers.has(m.key);
@@ -653,7 +696,10 @@ export class CustomMode {
       this.turnstiles,
       this.collectibles,
       this.collectibleOrder,
-      this.collectibleCount
+      this.collectibleCount,
+      this.invisible,
+      this.invisibleMode,
+      this.invisibleTrace
     );
     const bar = document.getElementById('difficultyBar');
     const labelEl = document.getElementById('difficultyLabel');
@@ -678,6 +724,9 @@ export class CustomMode {
         weave: this.weave,
         fog: this.fog,
         fogTrace: this.fogTrace,
+        invisible: this.invisible,
+        invisibleMode: this.invisibleMode,
+        invisibleTrace: this.invisibleTrace,
         shifting: this.shifting,
         catMouse: this.catMouse,
         snake: this.snake,

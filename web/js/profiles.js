@@ -1,5 +1,5 @@
-import { APIClient } from './api.js?v=3.0.0';
-import { computeProfileAchievements } from './modes/storyCampaign.js?v=3.0.0';
+import { APIClient } from './api.js?v=3.1.0';
+import { computeProfileAchievements } from './modes/storyCampaign.js?v=3.1.0';
 
 const AVATAR_ICONS = {
   unicorn: '🦄',
@@ -33,10 +33,29 @@ export class ProfileManager {
     this.initUI();
   }
 
+  saveDeviceProfileId(id) {
+    if (!id || id === 'default') return;
+    try {
+      window.localStorage.setItem('maze_active_profile_id', id);
+    } catch (e) {
+      // Ignore Safari private browsing storage errors
+    }
+  }
+
+  loadDeviceProfileId() {
+    try {
+      return window.localStorage.getItem('maze_active_profile_id') || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
   async init() {
     this.profiles = await APIClient.getProfiles();
     if (this.profiles.length > 0) {
-      this.activeProfile = this.profiles[0];
+      const savedId = this.loadDeviceProfileId();
+      const savedMatch = savedId ? this.profiles.find(p => p.id === savedId) : null;
+      this.activeProfile = savedMatch || this.profiles[0];
     } else {
       this.activeProfile = {
         id: 'default',
@@ -298,6 +317,7 @@ export class ProfileManager {
     if (newProf) {
       this.profiles.push(newProf);
       this.activeProfile = newProf;
+      this.saveDeviceProfileId(newProf.id);
     } else {
       const localProf = {
         id: 'prof_' + Date.now(),
@@ -349,6 +369,7 @@ export class ProfileManager {
 
       card.addEventListener('click', () => {
         this.activeProfile = p;
+        this.saveDeviceProfileId(p.id);
         this.renderProfilesList();
         this.updateHeader();
         this.closeModal();
@@ -392,6 +413,7 @@ export class ProfileManager {
       const selectProfile = (e) => {
         if (e) e.stopPropagation();
         this.activeProfile = p;
+        this.saveDeviceProfileId(p.id);
         const menuEl = document.getElementById('mainMenu');
         if (menuEl) menuEl.classList.add('hidden');
         this.updateHeader();
@@ -519,11 +541,13 @@ export class ProfileManager {
     const storyStars = (p.story_progress && p.story_progress.total_stars) ? p.story_progress.total_stars : 0;
     const totalMoves = p.total_moves || 0;
     const totalTime = this.formatDuration(p.total_time_sec || 0);
+    const miceCaught = p.total_mice_caught || 0;
+    const snakesBeat = p.total_snakes_beat || 0;
 
     if (kpiEl) {
       kpiEl.innerHTML = `
         <div class="stats-kpi-card">
-          <div class="stats-kpi-val">🧩 ${solved}</div>
+          <div class="stats-kpi-val">🧩 ${solved.toLocaleString()}</div>
           <div class="stats-kpi-lbl">Mazes Solved</div>
         </div>
         <div class="stats-kpi-card">
@@ -531,12 +555,12 @@ export class ProfileManager {
           <div class="stats-kpi-lbl">Story Stars</div>
         </div>
         <div class="stats-kpi-card">
-          <div class="stats-kpi-val">👣 ${totalMoves.toLocaleString()}</div>
-          <div class="stats-kpi-lbl">Total Moves</div>
+          <div class="stats-kpi-val">🐭 ${miceCaught} · 🐍 ${snakesBeat}</div>
+          <div class="stats-kpi-lbl">Mice · Snakes</div>
         </div>
         <div class="stats-kpi-card">
           <div class="stats-kpi-val">⏱️ ${totalTime}</div>
-          <div class="stats-kpi-lbl">Time Played</div>
+          <div class="stats-kpi-lbl">${totalMoves.toLocaleString()} Moves</div>
         </div>
       `;
     }
@@ -630,13 +654,14 @@ export class ProfileManager {
       `;
       body.appendChild(summary);
 
-      // Category filter pills (All / Story / Custom Feats / Milestones)
+      // Category filter pills (All / Story & Worlds / Mechanics / Custom Feats / Milestones)
       const filterRow = document.createElement('div');
       filterRow.className = 'ach-filter-row';
       const filters = [
         { key: 'all', label: `All (${ach.earnedCount}/${ach.total})` },
-        { key: 'custom', label: `🎨 Custom Feats (${ach.byCategory.custom.earned}/${ach.byCategory.custom.total})` },
         { key: 'story', label: `📖 Story (${ach.byCategory.story.earned}/${ach.byCategory.story.total})` },
+        { key: 'mechanic', label: `⚙️ Mechanics (${ach.byCategory.mechanic.earned}/${ach.byCategory.mechanic.total})` },
+        { key: 'custom', label: `🎨 Custom Feats (${ach.byCategory.custom.earned}/${ach.byCategory.custom.total})` },
         { key: 'milestone', label: `🏆 Milestones (${ach.byCategory.milestone.earned}/${ach.byCategory.milestone.total})` }
       ];
       filters.forEach(f => {

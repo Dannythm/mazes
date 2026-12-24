@@ -16,6 +16,14 @@ export class Renderer2D {
     this.recentShifts = [];
     this.fogEnabled = false;
     this.fogTraceMode = 'none'; // 'none' | 'ghost' (last 15 steps) | 'full' (all explored history)
+    this.invisibleWalls = false;
+    this.invisibleMode = 'reveal'; // 'reveal' (glow & stay) | 'pulse' (glow & fade 2.6s) | 'pure' (blind, bump flash only!)
+    this.invisibleTrace = 'full'; // 'full' (all explored history) | 'ghost' (last 15 steps) | 'none' (pure darkness: no trail!)
+    this.invisibleRevealedCells = null;
+    this.invisibleRevealedEdges = null;
+    this.invisibleWallTimes = null;
+    this.recentWallBumps = [];
+    this.invisibleVictoryReveal = false;
     this.catMouseEnabled = false;
     this.snakeEnabled = false;
     this.snakeHunting = false;
@@ -123,6 +131,12 @@ export class Renderer2D {
     if (!this.rotatingEnabled) {
       this.rotationAngle = 0;
     }
+  }
+
+  setInvisibleWalls(enabled, mode = 'reveal', trace = 'full') {
+    this.invisibleWalls = Boolean(enabled);
+    this.invisibleMode = (mode === 'pure' || mode === 'pulse' || mode === 'reveal') ? mode : 'reveal';
+    this.invisibleTrace = (trace === 'none' || trace === 'ghost' || trace === 'full') ? trace : 'full';
   }
 
   // Computes the exact 2x2 affine transform matrix around canvas center for Rotation
@@ -321,11 +335,28 @@ export class Renderer2D {
       this.collectibleOrdered = Boolean(dynamicState.collectibleOrdered);
       this.nextItemOrder = (typeof dynamicState.nextItemOrder === 'number' && dynamicState.nextItemOrder > 0) ? dynamicState.nextItemOrder : 1;
       this.goalUnlockAnimProgress = (typeof dynamicState.goalUnlockAnimProgress === 'number') ? dynamicState.goalUnlockAnimProgress : 1;
+      this.invisibleRevealedCells = dynamicState.invisibleRevealedCells || null;
+      this.invisibleRevealedEdges = dynamicState.invisibleRevealedEdges || null;
+      this.invisibleWallTimes = dynamicState.invisibleWallTimes || null;
+      this.recentWallBumps = Array.isArray(dynamicState.recentWallBumps) ? dynamicState.recentWallBumps : [];
+      this.invisibleVictoryReveal = Boolean(dynamicState.invisibleVictoryReveal);
     } else {
       this.goalUnlocked = true;
       this.collectibleOrdered = false;
       this.nextItemOrder = 1;
       this.goalUnlockAnimProgress = 1;
+      this.invisibleRevealedCells = null;
+      this.invisibleRevealedEdges = null;
+      this.invisibleWallTimes = null;
+      this.recentWallBumps = [];
+      this.invisibleVictoryReveal = false;
+    }
+    if (this.invisibleWalls && !this.invisibleVictoryReveal) {
+      if (this.invisibleTrace === 'none') {
+        this.pathHistory = playerCell ? [playerCell] : [];
+      } else if (this.invisibleTrace === 'ghost' && this.pathHistory.length > 16) {
+        this.pathHistory = this.pathHistory.slice(-16);
+      }
     }
     this._cachedPaintEddies = this.isPaintSwirlActive() ? this.computePaintEddies(this.fluidPhase, this.fluidIntensity) : null;
     this._growingHeadKeys = (this.slitherWallsEnabled && !this.slidingEnabled && this.slitherHeads.length > 0)
@@ -387,6 +418,13 @@ export class Renderer2D {
       this.renderRecentShifts(grid);
     }
 
+    if (this.invisibleWalls && !this.invisibleVictoryReveal) {
+      if ((this.invisibleTrace === 'full' || this.invisibleTrace === 'ghost') && this.visitedSegments.length > 0) {
+        this.renderInvisibleHistoryTrace(grid, width, height);
+      }
+      this.renderInvisibleWallEffects(grid);
+    }
+
     if (this.snakeCaughtFlashTime > 0) {
       this.renderSnakeCaughtFeedback(grid, width, height);
     }
@@ -402,8 +440,26 @@ export class Renderer2D {
     return Boolean(this.paintSwirlEnabled);
   }
 
+  shouldHideInvisibleWall(u, v) {
+    if (!this.invisibleWalls || this.invisibleVictoryReveal) return false;
+    if (!u || !v) return false; // Outer arena border stays visible!
+    if (this.invisibleMode === 'reveal') {
+      if (this.invisibleRevealedCells && (this.invisibleRevealedCells.has(u) || this.invisibleRevealedCells.has(v))) {
+        return false;
+      }
+      if (this.invisibleRevealedEdges) {
+        const k = u.id < v.id ? `${u.id}|${v.id}` : `${v.id}|${u.id}`;
+        if (this.invisibleRevealedEdges.has(k)) return false;
+      }
+      return true;
+    }
+    // 'pulse' and 'pure' hide all solid interior walls (drawn transiently in renderInvisibleWallEffects)
+    return true;
+  }
+
   isGrowingHeadEdge(u, v) {
     if (!u || !v) return false;
+    if (this.shouldHideInvisibleWall(u, v)) return true;
     if (!this._growingHeadKeys && !this._turnstileEdgeKeys) return false;
     const key = u.id < v.id ? `${u.id}|${v.id}` : `${v.id}|${u.id}`;
     if (this._growingHeadKeys && this._growingHeadKeys.has(key)) return true;
@@ -628,6 +684,7 @@ export class Renderer2D {
   // flow seamlessly across every junction with zero seams or mismatched stroke widths!
   traceSlitherWallSegments(grid, width, height) {
     if (!this.slitherWallsEnabled || this.slidingEnabled) return;
+    if (this.invisibleWalls && !this.invisibleVictoryReveal && this.invisibleMode !== 'reveal') return;
     if (this.slitherHeads.length === 0 && this.slitherTails.length === 0) return;
 
     const p = Math.min(1, Math.max(0, this.slitherProgress || 0));
@@ -1275,6 +1332,118 @@ export class Renderer2D {
     ctx.restore();
   }
 
+  // Draws faint explored-branch ghost history in Invisible Walls mode ('full' or 'ghost' last 15 steps)
+  renderInvisibleHistoryTrace(grid, width, height) {
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const segs = this.invisibleTrace === 'ghost'
+      ? this.visitedSegments.slice(-15)
+      : this.visitedSegments;
+    if (segs.length === 0) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const baseW = Math.max(2.2, Math.min(5, (this._lastStyledWallW || 3.2) * 0.95));
+
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      if (!seg || !seg.from || !seg.to) continue;
+      const frac = this.invisibleTrace === 'ghost' ? ((i + 1) / segs.length) : 0.72;
+      const alpha = this.invisibleTrace === 'ghost' ? (0.08 + 0.34 * frac) : 0.24;
+      ctx.beginPath();
+      this.traceGhostStep(ctx, grid, seg.from, seg.to, width, height);
+      ctx.lineWidth = baseW;
+      ctx.strokeStyle = isSpace
+        ? `rgba(129, 236, 236, ${alpha.toFixed(3)})`
+        : `rgba(155, 89, 182, ${alpha.toFixed(3)})`;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Renders sonar-fading walls (Pulse mode), fresh discovery sparks (Reveal mode),
+  // and tactile impact shimmers when bumping an invisible wall (Pure / Pulse / Reveal)!
+  renderInvisibleWallEffects(grid) {
+    const now = performance.now();
+    const ctx = this.ctx;
+    const isSpace = this.theme === 'space';
+    const wallRatio = grid.meshType === 'hexagon'
+      ? 0.31
+      : (grid.meshType === 'square' ? 0.50 : (grid.meshType === 'triangle' ? 0.48 : 0.38));
+
+    const drawGlowEdge = (a, b, alpha, isBump) => {
+      if (!a || !b || alpha <= 0.01) return;
+      const p1 = this.getCellScreenPos(a, grid);
+      const p2 = this.getCellScreenPos(b, grid);
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 1 || dist > 260) return;
+
+      const mx = (p1.x + p2.x) * 0.5;
+      const my = (p1.y + p2.y) * 0.5;
+      const perpX = -dy / dist;
+      const perpY = dx / dist;
+      const halfLen = dist * wallRatio;
+
+      ctx.beginPath();
+      ctx.moveTo(mx - perpX * halfLen, my - perpY * halfLen);
+      ctx.lineTo(mx + perpX * halfLen, my + perpY * halfLen);
+
+      if (isBump) {
+        // Tactile warm coral/amber bump impact shimmer
+        ctx.lineWidth = Math.max(4.5, Math.min(9, dist * 0.24));
+        ctx.strokeStyle = `rgba(255, 118, 117, ${(alpha * 0.42).toFixed(3)})`;
+        ctx.stroke();
+        ctx.lineWidth = Math.max(2.4, Math.min(4.8, dist * 0.13));
+        ctx.strokeStyle = `rgba(255, 234, 167, ${(alpha * 0.95).toFixed(3)})`;
+        ctx.stroke();
+      } else {
+        // Ethereal sonar wall echo (Pulse fade or Reveal discovery spark)
+        const outerCol = isSpace ? `rgba(0, 206, 201, ${(alpha * 0.35).toFixed(3)})` : `rgba(155, 89, 182, ${(alpha * 0.34).toFixed(3)})`;
+        const coreCol = isSpace ? `rgba(129, 236, 236, ${(alpha * 0.92).toFixed(3)})` : `rgba(142, 68, 173, ${(alpha * 0.92).toFixed(3)})`;
+        ctx.lineWidth = Math.max(4.5, Math.min(8.5, dist * 0.22));
+        ctx.strokeStyle = outerCol;
+        ctx.stroke();
+        ctx.lineWidth = Math.max(2.2, Math.min(4.2, dist * 0.11));
+        ctx.strokeStyle = coreCol;
+        ctx.stroke();
+      }
+    };
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    // 1. Pulse mode fading echo walls (2.6s TTL) + Reveal mode fresh-discovery glow (0.65s TTL)
+    if (this.invisibleWallTimes && (this.invisibleMode === 'pulse' || this.invisibleMode === 'reveal')) {
+      const ttl = this.invisibleMode === 'pulse' ? 2600 : 650;
+      for (const entry of this.invisibleWallTimes.values()) {
+        const age = now - entry.time;
+        if (age < 0 || age > ttl) continue;
+        let stillClosed = true;
+        if (entry.dir && entry.a.walls.get(entry.dir) === false) stillClosed = false;
+        if (!stillClosed) continue;
+        const alpha = Math.pow(1 - age / ttl, 1.35);
+        drawGlowEdge(entry.a, entry.b, alpha, false);
+      }
+    }
+
+    // 2. Tactile wall-bump impact flashes (420ms TTL — active in Pure, Pulse, AND Reveal!)
+    if (this.recentWallBumps && this.recentWallBumps.length > 0) {
+      const bumpTtl = 420;
+      for (let i = 0; i < this.recentWallBumps.length; i++) {
+        const b = this.recentWallBumps[i];
+        const age = now - b.time;
+        if (age < 0 || age > bumpTtl) continue;
+        const alpha = Math.pow(1 - age / bumpTtl, 1.2);
+        drawGlowEdge(b.a, b.b, alpha, true);
+      }
+    }
+
+    ctx.restore();
+  }
+
   drawGoalMarker(x, y, radius, defaultBg) {
     if (!this.goalUnlocked) return;
     const icon = this.catMouseEnabled ? '🐭' : '🏆';
@@ -1871,8 +2040,12 @@ export class Renderer2D {
           const c = seg.cells[idx];
           const baseX = offsetX + c.col * cellSize;
           const baseY = offsetY + c.row * cellSize;
-          const hasFwdWall = (idx < len - 1) ? (c.walls.get(seg.fwdDir) !== false) : Boolean(seg.wrapWall);
-          const hasSeamWall = (c.walls.get(seg.seamDir) !== false) && (grid.isCustomMesh || (isVertSlide ? c.col < grid.cols - 1 : c.row < grid.rows - 1));
+          const hasFwdWall = (idx < len - 1)
+            ? (c.walls.get(seg.fwdDir) !== false && !this.shouldHideInvisibleWall(c, c.neighbors.get(seg.fwdDir)))
+            : Boolean(seg.wrapWall);
+          const hasSeamWall = (c.walls.get(seg.seamDir) !== false) &&
+            (grid.isCustomMesh || (isVertSlide ? c.col < grid.cols - 1 : c.row < grid.rows - 1)) &&
+            !this.shouldHideInvisibleWall(c, c.neighbors.get(seg.seamDir));
 
           for (let k = 0; k < shifts.length; k++) {
             const sx = isVertSlide ? baseX : (baseX + shifts[k]);
@@ -2436,9 +2609,11 @@ export class Renderer2D {
           const c = seg.cells[idx];
           if (c.isUnder) continue;
           const baseCenter = this.getAxialHexCenter(c.q, c.r, hexR, centerX, centerY);
-          const fwdClosed = (idx < len - 1) ? (c.walls.get(spec.fwdDir) !== false) : Boolean(seg.wrapWall);
-          const aClosed = seg.hasNextLane && (c.walls.get(spec.seamA) !== false);
-          const bClosed = seg.hasNextLane && (c.walls.get(spec.seamB) !== false);
+          const fwdClosed = (idx < len - 1)
+            ? (c.walls.get(spec.fwdDir) !== false && !this.shouldHideInvisibleWall(c, c.neighbors.get(spec.fwdDir)))
+            : Boolean(seg.wrapWall);
+          const aClosed = seg.hasNextLane && (c.walls.get(spec.seamA) !== false) && !this.shouldHideInvisibleWall(c, c.neighbors.get(spec.seamA));
+          const bClosed = seg.hasNextLane && (c.walls.get(spec.seamB) !== false) && !this.shouldHideInvisibleWall(c, c.neighbors.get(spec.seamB));
 
           for (let sh = 0; sh < shifts.length; sh++) {
             const cx = baseCenter.x + shifts[sh] * spec.ux;
@@ -2773,9 +2948,9 @@ export class Renderer2D {
             xA0 = xL0 + side * 0.5;
           }
 
-          const drawR = c.walls.get('right') !== false && (spec.seamDir !== 'right' || seg.hasSeamNeighbors);
-          const drawD = c.walls.get('down') !== false && (spec.seamDir !== 'down' || seg.hasSeamNeighbors);
-          const drawL = c.walls.get('left') !== false && (spec.seamDir !== 'left' || seg.hasSeamNeighbors);
+          const drawR = c.walls.get('right') !== false && (spec.seamDir !== 'right' || seg.hasSeamNeighbors) && !this.shouldHideInvisibleWall(c, c.neighbors.get('right'));
+          const drawD = c.walls.get('down') !== false && (spec.seamDir !== 'down' || seg.hasSeamNeighbors) && !this.shouldHideInvisibleWall(c, c.neighbors.get('down'));
+          const drawL = c.walls.get('left') !== false && (spec.seamDir !== 'left' || seg.hasSeamNeighbors) && !this.shouldHideInvisibleWall(c, c.neighbors.get('left'));
 
           for (let shIdx = 0; shIdx < shifts.length; shIdx++) {
             const ox = shifts[shIdx] * spec.ux;
@@ -3625,7 +3800,7 @@ export class Renderer2D {
     }
   }
 
-  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none', shifting = false, catMouse = false, sliding = false, rotating = false, snake = false, paintSwirl = false, slitherWalls = false, weave = false, turnstiles = false, collectibles = false, collectibleOrder = 'free', collectibleCount = 0) {
+  static calcDifficulty(size, shape, minSize = 4, maxSize = 50, challenge = 50, loops = false, fog = false, fogTrace = 'none', shifting = false, catMouse = false, sliding = false, rotating = false, snake = false, paintSwirl = false, slitherWalls = false, weave = false, turnstiles = false, collectibles = false, collectibleOrder = 'free', collectibleCount = 0, invisible = false, invisibleMode = 'reveal', invisibleTrace = 'full') {
     const getLinearScale = (s) => {
       switch (shape) {
         case 'rectangle':
@@ -3673,6 +3848,13 @@ export class Renderer2D {
     const collectiblesBonus = collectibles
       ? ((collectibleOrder === 'ordered' ? 0.095 : 0.065) * starScale)
       : 0;
+    const invisibleBase = !invisible
+      ? 0
+      : (invisibleMode === 'pure' ? (0.24 + 0.06 * chalExp) : (invisibleMode === 'pulse' ? (0.16 + 0.04 * chalExp) : (0.10 + 0.03 * chalExp)));
+    const invisibleTraceAdj = !invisible
+      ? 0
+      : (invisibleTrace === 'none' ? 0.09 : (invisibleTrace === 'ghost' ? 0.04 : 0));
+    const invisibleBonus = invisibleBase + invisibleTraceAdj;
 
     // Dynamic wall modes now feature adversarial anti-camping (Shifting/Slither) and sparse alignment
     // gates (Sliding) scaling with Challenge: gently easier at Kids (<40%), genuinely harder at High Challenge!
@@ -3689,7 +3871,7 @@ export class Renderer2D {
 
     // Combined score: size sets the base canvas complexity, challenge multiplies & accelerates it
     const combined = sizeNorm * 0.52 + chalExp * 0.34 + (sizeNorm * chalExp) * 0.14 +
-      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus + turnstilesBonus + collectiblesBonus;
+      loopBonus + weaveBonus + fogBonus + fogTraceAssist + dynWallAdj + catMouseBonus + snakeBonus + rotatingBonus + paintBonus + turnstilesBonus + collectiblesBonus + invisibleBonus;
     const score = Math.min(100, Math.max(0, Math.round(combined * 100)));
 
     let label = 'VERY EASY';

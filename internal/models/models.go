@@ -13,6 +13,8 @@ type Profile struct {
 	TotalMoves    int               `json:"total_moves"`
 	TotalTimeSec  float64           `json:"total_time_sec"`
 	TotalResets        int               `json:"total_resets"`
+	TotalMiceCaught    int               `json:"total_mice_caught"`
+	TotalSnakesBeat    int               `json:"total_snakes_beat"`
 	EarnedAchievements []string          `json:"earned_achievements,omitempty"`
 	StoryProgress      StoryProgress     `json:"story_progress"`
 	MazeRecords   map[string]Record `json:"maze_records"`  // Record by maze seed/type
@@ -63,6 +65,8 @@ type MazeSolvePayload struct {
 	ItemsTotal int     `json:"items_total,omitempty"`
 	Stars              int      `json:"stars,omitempty"`
 	Percentile         int      `json:"percentile,omitempty"`
+	MouseCaught        bool     `json:"mouse_caught,omitempty"`
+	SnakeBeat          bool     `json:"snake_beat,omitempty"`
 	EarnedAchievements []string `json:"earned_achievements,omitempty"`
 }
 

@@ -67,6 +67,7 @@ export class MazeGenerator {
     if (!modeOptions) return '';
     const keys = [];
     if (modeOptions.fog) keys.push('fg');
+    if (modeOptions.invisible) keys.push('inv_' + (modeOptions.invisibleMode || 'reveal'));
     if (modeOptions.shifting) keys.push('sh');
     if (modeOptions.catMouse) keys.push('cm');
     if (modeOptions.snake) keys.push('sn');
@@ -99,7 +100,7 @@ export class MazeGenerator {
     const baseCandidates = chal < 40
       ? 1
       : Math.min(maxCandidates, Math.max(2, Math.round(1 + exp * (maxCandidates - 1))));
-    const structuralModes = Boolean(weave || mods.turnstiles || mods.sliding || mods.fog || mods.catMouse || mods.snake || mods.shifting || mods.slitherWalls || mods.rotating);
+    const structuralModes = Boolean(weave || mods.turnstiles || mods.sliding || mods.fog || mods.invisible || mods.catMouse || mods.snake || mods.shifting || mods.slitherWalls || mods.rotating);
     const candidateCount = (structuralModes && (chal >= 25 || mods.turnstiles || mods.sliding))
       ? Math.min(maxCandidates, Math.max(3, baseCandidates))
       : baseCandidates;

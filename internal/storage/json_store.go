@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -122,6 +123,15 @@ func (s *Store) save() error {
 	return os.WriteFile(s.filePath, data, 0644)
 }
 
+func sortProfilesStable(list []*models.Profile) {
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].CreatedAt.Equal(list[j].CreatedAt) {
+			return list[i].CreatedAt.Before(list[j].CreatedAt)
+		}
+		return list[i].ID < list[j].ID
+	})
+}
+
 func (s *Store) GetAllProfiles() []*models.Profile {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -130,6 +140,7 @@ func (s *Store) GetAllProfiles() []*models.Profile {
 	for _, p := range s.profiles {
 		list = append(list, p)
 	}
+	sortProfilesStable(list)
 	return list
 }
 
@@ -217,6 +228,12 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 	p.TotalMoves += payload.Moves
 	p.TotalTimeSec += payload.TimeSec
 	p.TotalResets += payload.Resets
+	if payload.MouseCaught {
+		p.TotalMiceCaught++
+	}
+	if payload.SnakeBeat {
+		p.TotalSnakesBeat++
+	}
 	if len(payload.EarnedAchievements) > 0 {
 		existingSet := make(map[string]bool, len(p.EarnedAchievements))
 		for _, id := range p.EarnedAchievements {
@@ -232,12 +249,14 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 	p.UpdatedAt = time.Now()
 
 	if payload.Mode == "story" {
-		const maxStoryWorlds = 20
+		const mainStoryWorlds = 20
+		const maxStoryWorlds = 21
 		worldLevelCounts := [maxStoryWorlds]int{
 			10, 12, 15, 15, 18, // Act I: 70 levels
 			15, 16, 18, 20, 20, // Act II: 89 levels
 			20, 22, 24, 24, 26, // Act III: 116 levels
-			28, 30, 32, 35, 100, // Act IV: 225 levels (Total: 500 levels!)
+			28, 30, 32, 35, 100, // Act IV: 225 levels (Main Total: 500)
+			150, // Act V Bonus DLC — World 21: The Invisible Paths (150 levels -> Grand Total: 650!)
 		}
 		getWorldMaxLevel := func(ch int) int {
 			if ch < 1 || ch > maxStoryWorlds {
@@ -247,7 +266,7 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 		}
 		getRequiredStarsToPassWorld := func(ch int) int {
 			cum := 0
-			for i := 0; i < ch && i < maxStoryWorlds; i++ {
+			for i := 0; i < ch && i < mainStoryWorlds; i++ {
 				cum += worldLevelCounts[i]
 			}
 			return (cum * 3) / 2
@@ -312,14 +331,16 @@ func (s *Store) RecordSolve(payload models.MazeSolvePayload) (*models.Profile, e
 			p.StoryProgress.UnlockedLevel = 1
 		}
 
-		// Unlock next level within the current frontier world
-		curMaxLvl := getWorldMaxLevel(p.StoryProgress.UnlockedChapter)
-		if payload.Chapter == p.StoryProgress.UnlockedChapter && payload.Level >= p.StoryProgress.UnlockedLevel && payload.Level < curMaxLvl {
-			p.StoryProgress.UnlockedLevel = payload.Level + 1
+		// Unlock next level within the current frontier main world (World 21 DLC tracks its own progression via level_stars!)
+		if payload.Chapter <= mainStoryWorlds {
+			curMaxLvl := getWorldMaxLevel(p.StoryProgress.UnlockedChapter)
+			if payload.Chapter == p.StoryProgress.UnlockedChapter && payload.Level >= p.StoryProgress.UnlockedLevel && payload.Level < curMaxLvl {
+				p.StoryProgress.UnlockedLevel = payload.Level + 1
+			}
 		}
 
-		// Re-check world promotion (supports both beating World's final Boss level AND earning stars on earlier levels to clear the 1.5★/level gate!)
-		for p.StoryProgress.UnlockedChapter < maxStoryWorlds {
+		// Re-check main campaign world promotion (Worlds 1..20; World 21 DLC unlocks automatically upon reaching Act IV / World 16!)
+		for p.StoryProgress.UnlockedChapter < mainStoryWorlds {
 			curCh := p.StoryProgress.UnlockedChapter
 			bossLvl := getWorldMaxLevel(curCh)
 			bossKey := fmt.Sprintf("ch%d_lvl%d", curCh, bossLvl)
@@ -382,6 +403,8 @@ func resetProfileStats(p *models.Profile) {
 	p.TotalMoves = 0
 	p.TotalTimeSec = 0
 	p.TotalResets = 0
+	p.TotalMiceCaught = 0
+	p.TotalSnakesBeat = 0
 	p.EarnedAchievements = nil
 	p.StoryProgress = models.StoryProgress{
 		TotalStars:      0,
@@ -410,6 +433,7 @@ func (s *Store) ResetProfileStats(id string) ([]*models.Profile, error) {
 	for _, prof := range s.profiles {
 		list = append(list, prof)
 	}
+	sortProfilesStable(list)
 	return list, nil
 }
 
@@ -422,6 +446,7 @@ func (s *Store) ResetAllProfilesStats() ([]*models.Profile, error) {
 		resetProfileStats(prof)
 		list = append(list, prof)
 	}
+	sortProfilesStable(list)
 	if err := s.save(); err != nil {
 		return nil, err
 	}

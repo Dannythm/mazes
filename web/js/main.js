@@ -1,14 +1,14 @@
-import { Grid } from './engine/grid.js?v=3.0.0';
-import { MazeGenerator } from './engine/generator.js?v=3.0.0';
-import { Renderer2D } from './engine/renderer2d.js?v=3.0.0';
-import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.0.0';
-import { InputHandler } from './input.js?v=3.0.0';
-import { sound } from './audio.js?v=3.0.0';
-import { ProfileManager } from './profiles.js?v=3.0.0';
-import { CustomMode } from './modes/customMode.js?v=3.0.0';
-import { StoryMode } from './modes/storyMode.js?v=3.0.0';
-import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements } from './modes/storyCampaign.js?v=3.0.0';
-import { APIClient } from './api.js?v=3.0.0';
+import { Grid } from './engine/grid.js?v=3.1.0';
+import { MazeGenerator } from './engine/generator.js?v=3.1.0';
+import { Renderer2D } from './engine/renderer2d.js?v=3.1.0';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.1.0';
+import { InputHandler } from './input.js?v=3.1.0';
+import { sound } from './audio.js?v=3.1.0';
+import { ProfileManager } from './profiles.js?v=3.1.0';
+import { CustomMode } from './modes/customMode.js?v=3.1.0';
+import { StoryMode } from './modes/storyMode.js?v=3.1.0';
+import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.0';
+import { APIClient } from './api.js?v=3.1.0';
 
 class App {
   constructor() {
@@ -60,10 +60,16 @@ class App {
     this.nextItemOrder = 1;
     this.goalUnlockAnimStart = 0;
     this.lastLockedSoundTime = 0;
+    this.lastWallBumpSoundTime = 0;
+    this.invisibleRevealedCells = new Set();
+    this.invisibleRevealedEdges = new Set();
+    this.invisibleWallTimes = new Map();
+    this.recentWallBumps = [];
+    this.invisibleVictoryReveal = false;
     this._achToastTimer = null;
 
     this.storyConfig = getStoryLevelConfig(1, 1);
-    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, collectibles: false, collectibleOrder: 'free', collectibleCount: 0, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', invisible: false, invisibleMode: 'reveal', invisibleTrace: 'full', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, collectibles: false, collectibleOrder: 'free', collectibleCount: 0, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
 
     this.initCanvas();
     this.initModes();
@@ -147,6 +153,10 @@ class App {
         this.renderer.setWallStyle(cfg.wallStyle || 'crisp');
         this.renderer.setFog(Boolean(cfg.fog));
         this.renderer.setFogTraceMode(cfg.fogTrace || 'none');
+        this.renderer.setInvisibleWalls(Boolean(cfg.invisible), cfg.invisibleMode || 'reveal', cfg.invisibleTrace || 'full');
+        if (cfg.invisible && cfg.invisibleMode !== 'pure' && this.playerCell && this.invisibleRevealedCells.size === 0) {
+          this.revealInvisibleAround(this.playerCell, false);
+        }
         this.renderer.setCatMouse(Boolean(cfg.catMouse));
         const cfgChal = typeof cfg.challenge === 'number' ? cfg.challenge : 50;
         this.renderer.setSnake(Boolean(cfg.snake), cfgChal >= 50);
@@ -360,6 +370,9 @@ class App {
 
     const modeOptions = {
       fog: Boolean(activeCfg.fog),
+      invisible: Boolean(activeCfg.invisible),
+      invisibleMode: activeCfg.invisibleMode || 'reveal',
+      invisibleTrace: activeCfg.invisibleTrace || 'full',
       shifting: Boolean(activeCfg.shifting),
       catMouse: Boolean(activeCfg.catMouse),
       snake: Boolean(activeCfg.snake),
@@ -377,6 +390,7 @@ class App {
     this.renderer.setWallStyle(activeCfg.wallStyle || 'crisp');
     this.renderer.setFog(modeOptions.fog);
     this.renderer.setFogTraceMode(activeCfg.fogTrace || 'none');
+    this.renderer.setInvisibleWalls(modeOptions.invisible, modeOptions.invisibleMode, modeOptions.invisibleTrace);
     this.renderer.setCatMouse(modeOptions.catMouse);
     this.renderer.setSnake(modeOptions.snake, challenge >= 50);
     this.renderer.setShifting(modeOptions.shifting);
@@ -397,6 +411,14 @@ class App {
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
     this.visitedSegments = [];
+    this.invisibleRevealedCells = new Set();
+    this.invisibleRevealedEdges = new Set();
+    this.invisibleWallTimes = new Map();
+    this.recentWallBumps = [];
+    this.invisibleVictoryReveal = false;
+    if (modeOptions.invisible && modeOptions.invisibleMode !== 'pure' && this.playerCell) {
+      this.revealInvisibleAround(this.playerCell, false);
+    }
     this.prevGoalCell = null;
     this.rotationAngle = 0;
     this.snakeOriginCell = null;
@@ -451,6 +473,15 @@ class App {
     this.playerCell = this.grid.startCell;
     this.pathHistory = [this.playerCell];
     this.visitedSegments = [];
+    this.invisibleRevealedCells = new Set();
+    this.invisibleRevealedEdges = new Set();
+    this.invisibleWallTimes = new Map();
+    this.recentWallBumps = [];
+    this.invisibleVictoryReveal = false;
+    const resetCfg = this.getActiveConfig() || this.customConfig;
+    if (resetCfg.invisible && resetCfg.invisibleMode !== 'pure' && this.playerCell) {
+      this.revealInvisibleAround(this.playerCell, false);
+    }
     this.prevGoalCell = null;
     this.rotationAngle = 0;
     this.snakeOriginCell = null;
@@ -888,6 +919,15 @@ class App {
         stepCount++;
         if (!this.gameStarted) break; // Victory reached
       } else {
+        if (stepCount === 0 && currDist > 16) {
+          const activeCfg = this.getActiveConfig() || this.customConfig;
+          if (activeCfg && activeCfg.invisible) {
+            this.registerWallBump(this.playerCell, {
+              x: (pointerX - currentPos.x) / currDist,
+              y: (pointerY - currentPos.y) / currDist
+            });
+          }
+        }
         break;
       }
     }
@@ -980,7 +1020,7 @@ class App {
       if (bestTwoHop) bestNeighbor = bestTwoHop;
     }
 
-    if (!bestNeighbor) {
+    if (!bestNeighbor && !(activeCfg && activeCfg.invisible)) {
       const nonBackNeighbors = openNeighbors.filter(n => !n.isPrev);
       if (nonBackNeighbors.length === 1 && nonBackNeighbors[0].dot > -0.5) {
         bestNeighbor = nonBackNeighbors[0].neighbor;
@@ -989,7 +1029,69 @@ class App {
 
     if (bestNeighbor) {
       this.moveToCell(bestNeighbor);
+    } else if (activeCfg && activeCfg.invisible) {
+      this.registerWallBump(this.playerCell, targetVec);
     }
+  }
+
+  revealInvisibleAround(cell, recordGlow = true) {
+    if (!cell) return;
+    this.invisibleRevealedCells.add(cell);
+    if (!recordGlow) return;
+    const now = performance.now();
+    for (let [dir, nb] of cell.neighbors.entries()) {
+      if (nb && cell.walls.get(dir) !== false) {
+        const key = cell.id < nb.id ? `${cell.id}|${nb.id}` : `${nb.id}|${cell.id}`;
+        this.invisibleWallTimes.set(key, { a: cell, b: nb, dir, time: now });
+      }
+    }
+    if (this.invisibleWallTimes.size > 180) {
+      for (let [k, v] of this.invisibleWallTimes.entries()) {
+        if (now - v.time > 2700) this.invisibleWallTimes.delete(k);
+      }
+    }
+  }
+
+  registerWallBump(cell, targetVec) {
+    if (!cell || !targetVec || !this.renderer || !this.grid) return;
+    const curPos = this.renderer.getCellScreenPos(cell, this.grid);
+    let bestBlocked = null;
+    let bestDot = 0.48;
+    for (let [dir, nb] of cell.neighbors.entries()) {
+      if (!nb || cell.walls.get(dir) === false) continue;
+      const nbPos = this.renderer.getCellScreenPos(nb, this.grid);
+      const dx = nbPos.x - curPos.x;
+      const dy = nbPos.y - curPos.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 1) continue;
+      const dot = (dx / len) * targetVec.x + (dy / len) * targetVec.y;
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestBlocked = { dir, nb };
+      }
+    }
+    if (!bestBlocked) return;
+
+    const now = performance.now();
+    const key = cell.id < bestBlocked.nb.id ? `${cell.id}|${bestBlocked.nb.id}` : `${bestBlocked.nb.id}|${cell.id}`;
+    this.invisibleRevealedEdges.add(key);
+    this.invisibleWallTimes.set(key, { a: cell, b: bestBlocked.nb, dir: bestBlocked.dir, time: now });
+
+    const lastSame = this.recentWallBumps.find(b =>
+      ((b.a === cell && b.b === bestBlocked.nb) || (b.a === bestBlocked.nb && b.b === cell)) &&
+      (now - b.time) < 120
+    );
+    if (!lastSame) {
+      this.recentWallBumps.push({ a: cell, b: bestBlocked.nb, time: now });
+      if (this.recentWallBumps.length > 24) {
+        this.recentWallBumps = this.recentWallBumps.slice(-24);
+      }
+    }
+    if (now - this.lastWallBumpSoundTime >= 165) {
+      this.lastWallBumpSoundTime = now;
+      sound.playWallBump();
+    }
+    this.startPlayerAnimation();
   }
 
   moveToCell(cell) {
@@ -1027,6 +1129,11 @@ class App {
     sound.playStep();
 
     const activeCfg = this.getActiveConfig() || this.customConfig;
+    if (activeCfg.invisible) {
+      if (activeCfg.invisibleMode !== 'pure') {
+        this.revealInvisibleAround(cell, true);
+      }
+    }
     if (cell.hasItem) {
       const ordered = Boolean(activeCfg.collectibles && activeCfg.collectibleOrder === 'ordered');
       if (!ordered || cell.itemOrder === this.nextItemOrder) {
@@ -1122,7 +1229,8 @@ class App {
     const hasFlash = (this.snakeCaughtFlashTime > 0 && (performance.now() - this.snakeCaughtFlashTime) <= 980);
     const hasTurnstileAnim = (this.turnstileAnimStart > 0 && (performance.now() - this.turnstileAnimStart) <= 260);
     const hasGoalPop = (this.goalUnlockAnimStart > 0 && (performance.now() - this.goalUnlockAnimStart) <= 720);
-    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash || hasTurnstileAnim || hasGoalPop);
+    const hasInvFx = Boolean(initCfg.invisible && (this.recentWallBumps.length > 0 || (this.invisibleWallTimes && this.invisibleWallTimes.size > 0 && (initCfg.invisibleMode === 'pulse' || initCfg.invisibleMode === 'reveal'))));
+    const hasWork = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || continuousMotion || hasFlash || hasTurnstileAnim || hasGoalPop || hasInvFx);
     if (!hasWork) {
       this.render();
       return;
@@ -1282,11 +1390,21 @@ class App {
       if (this.goalUnlockAnimStart > 0 && (now - this.goalUnlockAnimStart) > 720) {
         this.goalUnlockAnimStart = 0;
       }
+      if (this.recentWallBumps.length > 0) {
+        this.recentWallBumps = this.recentWallBumps.filter(b => (now - b.time) <= 420);
+      }
+      if (activeCfg.invisible && this.invisibleWallTimes && this.invisibleWallTimes.size > 0) {
+        const invTtl = activeCfg.invisibleMode === 'pulse' ? 2600 : 650;
+        for (let [k, v] of this.invisibleWallTimes.entries()) {
+          if ((now - v.time) > invTtl) this.invisibleWallTimes.delete(k);
+        }
+      }
 
       this.render();
 
       const keepMotion = liveDynamic && (activeCfg.shifting || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating);
-      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || this.goalUnlockAnimStart > 0 || keepMotion);
+      const keepInvFx = Boolean(activeCfg.invisible && !this.invisibleVictoryReveal && (this.recentWallBumps.length > 0 || (this.invisibleWallTimes && this.invisibleWallTimes.size > 0 && (activeCfg.invisibleMode === 'pulse' || activeCfg.invisibleMode === 'reveal'))));
+      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || this.goalUnlockAnimStart > 0 || keepMotion || keepInvFx);
       if (stillActive) {
         this.animFrameId = requestAnimationFrame(tick);
       } else {
@@ -1330,6 +1448,8 @@ class App {
     this.gameStarted = false;
     clearInterval(this.timerInterval);
     this.stopDynamicModes();
+    this.invisibleVictoryReveal = true;
+    this.render();
     sound.playVictory();
 
     const modal = document.getElementById('victoryModal');
@@ -1426,6 +1546,8 @@ class App {
             itemsTotal: this.itemsTotal
           })
         : [];
+      const mechFeats = evaluateMechanicSolveAchievements(activeCfg, stars);
+      const earnedOnSolve = customFeats.concat(mechFeats);
 
       const payload = {
         profile_id: this.activeProfile.id,
@@ -1440,7 +1562,9 @@ class App {
         items_total: this.itemsTotal,
         stars,
         percentile,
-        earned_achievements: customFeats
+        mouse_caught: Boolean(activeCfg.catMouse),
+        snake_beat: Boolean(activeCfg.snake),
+        earned_achievements: earnedOnSolve
       };
 
       const updatedProf = await APIClient.recordSolve(payload);
@@ -1455,20 +1579,25 @@ class App {
         if (this.customMode) this.customMode.applyProfileUnlocks(updatedProf, false);
 
         // Check for newly mastered Worlds -> show celebratory Sandbox Unlock pop-up!
+        let unlockedWorldModalShown = false;
         const nextUnlocks = computeProfileUnlocks(updatedProf);
         for (const wId of nextUnlocks.worldsMastered) {
           if (!prevUnlocks.worldsMastered.has(wId)) {
             const worldObj = getStoryWorld(wId);
-            if (worldObj) this.showUnlockModal(worldObj);
+            if (worldObj) {
+              this.showUnlockModal(worldObj);
+              unlockedWorldModalShown = true;
+            }
             break;
           }
         }
 
-        // Check for newly earned Achievements -> show slide-down Toast notification!
+        // Check for newly earned Achievements -> show celebratory Pop-up Modal + Toast!
         const nextAch = computeProfileAchievements(updatedProf);
         const newlyEarned = nextAch.earned.filter(a => !prevAch.earnedIds.has(a.id));
         if (newlyEarned.length > 0) {
           this.showAchievementToasts(newlyEarned);
+          this.showAchievementPopup(newlyEarned, unlockedWorldModalShown);
         }
       }
     }
@@ -1478,8 +1607,62 @@ class App {
     const modal = document.getElementById('unlockModal');
     const closeBtn = document.getElementById('btnCloseUnlockModal');
     if (closeBtn && modal) {
-      closeBtn.addEventListener('click', () => modal.classList.add('hidden'));
+      closeBtn.addEventListener('click', () => {
+        modal.classList.add('hidden');
+        if (this._pendingAchPopup && this._pendingAchPopup.length > 0) {
+          const queued = this._pendingAchPopup;
+          this._pendingAchPopup = null;
+          this.showAchievementPopup(queued, false);
+        }
+      });
     }
+    const achModal = document.getElementById('achievementModal');
+    const closeAchBtn = document.getElementById('btnCloseAchModal');
+    if (closeAchBtn && achModal) {
+      closeAchBtn.addEventListener('click', () => achModal.classList.add('hidden'));
+    }
+  }
+
+  showAchievementPopup(list, queueBehindUnlock = false) {
+    if (!list || list.length === 0) return;
+    if (queueBehindUnlock) {
+      this._pendingAchPopup = list.slice();
+      return;
+    }
+    const modal = document.getElementById('achievementModal');
+    const banner = document.getElementById('achPopupBanner');
+    const listEl = document.getElementById('achPopupList');
+    if (!modal || !listEl) return;
+
+    if (banner) {
+      banner.textContent = list.length === 1
+        ? '🏅 ACHIEVEMENT UNLOCKED! 🏅'
+        : `🏅 ${list.length} ACHIEVEMENTS UNLOCKED! 🏅`;
+    }
+    const tierBadges = {
+      hard: '<span class="ach-tier-badge tier-hard">HARD</span>',
+      brutal: '<span class="ach-tier-badge tier-brutal">BRUTAL</span>',
+      mythic: '<span class="ach-tier-badge tier-mythic">MYTHIC</span>'
+    };
+    listEl.innerHTML = '';
+    list.forEach(item => {
+      const row = document.createElement('div');
+      row.className = `ach-popup-item${item.tier && item.tier !== 'normal' ? ` tier-${item.tier}` : ''}`;
+      const badge = tierBadges[item.tier] || '';
+      row.innerHTML = `
+        <span class="ach-popup-icon">${item.icon || '🏅'}</span>
+        <div class="ach-popup-body">
+          <div class="ach-card-head">
+            <span class="ach-card-name">${item.name}</span>
+            ${badge}
+          </div>
+          <div class="ach-card-desc">${item.desc}</div>
+        </div>
+      `;
+      listEl.appendChild(row);
+    });
+    sound.playUnlockFanfare();
+    modal.classList.remove('hidden');
   }
 
   showUnlockModal(worldObj) {
@@ -1603,7 +1786,12 @@ class App {
           nextItemOrder: this.nextItemOrder,
           goalUnlockAnimProgress: this.goalUnlockAnimStart > 0 ? Math.min(1, (performance.now() - this.goalUnlockAnimStart) / 700) : 1,
           fluidIntensity: chal / 100,
-          fluidChallenge: chal
+          fluidChallenge: chal,
+          invisibleRevealedCells: this.invisibleRevealedCells,
+          invisibleRevealedEdges: this.invisibleRevealedEdges,
+          invisibleWallTimes: this.invisibleWallTimes,
+          recentWallBumps: this.recentWallBumps,
+          invisibleVictoryReveal: this.invisibleVictoryReveal
         }
       );
     }

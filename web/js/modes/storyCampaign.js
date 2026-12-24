@@ -3,21 +3,24 @@
 // cumulative sawtooth difficulty, I Love Hue biome palettes, Custom Mode mastery unlocks, and 46 Medals.
 
 export const STORY_STARS_PER_WORLD_GATE = 15;
-export const STORY_MAX_WORLDS = 20;
+export const STORY_MAIN_WORLDS = 20;
+export const STORY_MAX_WORLDS = 21;
 export const STORY_WORLD_LEVEL_COUNTS = [
   10, 12, 15, 15, 18, // Act I: 70 levels
   15, 16, 18, 20, 20, // Act II: 89 levels
   20, 22, 24, 24, 26, // Act III: 116 levels
-  28, 30, 32, 35, 100 // Act IV: 225 levels (Total: 500!)
+  28, 30, 32, 35, 100, // Act IV: 225 levels (Main Total: 500)
+  150 // Act V Bonus DLC — World 21: The Invisible Paths (150 levels -> Grand Total: 650!)
 ];
-export const STORY_TOTAL_LEVELS = STORY_WORLD_LEVEL_COUNTS.reduce((a, b) => a + b, 0); // 500
-export const STORY_MAX_STARS = STORY_TOTAL_LEVELS * 3; // 1500
+export const STORY_TOTAL_LEVELS = STORY_WORLD_LEVEL_COUNTS.reduce((a, b) => a + b, 0); // 650
+export const STORY_MAX_STARS = STORY_TOTAL_LEVELS * 3; // 1950
 
 export const STORY_ACTS = [
   { id: 1, name: 'Act I · Foundations', subtitle: 'Shapes, Stars & Bridges (Kid-Friendly)', badge: '🌱', worlds: [1, 2, 3, 4, 5] },
   { id: 2, name: 'Act II · Living Mazes', subtitle: 'Fog, Swirl, Waves, Doors & Sliding', badge: '🌊', worlds: [6, 7, 8, 9, 10] },
   { id: 3, name: 'Act III · Hunters & Chaos', subtitle: 'Chase AI, Snakes & First Synergies', badge: '⚡', worlds: [11, 12, 13, 14, 15] },
-  { id: 4, name: 'Act IV · Grand Mastery', subtitle: 'Adult Multi-Mechanic Gauntlets', badge: '👑', worlds: [16, 17, 18, 19, 20] }
+  { id: 4, name: 'Act IV · Grand Mastery', subtitle: 'Adult Multi-Mechanic Gauntlets', badge: '👑', worlds: [16, 17, 18, 19, 20] },
+  { id: 5, name: 'And Further Beyond!', subtitle: 'Bonus DLC · Unlocks alongside Act IV (World 16)', badge: '🌌', isBonusAct: true, worlds: [21] }
 ];
 
 export const STORY_WORLDS = [
@@ -234,7 +237,11 @@ export const STORY_WORLDS = [
       light: { bg: '#f1effc', wall: '#341f97', outer: '#22136b', trail: '#f39c12', glow: 'rgba(243, 156, 18, 0.36)' },
       dark:  { bg: '#120f24', wall: '#9c88ff', outer: '#5f27cd', trail: '#ffeaa7', glow: 'rgba(255, 234, 167, 0.36)' }
     },
-    unlocks: { title: '🌘 Shadow Navigator' }
+    unlocks: {
+      modifiers: ['invisible'],
+      label: '👻 Invisible Walls Mode (Reveal, Pulse & Pure!)',
+      title: '🌘 Shadow Navigator'
+    }
   },
   {
     id: 15, act: 3, name: 'Clockwork Drift', icon: '⚙️', accent: '#e67e22',
@@ -309,11 +316,26 @@ export const STORY_WORLDS = [
       dark:  { bg: '#1e1a0d', wall: '#ffd32a', outer: '#ffa801', trail: '#ff6b81', glow: 'rgba(255, 107, 129, 0.38)' }
     },
     unlocks: { title: '👑 Grand Master Explorer' }
+  },
+  // --- ACT V: AND FURTHER BEYOND! (Bonus DLC — Unlocks alongside Act IV / World 16!) ---
+  {
+    id: 21, act: 5, isBonus: true, unlockAtChapter: 16,
+    name: 'The Invisible Paths', icon: '👻', accent: '#9b59b6',
+    subtitle: '150 Brutal Invisible Labyrinths: Reveal → Pulse → Pure → Void Darkness!',
+    wallStyle: 'neon',
+    debutTag: '👻 150-Level Invisible DLC',
+    debutTip: 'All interior walls are hidden! Feel them with tactile bump shimmers — survive Reveal (1-25), Pulse (26-50), Pure+Full (51-75), Pure+Last 15 (76-100), and 50 Pure Darkness trials (101-150)!',
+    palette: {
+      light: { bg: '#f4f0ff', wall: '#5f27cd', outer: '#341f97', trail: '#00a8a8', glow: 'rgba(0, 168, 168, 0.36)' },
+      dark:  { bg: '#0b0818', wall: '#a29bfe', outer: '#6c5ce7', trail: '#00cec9', glow: 'rgba(0, 206, 201, 0.40)' }
+    },
+    unlocks: { title: '🕯️ Lord of the Unseen' }
   }
 ];
 
 STORY_WORLDS.forEach((w, idx) => {
   w.levelCount = STORY_WORLD_LEVEL_COUNTS[idx] || 10;
+  w.artPath = `assets/worlds/w${w.id}.jpg?v=3.1.0`;
 });
 
 export function getWorldLevelCount(chapter) {
@@ -323,12 +345,25 @@ export function getWorldLevelCount(chapter) {
 
 // Required cumulative stars to unlock `nextWorldId` (1.5★ average across all prior worlds, matching Go backend!)
 export function getRequiredStarsForWorld(nextWorldId) {
-  const prevWorlds = Math.max(0, Math.min(STORY_MAX_WORLDS, (nextWorldId || 1) - 1));
+  const w = getStoryWorld(nextWorldId);
+  if (w && w.isBonus && w.unlockAtChapter) {
+    return getRequiredStarsForWorld(w.unlockAtChapter);
+  }
+  const prevWorlds = Math.max(0, Math.min(STORY_MAIN_WORLDS, (nextWorldId || 1) - 1));
   let cumLevels = 0;
   for (let i = 0; i < prevWorlds; i++) {
     cumLevels += STORY_WORLD_LEVEL_COUNTS[i];
   }
   return Math.floor((cumLevels * 3) / 2);
+}
+
+export function getWorld21TierLabel(level) {
+  const lv = level || 1;
+  if (lv <= 25) return 'Tier 1 · 🗺️ Reveal Invisible (1–25)';
+  if (lv <= 50) return 'Tier 2 · ✨ Pulse Echo Invisible (26–50)';
+  if (lv <= 75) return 'Tier 3 · 👻 Pure Invisible + Full Trace (51–75)';
+  if (lv <= 100) return 'Tier 4 · 👻 Pure Invisible + Last 15 Trace (76–100)';
+  return 'Tier 5 · 🌑 Pure Darkness — No Walls, No Trail (101–150)';
 }
 
 export function getStoryWorld(chapter) {
@@ -370,10 +405,10 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
   const lv = Math.max(1, Math.min(levelCount, level || 1));
   const t = levelCount > 1 ? (lv - 1) / (levelCount - 1) : 1; // Normalized 0.0 -> 1.0 within World
 
-  // Sawtooth base size & challenge curves across the 4 Acts:
-  // Gentle reset on L1-2 of each new World, distinct smooth climb across variable length to Boss peak!
-  const actSizeStart = [6, 8, 10, 12][world.act - 1];
-  const actSizeSpan = [10, 11, 13, 15][world.act - 1];
+  // Sawtooth base size & challenge curves across the 4 Main Acts (+ Act V DLC):
+  const actIdx = Math.min(3, Math.max(0, (world.act || 1) - 1));
+  const actSizeStart = [6, 8, 10, 12][actIdx];
+  const actSizeSpan = [10, 11, 13, 15][actIdx];
   const worldInAct = (ch - 1) % 5; // 0..4
   const sawSize = Math.round(
     actSizeStart +
@@ -382,8 +417,8 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
   );
   let size = Math.max(6, Math.min(34, sawSize));
 
-  const actChalStart = [14, 24, 38, 52][world.act - 1];
-  const actChalPeak = [76, 84, 92, 97][world.act - 1];
+  const actChalStart = [14, 24, 38, 52][actIdx];
+  const actChalPeak = [76, 84, 92, 97][actIdx];
   const worldChalShift = worldInAct * 2.5;
   const chalStart = Math.min(actChalPeak - 14, actChalStart + worldChalShift);
   const chalPeak = Math.min(98, actChalPeak + worldInAct * 1.2);
@@ -392,7 +427,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
   );
   let challenge = Math.max(8, Math.min(98, sawChal));
 
-  // Progressive 3-star threshold: forgiving for kids in Act I (75-78%), strict Mastery in Act IV (90%)
+  // Progressive 3-star threshold: forgiving for kids in Act I (75-78%), strict Mastery in Act IV & DLC (90%)
   const threeStarPct = world.act === 1 ? (t <= 0.45 ? 75 : 78) : (world.act === 2 ? 83 : (world.act === 3 ? 87 : 90));
 
   const cfg = {
@@ -414,6 +449,9 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
     weave: false,
     fog: false,
     fogTrace: 'none',
+    invisible: false,
+    invisibleMode: 'reveal',
+    invisibleTrace: 'full',
     shifting: false,
     catMouse: false,
     snake: false,
@@ -733,7 +771,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
       cfg.fogTrace = t >= 0.78 ? 'none' : 'ghost';
     }
     if (t >= 0.75 || isBoss) cfg.catMouse = true;
-  } else {
+  } else if (ch === 20) {
     // W20 Apex Pantheon: 100-LEVEL GRAND MASTER GAUNTLET (10 Thematic 10-Level Tiers!)
     // Tier 0 (L1-10):  Pure Geometric & Custom-Mesh Giants
     // Tier 1 (L11-20): 3D Weave & Multi-Path Branching Labyrinths
@@ -772,9 +810,11 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
       cfg.collectibleCount = 4 + Math.floor(sub / 3);
       cfg.rotating = sub >= 7;
     } else if (tier === 2) {
-      // Blindfolded Pure Fog
-      cfg.fog = true;
+      // Blindfolded Pure Fog & Invisible Walls
+      cfg.fog = sub < 7;
       cfg.fogTrace = sub < 2 ? 'ghost' : 'none';
+      cfg.invisible = sub >= 5;
+      cfg.invisibleMode = sub >= 8 ? 'pure' : (sub >= 6 ? 'pulse' : 'reveal');
       cfg.weave = sub % 2 === 1;
       cfg.loops = sub >= 3;
       cfg.turnstiles = sub >= 6;
@@ -892,6 +932,191 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
         cfg.fogTrace = 'none';
       }
     }
+  } else {
+    // W21 BONUS DLC ("And Further Beyond!"): THE INVISIBLE PATHS — 150 Brutal Invisible Labyrinths!
+    // L1-25:   25 Reveal Invisible (full trace)
+    // L26-50:  25 Pulse Invisible (full -> ghost trace)
+    // L51-75:  25 Pure Invisible + Full Explored Trace
+    // L76-100: 25 Pure Invisible + Last 15 Steps Trace
+    // L101-150: 50 PURE DARKNESS (Pure Invisible + Trace OFF!) mixing every mechanic up to L150 Void Sovereign!
+    const allShapes = ['square', 'rectangle', 'hexagon', 'triangle', 'circle', 'star'];
+    const allMeshes = ['auto', 'square', 'hexagon', 'triangle'];
+    const invStyles = ['balanced', 'winding', 'branchy'];
+
+    cfg.invisible = true;
+    cfg.shape = allShapes[(lv - 1 + Math.floor((lv - 1) / 25)) % allShapes.length];
+    cfg.mesh = (lv % 5 === 0) ? allMeshes[(lv / 5) % allMeshes.length] : 'auto';
+    cfg.style = invStyles[(lv + Math.floor(lv / 5)) % invStyles.length];
+
+    if (lv <= 25) {
+      // Tier 1 (1..25): 25 Reveal Invisible
+      const p = (lv - 1) / 24;
+      cfg.invisibleMode = 'reveal';
+      cfg.invisibleTrace = 'full';
+      cfg.size = Math.round(10 + p * 10); // 10..20
+      cfg.challenge = Math.round(55 + p * 23); // 55..78
+      cfg.collectibles = lv >= 5 && (lv % 3 === 2 || lv === 25);
+      cfg.collectibleOrder = lv >= 16 ? 'ordered' : 'free';
+      cfg.collectibleCount = lv === 25 ? 6 : (lv >= 14 ? 4 : 3);
+      cfg.loops = lv >= 8 && lv % 2 === 0;
+      cfg.weave = lv >= 11 && lv % 3 === 0;
+      cfg.paintSwirl = lv >= 15 && lv % 4 === 0;
+      cfg.rotating = lv >= 19 && (lv % 3 === 1 || lv === 25);
+    } else if (lv <= 50) {
+      // Tier 2 (26..50): 25 Pulse Echo Invisible
+      const sub = lv - 25; // 1..25
+      const p = (sub - 1) / 24;
+      cfg.invisibleMode = 'pulse';
+      cfg.invisibleTrace = sub <= 13 ? 'full' : 'ghost';
+      cfg.size = Math.round(11 + p * 11); // 11..22
+      cfg.challenge = Math.round(62 + p * 20); // 62..82
+      cfg.loops = sub >= 3 && sub % 2 === 1;
+      cfg.weave = sub >= 4 && sub % 3 === 1;
+      cfg.shifting = sub >= 7 && sub % 4 === 3;
+      cfg.turnstiles = sub >= 10 && sub % 4 === 2;
+      cfg.sliding = sub >= 13 && sub % 5 === 3;
+      if (cfg.sliding) cfg.slideAxis = pickSlideAxis(cfg.shape, cfg.mesh, lv);
+      cfg.rotating = sub >= 15 && sub % 3 === 0;
+      cfg.paintSwirl = sub >= 12 && sub % 4 === 0;
+      cfg.collectibles = sub >= 5 && (sub % 3 === 2 || sub === 25);
+      cfg.collectibleOrder = sub >= 14 ? 'ordered' : 'free';
+      cfg.collectibleCount = sub === 25 ? 6 : 4;
+    } else if (lv <= 75) {
+      // Tier 3 (51..75): 25 Pure Invisible + Full Trace
+      const sub = lv - 50; // 1..25
+      const p = (sub - 1) / 24;
+      cfg.invisibleMode = 'pure';
+      cfg.invisibleTrace = 'full';
+      cfg.size = Math.round(12 + p * 11); // 12..23
+      cfg.challenge = Math.round(68 + p * 18); // 68..86
+      cfg.loops = sub >= 2 && sub % 2 === 0;
+      cfg.weave = sub >= 4 && sub % 3 === 1;
+      cfg.turnstiles = sub >= 6 && sub % 3 === 0;
+      cfg.shifting = sub >= 9 && sub % 4 === 1;
+      cfg.sliding = sub >= 12 && sub % 5 === 2;
+      if (cfg.sliding) cfg.slideAxis = pickSlideAxis(cfg.shape, cfg.mesh, lv);
+      cfg.catMouse = sub >= 14 && (sub % 4 === 2 || sub === 25);
+      if (cfg.catMouse) cfg.loops = true;
+      cfg.rotating = sub >= 11 && sub % 3 === 2;
+      cfg.paintSwirl = sub >= 16 && sub % 4 === 0;
+      cfg.collectibles = sub >= 4 && (sub % 3 === 1 || sub === 25);
+      cfg.collectibleOrder = sub >= 13 ? 'ordered' : 'free';
+      cfg.collectibleCount = sub === 25 ? 6 : (sub >= 15 ? 5 : 4);
+    } else if (lv <= 100) {
+      // Tier 4 (76..100): 25 Pure Invisible + Last 15 Steps Trace
+      const sub = lv - 75; // 1..25
+      const p = (sub - 1) / 24;
+      cfg.invisibleMode = 'pure';
+      cfg.invisibleTrace = 'ghost';
+      cfg.size = Math.round(13 + p * 11); // 13..24
+      cfg.challenge = Math.round(74 + p * 16); // 74..90
+      cfg.loops = sub % 2 === 1;
+      cfg.weave = sub % 3 === 1;
+      cfg.turnstiles = sub >= 4 && sub % 3 === 0;
+      cfg.shifting = sub >= 6 && sub % 4 === 2;
+      cfg.slitherWalls = sub >= 9 && sub % 4 === 1;
+      cfg.sliding = sub >= 12 && sub % 6 === 0;
+      if (cfg.sliding) cfg.slideAxis = pickSlideAxis(cfg.shape, cfg.mesh, lv);
+      cfg.catMouse = sub >= 8 && sub % 3 === 2;
+      cfg.snake = sub >= 13 && (sub % 4 === 1 || sub === 25);
+      if (cfg.catMouse || cfg.snake) cfg.loops = true;
+      cfg.rotating = sub >= 10 && sub % 3 === 0;
+      cfg.paintSwirl = sub >= 15 && sub % 4 === 3;
+      cfg.collectibles = sub >= 5 && (sub % 3 === 2 || sub === 25);
+      cfg.collectibleOrder = sub >= 12 ? 'ordered' : 'free';
+      cfg.collectibleCount = sub === 25 ? 7 : 5;
+    } else {
+      // Tier 5 (101..150): 50 PURE DARKNESS (Pure Invisible + Trace OFF — NO WALLS, NO TRAIL!)
+      const sub = lv - 100; // 1..50
+      const p = (sub - 1) / 49;
+      cfg.invisibleMode = 'pure';
+      cfg.invisibleTrace = 'none';
+      cfg.size = Math.round(14 + p * 13); // 14..27
+      cfg.challenge = Math.min(98, Math.round(78 + p * 20)); // 78..98
+
+      if (sub <= 10) {
+        // 101-110: Pure Darkness Geometry, Loops & 3D Weave
+        cfg.loops = sub >= 3;
+        cfg.weave = sub >= 5 && sub % 2 === 1;
+        cfg.paintSwirl = sub >= 7;
+        cfg.collectibles = sub >= 6;
+        cfg.collectibleOrder = sub >= 9 ? 'ordered' : 'free';
+        cfg.collectibleCount = 4 + Math.floor(sub / 4);
+      } else if (sub <= 20) {
+        // 111-120: Pure Darkness + Turnstiles, Rotating & Ordered Star Hunt
+        cfg.turnstiles = true;
+        cfg.rotating = sub >= 13;
+        cfg.paintSwirl = sub >= 15;
+        cfg.weave = sub % 2 === 0;
+        cfg.loops = true;
+        cfg.collectibles = true;
+        cfg.collectibleOrder = 'ordered';
+        cfg.collectibleCount = 5 + Math.floor((sub - 11) / 4);
+      } else if (sub <= 30) {
+        // 121-130: Pure Darkness + Sliding / Shifting / Slither Walls
+        const useSlide = (sub % 2 === 1);
+        cfg.sliding = useSlide;
+        if (useSlide) cfg.slideAxis = pickSlideAxis(cfg.shape, cfg.mesh, lv);
+        cfg.slitherWalls = !useSlide;
+        cfg.shifting = sub >= 24;
+        cfg.rotating = sub >= 26;
+        cfg.collectibles = sub >= 23 && sub % 2 === 1;
+        cfg.collectibleOrder = sub >= 27 ? 'ordered' : 'free';
+        cfg.collectibleCount = 5;
+      } else if (sub <= 40) {
+        // 131-140: Pure Darkness + Cat & Mouse & Solver Snake Hunts
+        cfg.catMouse = sub <= 36 || sub >= 38;
+        cfg.snake = sub >= 34;
+        cfg.loops = true;
+        cfg.weave = sub % 3 === 1;
+        cfg.turnstiles = sub % 3 === 0;
+        cfg.shifting = sub >= 36;
+        cfg.rotating = sub >= 38;
+        cfg.collectibles = sub % 2 === 0;
+        cfg.collectibleOrder = 'ordered';
+        cfg.collectibleCount = 5 + Math.floor((sub - 31) / 4);
+      } else {
+        // 141-150: THE ABYSS — Pure Darkness + Nightmare Snake (>88%) + Full Chaos (+ Pure Fog on L146-150!)
+        cfg.challenge = Math.min(98, 89 + (sub - 41));
+        cfg.loops = true;
+        cfg.snake = true;
+        cfg.catMouse = sub >= 43;
+        cfg.rotating = sub >= 42;
+        cfg.paintSwirl = sub >= 44;
+        cfg.shifting = sub >= 45;
+        cfg.turnstiles = sub % 2 === 0 || sub === 50;
+        cfg.slitherWalls = sub % 2 === 1 && sub < 50;
+        cfg.collectibles = true;
+        cfg.collectibleOrder = 'ordered';
+        cfg.collectibleCount = Math.min(8, 5 + Math.floor((sub - 41) / 3));
+        if (sub >= 46) {
+          cfg.fog = true;
+          cfg.fogTrace = sub >= 49 ? 'none' : 'ghost';
+        }
+        if (lv === 150) {
+          // Level 150: THE VOID SOVEREIGN!
+          cfg.shape = 'star';
+          cfg.mesh = 'hexagon';
+          cfg.size = 26;
+          cfg.challenge = 98;
+          cfg.invisible = true;
+          cfg.invisibleMode = 'pure';
+          cfg.invisibleTrace = 'none';
+          cfg.fog = true;
+          cfg.fogTrace = 'none';
+          cfg.snake = true;
+          cfg.catMouse = true;
+          cfg.loops = true;
+          cfg.turnstiles = true;
+          cfg.shifting = true;
+          cfg.rotating = true;
+          cfg.paintSwirl = true;
+          cfg.collectibles = true;
+          cfg.collectibleOrder = 'ordered';
+          cfg.collectibleCount = 7;
+        }
+      }
+    }
   }
 
   // Enforce strict mutual exclusions defensively
@@ -930,6 +1155,12 @@ export function getStoryLevelBadges(cfg) {
   if (cfg.loops) badges.push('🔁 Loops');
   if (cfg.fog) {
     badges.push(cfg.fogTrace === 'full' ? '🔦 Fog (Map)' : (cfg.fogTrace === 'ghost' ? '🔦 Fog (Ghost)' : '🔦 Pure Fog'));
+  }
+  if (cfg.invisible) {
+    const invLabel = cfg.invisibleMode === 'pure'
+      ? (cfg.invisibleTrace === 'none' ? '🌑 Pure Darkness' : (cfg.invisibleTrace === 'ghost' ? '👻 Pure Inv (Last 15)' : '👻 Pure Inv (Full Trace)'))
+      : (cfg.invisibleMode === 'pulse' ? '✨ Pulse Invisible' : '🗺️ Reveal Invisible');
+    badges.push(invLabel);
   }
   if (cfg.paintSwirl) badges.push('🎨 Swirl');
   if (cfg.rotating) badges.push('🎡 Rotating');
@@ -971,7 +1202,7 @@ export function computeProfileUnlocks(profile) {
     ['auto', 'square', 'hexagon', 'triangle'].forEach(m => meshes.add(m));
     ['crisp', 'round', 'neon', 'double'].forEach(w => wallStyles.add(w));
     ['balanced', 'winding', 'branchy'].forEach(st => styles.add(st));
-    ['loops', 'weave', 'fog', 'shifting', 'catMouse', 'snake', 'rotating', 'sliding', 'paintSwirl', 'slitherWalls', 'turnstiles', 'collectibles'].forEach(mod => modifiers.add(mod));
+    ['loops', 'weave', 'fog', 'invisible', 'shifting', 'catMouse', 'snake', 'rotating', 'sliding', 'paintSwirl', 'slitherWalls', 'turnstiles', 'collectibles'].forEach(mod => modifiers.add(mod));
   } else {
     STORY_WORLDS.forEach(w => {
       if (!worldsMastered.has(w.id) || !w.unlocks) return;
@@ -1001,7 +1232,8 @@ export function computeProfileUnlocks(profile) {
       sliding: 10,
       catMouse: 11,
       snake: 12,
-      slitherWalls: 13
+      slitherWalls: 13,
+      invisible: 14
     }
   };
 
@@ -1017,13 +1249,139 @@ export function computeProfileUnlocks(profile) {
   };
 }
 
-// --- ACHIEVEMENTS CATALOG (46 Unlockable Medals: Milestones, Story Mode & Custom Mode Feats!) ---
+// --- ACHIEVEMENTS CATALOG (142 Unlockable Medals: Milestones, Story & World Stars, Mechanics & Custom Feats!) ---
+export const MECHANIC_DEBUTS = [
+  { key: 'collectibles', icon: '⭐', label: 'Star Hunt' },
+  { key: 'loops',        icon: '🔁', label: 'Trap Loops' },
+  { key: 'weave',        icon: '🌉', label: '3D Weave' },
+  { key: 'fog',          icon: '🔦', label: 'Fog Mode' },
+  { key: 'paintSwirl',   icon: '🎨', label: 'Paint Swirl' },
+  { key: 'rotating',     icon: '🎡', label: 'Rotating' },
+  { key: 'shifting',     icon: '🌀', label: 'Shifting' },
+  { key: 'turnstiles',   icon: '🚪', label: 'Turnstiles' },
+  { key: 'sliding',      icon: '🔀', label: 'Sliding' },
+  { key: 'catMouse',     icon: '🐭', label: 'Cat & Mouse' },
+  { key: 'snake',        icon: '🐍', label: 'Maze Snake' },
+  { key: 'slitherWalls', icon: '〰️', label: 'Slither Walls' },
+  { key: 'invisible',    icon: '👻', label: 'Invisible Walls' }
+];
+
+const SOLVE_MILESTONES = [
+  { n: 1,     tier: 'normal', icon: '🏁', name: 'First Footsteps',     desc: 'Solve your very first maze' },
+  { n: 10,    tier: 'normal', icon: '🧭', name: 'Curious Explorer',    desc: 'Solve 10 mazes total' },
+  { n: 25,    tier: 'normal', icon: '🥾', name: 'Trailblazer',         desc: 'Solve 25 mazes total' },
+  { n: 50,    tier: 'normal', icon: '🗺️', name: 'Seasoned Pathfinder', desc: 'Solve 50 mazes total' },
+  { n: 100,   tier: 'normal', icon: '🏅', name: 'Centurion Solver',    desc: 'Solve 100 mazes total' },
+  { n: 250,   tier: 'hard',   icon: '🎖️', name: 'Labyrinth Veteran',   desc: 'Solve 250 mazes total' },
+  { n: 500,   tier: 'hard',   icon: '🏆', name: 'Maze Grandmaster',    desc: 'Solve 500 mazes total' },
+  { n: 1000,  tier: 'brutal', icon: '💎', name: 'Millennium Navigator',desc: 'Solve 1,000 mazes total' },
+  { n: 5000,  tier: 'mythic', icon: '🌌', name: 'Eternal Pathfinder',  desc: 'Solve 5,000 mazes total' },
+  { n: 10000, tier: 'mythic', icon: '👑', name: 'God of the Labyrinth',desc: 'Solve 10,000 mazes total!' }
+].map(m => ({
+  id: m.n === 1 ? 'first_solve' : `solved_${m.n}`,
+  category: 'milestone',
+  tier: m.tier,
+  icon: m.icon,
+  name: m.name,
+  desc: m.desc,
+  check: (p) => (p.total_solved || 0) >= m.n
+}));
+
+const MOUSE_MILESTONES = [
+  { n: 1,     tier: 'normal', icon: '🐭', name: 'First Catch',    desc: 'Catch your very first Mouse' },
+  { n: 10,    tier: 'normal', icon: '🐱', name: 'Mouser',         desc: 'Catch 10 Mice total' },
+  { n: 25,    tier: 'normal', icon: '🐾', name: 'Alley Cat',      desc: 'Catch 25 Mice total' },
+  { n: 50,    tier: 'normal', icon: '🐈', name: 'Nimble Hunter',  desc: 'Catch 50 Mice total' },
+  { n: 100,   tier: 'normal', icon: '🎯', name: 'Master Trapper', desc: 'Catch 100 Mice total' },
+  { n: 250,   tier: 'hard',   icon: '🐆', name: 'Swift Predator', desc: 'Catch 250 Mice total' },
+  { n: 500,   tier: 'hard',   icon: '🦁', name: 'Apex Hunter',    desc: 'Catch 500 Mice total' },
+  { n: 1000,  tier: 'brutal', icon: '⚡', name: 'Grand Catcher',  desc: 'Catch 1,000 Mice total' },
+  { n: 5000,  tier: 'mythic', icon: '🌟', name: 'Feline Legend',  desc: 'Catch 5,000 Mice total' },
+  { n: 10000, tier: 'mythic', icon: '👑', name: 'Cat Deity',      desc: 'Catch 10,000 Mice total!' }
+].map(m => ({
+  id: `mice_${m.n}`,
+  category: 'milestone',
+  tier: m.tier,
+  icon: m.icon,
+  name: m.name,
+  desc: m.desc,
+  check: (p) => (p.total_mice_caught || 0) >= m.n
+}));
+
+const SNAKE_MILESTONES = [
+  { n: 1,     tier: 'normal', icon: '🐍', name: 'Snake Charmer',    desc: 'Beat your first Snake maze' },
+  { n: 10,    tier: 'normal', icon: '🍃', name: 'Serpent Dodger',   desc: 'Beat 10 Snake mazes total' },
+  { n: 25,    tier: 'normal', icon: '💨', name: 'Viper Outrunner',  desc: 'Beat 25 Snake mazes total' },
+  { n: 50,    tier: 'normal', icon: '🛡️', name: 'Cobra Tamer',      desc: 'Beat 50 Snake mazes total' },
+  { n: 100,   tier: 'normal', icon: '⚔️', name: 'Serpent Slayer',   desc: 'Beat 100 Snake mazes total' },
+  { n: 250,   tier: 'hard',   icon: '🔥', name: 'Basilisk Bane',    desc: 'Beat 250 Snake mazes total' },
+  { n: 500,   tier: 'hard',   icon: '🐉', name: 'Hydra Hunter',     desc: 'Beat 500 Snake mazes total' },
+  { n: 1000,  tier: 'brutal', icon: '💥', name: 'Dragon Tamer',     desc: 'Beat 1,000 Snake mazes total' },
+  { n: 5000,  tier: 'mythic', icon: '🌋', name: 'Immortal Charmer', desc: 'Beat 5,000 Snake mazes total' },
+  { n: 10000, tier: 'mythic', icon: '👑', name: 'Serpent Deity',    desc: 'Beat 10,000 Snake mazes total!' }
+].map(m => ({
+  id: `snakes_${m.n}`,
+  category: 'milestone',
+  tier: m.tier,
+  icon: m.icon,
+  name: m.name,
+  desc: m.desc,
+  check: (p) => (p.total_snakes_beat || 0) >= m.n
+}));
+
+// Per-World 50% Stars and 100% Stars Achievements (All 20 Worlds x 2 = 40 Medals!)
+const WORLD_STAR_ACHIEVEMENTS = [];
+STORY_WORLDS.forEach(w => {
+  const maxStars = (w.levelCount || 10) * 3;
+  const halfStars = Math.ceil(maxStars / 2);
+  const fullTier = w.id === 20 ? 'mythic' : (w.act >= 4 ? 'brutal' : (w.act >= 2 ? 'hard' : 'normal'));
+  WORLD_STAR_ACHIEVEMENTS.push({
+    id: `w${w.id}_half_stars`,
+    category: 'story',
+    tier: 'normal',
+    icon: w.icon,
+    name: `W${w.id} Rising Star`,
+    desc: `Earn 50% of stars (${halfStars}/${maxStars} ⭐) in World ${w.id}: ${w.name}`,
+    check: (p, st) => (st.worldStarTotals[w.id] || 0) >= halfStars
+  });
+  WORLD_STAR_ACHIEVEMENTS.push({
+    id: `w${w.id}_full_stars`,
+    category: 'story',
+    tier: fullTier,
+    icon: '💎',
+    name: `W${w.id} 100% Perfection`,
+    desc: `Earn all 100% of stars (${maxStars}/${maxStars} ⭐) in World ${w.id}: ${w.name}`,
+    check: (p, st) => (st.worldStarTotals[w.id] || 0) >= maxStars
+  });
+});
+
+// Mechanic First Clear + First 3-Star Achievements (13 Mechanics x 2 = 26 Medals!)
+const MECHANIC_ACHIEVEMENTS = [];
+MECHANIC_DEBUTS.forEach(m => {
+  MECHANIC_ACHIEVEMENTS.push({
+    id: `mech_${m.key}_clear`,
+    category: 'mechanic',
+    tier: 'normal',
+    icon: m.icon,
+    name: `${m.label} Initiate`,
+    desc: `Complete your first maze with ${m.label} active`,
+    check: (p, st) => st.persistedFeats.has(`mech_${m.key}_clear`)
+  });
+  MECHANIC_ACHIEVEMENTS.push({
+    id: `mech_${m.key}_3star`,
+    category: 'mechanic',
+    tier: 'hard',
+    icon: '⭐',
+    name: `${m.label} Master`,
+    desc: `Earn 3 Stars on a maze with ${m.label} active`,
+    check: (p, st) => st.persistedFeats.has(`mech_${m.key}_3star`)
+  });
+});
+
 export const STORY_ACHIEVEMENTS = [
-  // General Milestones (Story OR Custom)
-  { id: 'first_solve', category: 'milestone', tier: 'normal', icon: '🏁', name: 'First Footsteps', desc: 'Solve your very first maze', check: (p) => (p.total_solved || 0) >= 1 },
-  { id: 'solved_10', category: 'milestone', tier: 'normal', icon: '🧭', name: 'Curious Explorer', desc: 'Solve 10 mazes total', check: (p) => (p.total_solved || 0) >= 10 },
-  { id: 'solved_50', category: 'milestone', tier: 'normal', icon: '🗺️', name: 'Seasoned Pathfinder', desc: 'Solve 50 mazes total', check: (p) => (p.total_solved || 0) >= 50 },
-  { id: 'solved_150', category: 'milestone', tier: 'hard', icon: '🏆', name: 'Labyrinth Legend', desc: 'Solve 150 mazes total', check: (p) => (p.total_solved || 0) >= 150 },
+  ...SOLVE_MILESTONES,
+  ...MOUSE_MILESTONES,
+  ...SNAKE_MILESTONES,
 
   // Story Mode Star & Perfection Medals
   { id: 'first_3star', category: 'story', tier: 'normal', icon: '⭐', name: 'Shining Star', desc: 'Earn a 3-Star rating on any Story level', check: (p, st) => st.threeStarStory >= 1 },
@@ -1031,9 +1389,12 @@ export const STORY_ACHIEVEMENTS = [
   { id: 'stars_50', category: 'story', tier: 'normal', icon: '🌟', name: 'Star Collector', desc: 'Gather 50 Story Mode stars', check: (p, st) => st.totalStoryStars >= 50 },
   { id: 'stars_150', category: 'story', tier: 'normal', icon: '✨', name: 'Constellation Keeper', desc: 'Gather 150 Story Mode stars', check: (p, st) => st.totalStoryStars >= 150 },
   { id: 'stars_300', category: 'story', tier: 'hard', icon: '🌌', name: 'Galaxy Voyager', desc: 'Gather 300 Story Mode stars', check: (p, st) => st.totalStoryStars >= 300 },
-  { id: 'stars_500', category: 'story', tier: 'brutal', icon: '👑', name: 'Master of Stars', desc: 'Gather 500 Story Mode stars', check: (p, st) => st.totalStoryStars >= 500 },
+  { id: 'stars_500', category: 'story', tier: 'hard', icon: '👑', name: 'Master of Stars', desc: 'Gather 500 Story Mode stars', check: (p, st) => st.totalStoryStars >= 500 },
+  { id: 'stars_1000', category: 'story', tier: 'brutal', icon: '🌠', name: 'Galactic Sovereign', desc: 'Gather 1,000 Story Mode stars', check: (p, st) => st.totalStoryStars >= 1000 },
+  { id: 'stars_1500', category: 'story', tier: 'mythic', icon: '☀️', name: 'Solar Sovereign', desc: 'Gather 1,500 Story Mode stars!', check: (p, st) => st.totalStoryStars >= 1500 },
+  { id: 'stars_all_dlc', category: 'story', tier: 'mythic', icon: '🌌', name: 'Beyond All Limits', desc: 'Earn ALL 1,950 / 1,950 Story + DLC stars!', check: (p, st) => st.totalStoryStars >= STORY_MAX_STARS },
 
-  // Story World Mastery Achievements (W1..W13 unlock every Custom Mode tool + W14..W20 Mastery!)
+  // Story World Mastery Achievements (W1..W14 unlock Custom tools + Act & Finale Mastery!)
   { id: 'w1_master', category: 'story', tier: 'normal', icon: '🌲', name: 'Forest Runner', desc: 'Master World 1: Magic Forest', check: (p, st) => st.worldsMastered.has(1) },
   { id: 'w2_master', category: 'story', tier: 'normal', icon: '🐝', name: 'Geometry Whiz', desc: 'Master World 2: Honeycomb Meadow', check: (p, st) => st.worldsMastered.has(2) },
   { id: 'w3_master', category: 'story', tier: 'normal', icon: '⭕', name: 'Orbital Pilot', desc: 'Master World 3: Starlight Ring', check: (p, st) => st.worldsMastered.has(3) },
@@ -1046,14 +1407,27 @@ export const STORY_ACHIEVEMENTS = [
   { id: 'w10_master', category: 'story', tier: 'normal', icon: '🔀', name: 'Cryptex Slider', desc: 'Master World 10: Conveyor Citadel', check: (p, st) => st.worldsMastered.has(10) },
   { id: 'w11_master', category: 'story', tier: 'hard', icon: '🐭', name: 'Master Chaser', desc: 'Master World 11: Cat & Mouse Chase', check: (p, st) => st.worldsMastered.has(11) },
   { id: 'w12_master', category: 'story', tier: 'hard', icon: '🐍', name: 'Serpent Tamer', desc: 'Master World 12: Serpent Sanctum', check: (p, st) => st.worldsMastered.has(12) },
-  { id: 'w13_master', category: 'story', tier: 'hard', icon: '〰️', name: 'Slither Survivor', desc: 'Master World 13: Slither Spire (Full Sandbox!)', check: (p, st) => st.worldsMastered.has(13) },
+  { id: 'w13_master', category: 'story', tier: 'hard', icon: '〰️', name: 'Slither Survivor', desc: 'Master World 13: Slither Spire', check: (p, st) => st.worldsMastered.has(13) },
+  { id: 'w14_master', category: 'story', tier: 'hard', icon: '👻', name: 'Shadow Navigator', desc: 'Master World 14: Shadow Harvest (Invisible Walls!)', check: (p, st) => st.worldsMastered.has(14) },
   { id: 'act1_done', category: 'story', tier: 'normal', icon: '🌱', name: 'Act I Champion', desc: 'Master all 5 Worlds of Act I', check: (p, st) => [1, 2, 3, 4, 5].every(w => st.worldsMastered.has(w)) },
   { id: 'act2_done', category: 'story', tier: 'hard', icon: '🌊', name: 'Act II Champion', desc: 'Master all 5 Worlds of Act II', check: (p, st) => [6, 7, 8, 9, 10].every(w => st.worldsMastered.has(w)) },
   { id: 'act3_done', category: 'story', tier: 'hard', icon: '⚡', name: 'Act III Champion', desc: 'Master all 5 Worlds of Act III', check: (p, st) => [11, 12, 13, 14, 15].every(w => st.worldsMastered.has(w)) },
   { id: 'w19_master', category: 'story', tier: 'brutal', icon: '🔥', name: 'Nightmare Survivor', desc: 'Master World 19: Nightmare Labyrinth', check: (p, st) => st.worldsMastered.has(19) },
   { id: 'w20_master', category: 'story', tier: 'mythic', icon: '👑', name: 'Apex Grand Master', desc: 'Conquer World 20: Apex Pantheon!', check: (p, st) => st.worldsMastered.has(20) },
 
-  // --- CUSTOM MODE FEAT ACHIEVEMENTS (18 Medals: Explorer -> Hard -> Brutal -> Mythic!) ---
+  // Act V Bonus DLC — World 21: The Invisible Paths (150 Levels!)
+  { id: 'w21_enter', category: 'story', tier: 'hard', icon: '👻', name: 'Into the Unseen', desc: 'Clear Level 1 of Bonus World 21: The Invisible Paths', check: (p, st) => (st.levelStars['ch21_lvl1'] || 0) > 0 },
+  { id: 'w21_tier1', category: 'story', tier: 'hard', icon: '🗺️', name: 'Cartographer of Ghosts', desc: 'Conquer all 25 Reveal stages (clear W21 Maze 25)', check: (p, st) => (st.levelStars['ch21_lvl25'] || 0) > 0 },
+  { id: 'w21_tier2', category: 'story', tier: 'hard', icon: '✨', name: 'Sonar Echolocation', desc: 'Conquer all 25 Pulse stages (clear W21 Maze 50)', check: (p, st) => (st.levelStars['ch21_lvl50'] || 0) > 0 },
+  { id: 'w21_tier3', category: 'story', tier: 'brutal', icon: '👣', name: 'Footsteps in the Void', desc: 'Conquer all 25 Pure + Full Trace stages (clear W21 Maze 75)', check: (p, st) => (st.levelStars['ch21_lvl75'] || 0) > 0 },
+  { id: 'w21_tier4', category: 'story', tier: 'brutal', icon: '💨', name: 'Fading Memory', desc: 'Conquer all 25 Pure + Last 15 stages (clear W21 Maze 100)', check: (p, st) => (st.levelStars['ch21_lvl100'] || 0) > 0 },
+  { id: 'w21_tier5_mid', category: 'story', tier: 'brutal', icon: '🌑', name: 'Abyss Walker', desc: 'Survive 25 Pure Darkness stages (clear W21 Maze 125)', check: (p, st) => (st.levelStars['ch21_lvl125'] || 0) > 0 },
+  { id: 'w21_master', category: 'story', tier: 'mythic', icon: '🕯️', name: 'Lord of the Unseen', desc: 'Conquer all 150 Levels of The Invisible Paths (clear W21 Maze 150)!', check: (p, st) => st.worldsMastered.has(21) },
+
+  ...WORLD_STAR_ACHIEVEMENTS,
+  ...MECHANIC_ACHIEVEMENTS,
+
+  // --- CUSTOM MODE FEAT ACHIEVEMENTS (20 Medals: Explorer -> Hard -> Brutal -> Mythic!) ---
   { id: 'custom_all_shapes', category: 'custom', tier: 'normal', icon: '🔷', name: 'Shape Shifter', desc: 'Solve a Custom maze on all 6 shapes (Sq, Rect, Circle, Tri, Hex, Star)', check: (p, st) => st.customShapes.size >= 6 || st.persistedFeats.has('custom_all_shapes') },
   { id: 'custom_3star_5', category: 'custom', tier: 'normal', icon: '🌠', name: 'Custom Ace', desc: 'Earn 3 Stars (90th+ pct) on 5 different Custom mazes', check: (p, st) => st.customThreeStars >= 5 || st.persistedFeats.has('custom_3star_5') },
   { id: 'custom_speed_demon', category: 'custom', tier: 'normal', icon: '⚡', name: 'Lightning Dash', desc: 'Solve a Custom maze (size 12+) in under 15s with 3 Stars', check: (p, st) => st.persistedFeats.has('custom_speed_demon') },
@@ -1071,8 +1445,29 @@ export const STORY_ACHIEVEMENTS = [
   { id: 'custom_living_chaos', category: 'custom', tier: 'brutal', icon: '〰️', name: 'Tamer of Chaos', desc: 'Beat Slither Walls + Shifting + Paint Swirl + Rotating all at once (size 16+, Chal 75%+)', check: (p, st) => st.persistedFeats.has('custom_living_chaos') },
   { id: 'custom_blind_hunt', category: 'custom', tier: 'brutal', icon: '👻', name: 'Phantom Hunter', desc: 'Beat Pure Fog + Cat & Mouse + 5+ Ordered Stars together (size 14+, Chal 70%+)', check: (p, st) => st.persistedFeats.has('custom_blind_hunt') },
   { id: 'custom_extreme_95', category: 'custom', tier: 'brutal', icon: '🔥', name: '95th Percentile Legend', desc: 'Score 95th+ percentile on an EXTREME (85%+ difficulty) Custom maze with 0 resets', check: (p, st) => st.persistedFeats.has('custom_extreme_95') },
+  { id: 'custom_ghost_walker', category: 'custom', tier: 'hard', icon: '👻', name: 'Sixth Sense', desc: 'Beat an Invisible Walls (Pulse or Pure) Custom maze (size 12+, Chal 60%+, 0 resets)', check: (p, st) => st.persistedFeats.has('custom_ghost_walker') },
+  { id: 'custom_miyazaki', category: 'custom', tier: 'mythic', icon: '🕯️', name: 'Praise the Maze', desc: 'Conquer a Pure Invisible Walls Custom maze (size 16+, Challenge 75%+, 0 resets)!', check: (p, st) => st.persistedFeats.has('custom_miyazaki') },
+  { id: 'custom_void_darkness', category: 'custom', tier: 'mythic', icon: '🌑', name: 'True Hollow', desc: 'Conquer a Custom Pure Darkness maze (Pure Invisible + Trace OFF, size 14+, Chal 75%+, 0 resets)!', check: (p, st) => st.persistedFeats.has('custom_void_darkness') },
   { id: 'custom_kitchen_sink', category: 'custom', tier: 'mythic', icon: '💀', name: 'Absolute Madness', desc: 'Conquer a Custom maze (size 18+, Chal 85%+) with 6+ modifiers active at once!', check: (p, st) => st.persistedFeats.has('custom_kitchen_sink') }
 ];
+
+/**
+ * Evaluates mechanic debut achievements (First Clear & First 3-Star) for ANY solved maze (Story or Custom).
+ */
+export function evaluateMechanicSolveAchievements(cfg, stars = 0) {
+  if (!cfg) return [];
+  const earned = [];
+  for (let i = 0; i < MECHANIC_DEBUTS.length; i++) {
+    const key = MECHANIC_DEBUTS[i].key;
+    if (cfg[key]) {
+      earned.push(`mech_${key}_clear`);
+      if (stars >= 3) {
+        earned.push(`mech_${key}_3star`);
+      }
+    }
+  }
+  return earned;
+}
 
 /**
  * Evaluates live Custom Mode feat achievements earned on a single victorious Custom solve.
@@ -1096,9 +1491,9 @@ export function evaluateCustomSolveAchievements(cfg, runStats) {
   const pureFog = Boolean(cfg.fog && cfg.fogTrace === 'none');
   const orderedStars = Boolean(cfg.collectibles && cfg.collectibleOrder === 'ordered');
 
-  // Count active gameplay modifiers (12 toggles)
+  // Count active gameplay modifiers (13 toggles)
   const modFlags = [
-    cfg.loops, cfg.weave, cfg.fog, cfg.shifting, cfg.catMouse, cfg.snake,
+    cfg.loops, cfg.weave, cfg.fog, cfg.invisible, cfg.shifting, cfg.catMouse, cfg.snake,
     cfg.rotating, cfg.sliding, cfg.paintSwirl, cfg.slitherWalls, cfg.turnstiles, cfg.collectibles
   ];
   let activeModCount = 0;
@@ -1151,6 +1546,15 @@ export function evaluateCustomSolveAchievements(cfg, runStats) {
   if (diffScore >= 85 && percentile >= 95 && resets === 0) {
     earned.push('custom_extreme_95');
   }
+  if (cfg.invisible && (cfg.invisibleMode === 'pulse' || cfg.invisibleMode === 'pure') && size >= 12 && chal >= 60 && resets === 0) {
+    earned.push('custom_ghost_walker');
+  }
+  if (cfg.invisible && cfg.invisibleMode === 'pure' && size >= 16 && chal >= 75 && resets === 0) {
+    earned.push('custom_miyazaki');
+  }
+  if (cfg.invisible && cfg.invisibleMode === 'pure' && cfg.invisibleTrace === 'none' && size >= 14 && chal >= 75 && resets === 0) {
+    earned.push('custom_void_darkness');
+  }
   if (activeModCount >= 6 && size >= 18 && chal >= 85) {
     earned.push('custom_kitchen_sink');
   }
@@ -1163,6 +1567,7 @@ export function computeProfileAchievements(profile) {
   const sp = p.story_progress || {};
   const levelStars = sp.level_stars || {};
   const worldsMastered = new Set();
+  const worldStarTotals = {};
   let threeStarStory = 0;
   let perfectWorlds = 0;
 
@@ -1174,6 +1579,7 @@ export function computeProfileAchievements(profile) {
       wSum += s;
       if (s >= 3) threeStarStory++;
     }
+    worldStarTotals[w] = wSum;
     if ((levelStars[`ch${w}_lvl${maxLv}`] || 0) > 0) worldsMastered.add(w);
     if (wSum >= maxLv * 3) perfectWorlds++;
   }
@@ -1194,6 +1600,8 @@ export function computeProfileAchievements(profile) {
 
   const st = {
     worldsMastered,
+    worldStarTotals,
+    levelStars,
     threeStarStory,
     perfectWorlds,
     totalStoryStars: sp.total_stars || 0,
@@ -1207,6 +1615,7 @@ export function computeProfileAchievements(profile) {
   const byCategory = {
     milestone: { earned: 0, total: 0 },
     story: { earned: 0, total: 0 },
+    mechanic: { earned: 0, total: 0 },
     custom: { earned: 0, total: 0 }
   };
 
