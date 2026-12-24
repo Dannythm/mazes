@@ -77,6 +77,8 @@ export class ProfileManager {
     this.editAvatarPicker = document.getElementById('editAvatarPicker');
     this.editThemePicker = document.getElementById('editThemePicker');
     this.editDevModeBadge = document.getElementById('editDevModeBadge');
+    this.btnDevResetSelf = document.getElementById('btnDevResetSelf');
+    this.btnDevResetAll = document.getElementById('btnDevResetAll');
 
     // Stats & Records Modal Elements
     this.statsModal = document.getElementById('statsModal');
@@ -92,6 +94,13 @@ export class ProfileManager {
     this.badgeEl.addEventListener('click', () => this.openEditModal());
     this.closeBtn.addEventListener('click', () => this.closeModal());
     this.closeEditBtn.addEventListener('click', () => this.closeEditModal());
+
+    if (this.btnDevResetSelf) {
+      this.btnDevResetSelf.addEventListener('click', () => this.handleDevReset('self'));
+    }
+    if (this.btnDevResetAll) {
+      this.btnDevResetAll.addEventListener('click', () => this.handleDevReset('all'));
+    }
 
     if (this.statsBtn) {
       this.statsBtn.addEventListener('click', () => this.openStatsModal());
@@ -252,6 +261,27 @@ export class ProfileManager {
       this.activeProfile.avatar = this.editSelectedAvatar;
       this.activeProfile.theme = this.editSelectedTheme;
     }
+
+    this.closeEditModal();
+    this.updateHeader();
+    this.renderProfilesList();
+    this.renderMainMenuProfiles();
+    if (this.onProfileChanged) this.onProfileChanged(this.activeProfile);
+  }
+
+  async handleDevReset(scope) {
+    if (!this.activeProfile || !this.activeProfile.dev_mode) return;
+    const msg = scope === 'all'
+      ? 'Reset ALL statistics, Story progress, records, and medals for EVERY profile? (Profile names, avatars & themes will be kept.)'
+      : `Reset all statistics, Story progress, records, and medals for "${this.activeProfile.name}"?`;
+    if (!window.confirm(msg)) return;
+
+    const updatedList = await APIClient.devResetStats(this.activeProfile.id, scope);
+    if (!Array.isArray(updatedList)) return;
+
+    this.profiles = updatedList;
+    const match = updatedList.find(p => p.id === this.activeProfile.id);
+    if (match) this.activeProfile = match;
 
     this.closeEditModal();
     this.updateHeader();

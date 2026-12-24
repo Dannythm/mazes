@@ -381,8 +381,14 @@
               <button type="button" class="avatar-opt" data-theme="space">🚀 Space Dark</button>
             </div>
           </div>
-          <div class="dev-mode-badge hidden" id="editDevModeBadge">
-            🛠️ Developer Mode Active — All Custom Modes & 500 Story Levels Unlocked
+          <div class="dev-mode-panel hidden" id="editDevModeBadge">
+            <div class="dev-mode-badge-title">
+              🛠️ Developer Mode Active — All Custom Modes & 500 Story Levels Unlocked
+            </div>
+            <div class="dev-reset-actions">
+              <button type="button" id="btnDevResetSelf" class="btn-dev-reset">🧹 Reset My Stats</button>
+              <button type="button" id="btnDevResetAll" class="btn-dev-reset danger">💥 Reset All Profiles</button>
+            </div>
           </div>
           <button id="btnSaveEditProfile" class="btn btn-primary">💾 Save Changes</button>
         </div>

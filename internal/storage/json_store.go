@@ -376,3 +376,54 @@ func (s *Store) DeleteProfile(id string) error {
 	delete(s.profiles, id)
 	return s.save()
 }
+
+func resetProfileStats(p *models.Profile) {
+	p.TotalSolved = 0
+	p.TotalMoves = 0
+	p.TotalTimeSec = 0
+	p.TotalResets = 0
+	p.EarnedAchievements = nil
+	p.StoryProgress = models.StoryProgress{
+		TotalStars:      0,
+		UnlockedChapter: 1,
+		UnlockedLevel:   1,
+		LevelStars:      make(map[string]int),
+		LevelScores:     make(map[string]models.LevelRecord),
+	}
+	p.MazeRecords = make(map[string]models.Record)
+	p.UpdatedAt = time.Now()
+}
+
+func (s *Store) ResetProfileStats(id string) ([]*models.Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	p, ok := s.profiles[id]
+	if !ok {
+		return nil, fmt.Errorf("profile not found: %s", id)
+	}
+	resetProfileStats(p)
+	if err := s.save(); err != nil {
+		return nil, err
+	}
+	list := make([]*models.Profile, 0, len(s.profiles))
+	for _, prof := range s.profiles {
+		list = append(list, prof)
+	}
+	return list, nil
+}
+
+func (s *Store) ResetAllProfilesStats() ([]*models.Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	list := make([]*models.Profile, 0, len(s.profiles))
+	for _, prof := range s.profiles {
+		resetProfileStats(prof)
+		list = append(list, prof)
+	}
+	if err := s.save(); err != nil {
+		return nil, err
+	}
+	return list, nil
+}

@@ -55,6 +55,21 @@ export class APIClient {
       return null;
     }
   }
+
+  static async devResetStats(requesterId, scope) {
+    try {
+      const res = await fetch(`${this.baseUrl}/dev/reset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requester_id: requesterId, scope })
+      });
+      if (!res.ok) throw new Error('Failed to reset stats');
+      return await res.json();
+    } catch (e) {
+      console.warn('API dev reset error:', e);
+      return null;
+    }
+  }
 }
 
 APIClient.baseUrl = '/api';

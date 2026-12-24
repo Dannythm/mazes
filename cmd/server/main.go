@@ -297,6 +297,58 @@ func main() {
 		_ = json.NewEncoder(w).Encode(withDevMode(updatedProf))
 	}
 
+	handleDevReset := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		var req struct {
+			RequesterID string `json:"requester_id"`
+			Scope       string `json:"scope"` // "self" or "all"
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		requester, ok := store.GetProfile(req.RequesterID)
+		if !ok || !devUsers[strings.ToLower(strings.TrimSpace(requester.Name))] {
+			http.Error(w, "Forbidden: Developer Mode required", http.StatusForbidden)
+			return
+		}
+
+		var updated []*models.Profile
+		var err error
+		if req.Scope == "all" {
+			updated, err = store.ResetAllProfilesStats()
+		} else if req.Scope == "self" {
+			updated, err = store.ResetProfileStats(req.RequesterID)
+		} else {
+			http.Error(w, "Invalid reset scope (expected 'self' or 'all')", http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		out := make([]models.Profile, 0, len(updated))
+		for _, p := range updated {
+			out = append(out, withDevMode(p))
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}
+
 	// API routes
 	http.HandleFunc("/api/profiles", handleProfiles)
 	http.HandleFunc("/maze/api/profiles", handleProfiles)
@@ -306,6 +358,9 @@ func main() {
 
 	http.HandleFunc("/api/solve", handleSolve)
 	http.HandleFunc("/maze/api/solve", handleSolve)
+
+	http.HandleFunc("/api/dev/reset", handleDevReset)
+	http.HandleFunc("/maze/api/dev/reset", handleDevReset)
 
 	// Favicon route (avoids browser 404 on /favicon.ico)
 	handleFavicon := func(w http.ResponseWriter, r *http.Request) {

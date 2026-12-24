@@ -1649,20 +1649,54 @@ input[type=range] {
   cursor: not-allowed;
 }
 
-.dev-mode-badge {
-  margin-top: 2px;
-  padding: 8px 12px;
+.dev-mode-panel {
+  margin-top: 4px;
+  padding: 10px;
   border-radius: var(--radius-md);
   border: 2px solid #00b894;
   background: #e8fff9;
   color: #007965;
-  font-size: 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dev-mode-panel.hidden {
+  display: none;
+}
+
+.dev-mode-badge-title {
+  font-size: 0.8rem;
   font-weight: 800;
   text-align: center;
 }
 
-.dev-mode-badge.hidden {
-  display: none;
+.dev-reset-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-dev-reset {
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: var(--radius-md);
+  border: 2px solid #f39c12;
+  background: #fff8e7;
+  color: #9a6000;
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.btn-dev-reset.danger {
+  border-color: #e74c3c;
+  background: #ffecec;
+  color: #b71c1c;
+}
+
+.btn-dev-reset:hover {
+  transform: translateY(-1px);
 }
 
 /* Unlock Celebration Modal */
