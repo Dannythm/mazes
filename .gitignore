@@ -33,3 +33,9 @@ go.work.sum
 
 # Runtime player profile saves
 data/profiles.json
+
+# PSP build & distribution outputs
+psp/build-psp/
+psp/build-pc/
+psp/dist/
+
