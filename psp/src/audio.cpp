@@ -4,6 +4,16 @@
 
 namespace {
 constexpr float kTwoPi = 6.28318530718f;
+float kSinLut[256];
+bool kSinLutInit = false;
+
+void initSinLut() {
+    if (kSinLutInit) return;
+    for (int i = 0; i < 256; ++i) {
+        kSinLut[i] = std::sin(static_cast<float>(i) * (kTwoPi / 256.0f));
+    }
+    kSinLutInit = true;
+}
 }
 
 SoundEngine::~SoundEngine() {
@@ -12,6 +22,7 @@ SoundEngine::~SoundEngine() {
 
 bool SoundEngine::init() {
     if (devId_ != 0) return true;
+    initSinLut();
     SDL_AudioSpec want{}, have{};
     want.freq = 22050;
     want.format = AUDIO_S16SYS;
@@ -76,16 +87,18 @@ void SoundEngine::mix(int16_t* out, int sampleCount) {
 
             float s = 0.0f;
             if (v.waveType == 0) {
-                s = std::sin(v.phase);
+                uint8_t idx = static_cast<uint8_t>(v.phase * (256.0f / kTwoPi));
+                s = kSinLut[idx];
             } else if (v.waveType == 1) {
-                float norm = v.phase / kTwoPi;
+                float norm = v.phase * (1.0f / kTwoPi);
                 s = 4.0f * std::fabs(norm - 0.5f) - 1.0f;
             } else {
                 s = (v.phase < kTwoPi * 0.5f) ? 0.7f : -0.7f;
             }
 
-            // Smooth attack + exponential release envelope
-            float env = (t < 0.08f) ? (t / 0.08f) : std::pow(1.0f - t, 1.6f);
+            // Smooth attack + fast hardware-float quadratic release (zero software powf on MIPS!)
+            float rem = 1.0f - t;
+            float env = (t < 0.08f) ? (t * 12.5f) : (rem * rem);
             acc += s * env * v.volume;
             v.elapsed += dt;
             ++vIdx;

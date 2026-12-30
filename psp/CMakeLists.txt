@@ -41,6 +41,7 @@ if(PSP)
         bz2
         z
         SDL2::SDL2
+        psppower
     )
     target_compile_options(${PROJECT_NAME} PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
 

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 #include "campaign.hpp"
+#include "grid.hpp"
 #include "save.hpp"
 
 enum class FontSize {
@@ -73,6 +74,10 @@ public:
                        SDL_Color col, bool outlined = true);
     int measureTextWidth(const std::string& text, FontSize sz);
 
+    // Zero-allocation pre-baked glyph renderer for 10Hz live gameplay HUD counters!
+    void drawFastHudText(int x, int y, const char* text, SDL_Color col, bool outlined = true);
+    int measureFastHudWidth(const char* text) const;
+
     // Native 480x272 illustrated backdrops + PSP XMB silk wave ribbons + additive bokeh
     void drawBackdrop(ThemeId theme, int storyWorldId, uint32_t nowMs, bool showWaves = true);
     void drawXmbWaves(SDL_Color accent, SDL_Color accentAlt, uint32_t nowMs, bool isLight);
@@ -98,6 +103,7 @@ public:
     void flushBeams(const BeamBatch& batch, bool additive = false);
     void drawBeam(float x1, float y1, float x2, float y2, float thickness,
                   SDL_Color col, bool additive = false);
+    void fillPoly(const std::vector<Vec2>& pts, SDL_Color col);
     void drawGlow(float cx, float cy, float radius, SDL_Color col, bool additive = true);
     void drawProgressBar(int x, int y, int w, int h, float frac, SDL_Color fillCol, SDL_Color bgCol);
 
@@ -183,6 +189,16 @@ private:
     SDL_Texture* texBorder_ = nullptr;
     SDL_Texture* texBeam_ = nullptr;
     SDL_Texture* texGlow_ = nullptr;
+
+    struct FastGlyph {
+        SDL_Texture* fg = nullptr;
+        SDL_Texture* out = nullptr;
+        int w = 0, h = 0;
+        int outW = 0, outH = 0;
+        int adv = 0; // logical advance width
+    };
+    std::array<FastGlyph, 128> hudGlyphs_{};
+    void buildFastHudGlyphs();
 
     std::unordered_map<std::string, CachedText> textCache_;
     uint32_t frameCounter_ = 0;

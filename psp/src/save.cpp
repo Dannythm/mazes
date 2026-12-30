@@ -404,57 +404,58 @@ void SaveManager::initDefaults(SaveData& data) {
 
 bool SaveManager::load(SaveData& out, const std::string& path) {
     std::string filePath = path.empty() ? defaultSavePath() : path;
-    std::ifstream in(filePath);
-    if (!in.is_open()) {
-        initDefaults(out);
-        return false;
-    }
+    auto tryLoadFile = [&](const std::string& p) -> bool {
+        std::ifstream in(p);
+        if (!in.is_open()) return false;
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        std::string data = ss.str();
+        if (data.size() < 8) return false;
 
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    std::string data = ss.str();
+        out.profiles.clear();
+        out.activeIndex = std::max(0, parseIntField(data, "active_index", 0));
 
-    out.profiles.clear();
-    out.activeIndex = std::max(0, parseIntField(data, "active_index", 0));
-
-    std::string setBlock = extractBracedBlock(data, "settings", '{', '}');
-    if (!setBlock.empty()) {
-        out.settings.soundMuted = (parseIntField(setBlock, "sound_muted", 0) != 0);
-        out.settings.autoZoomLarge = (parseIntField(setBlock, "auto_zoom", 1) != 0);
-        out.settings.analogSensitivity = std::clamp(parseIntField(setBlock, "analog_sens", 1), 0, 2);
-        out.settings.defaultWallStyle = static_cast<WallStyle>(
-            std::clamp(parseIntField(setBlock, "wall_style", 0), 0, WALL_STYLE_COUNT - 1));
-    }
-
-    std::string arr = extractBracedBlock(data, "profiles", '[', ']');
-    if (!arr.empty()) {
-        size_t pos = 1;
-        int idx = 0;
-        while (pos < arr.size() && static_cast<int>(out.profiles.size()) < MAX_PROFILES) {
-            size_t start = arr.find('{', pos);
-            if (start == std::string::npos) break;
-            int depth = 0;
-            bool inStr = false;
-            size_t cur = start;
-            for (; cur < arr.size(); ++cur) {
-                char ch = arr[cur];
-                if (ch == '"') inStr = !inStr;
-                if (inStr) continue;
-                if (ch == '{') ++depth;
-                else if (ch == '}') {
-                    --depth;
-                    if (depth == 0) break;
-                }
-            }
-            if (depth != 0) break;
-            out.profiles.push_back(parseProfileObject(arr.substr(start, cur - start + 1), idx++));
-            pos = cur + 1;
+        std::string setBlock = extractBracedBlock(data, "settings", '{', '}');
+        if (!setBlock.empty()) {
+            out.settings.soundMuted = (parseIntField(setBlock, "sound_muted", 0) != 0);
+            out.settings.autoZoomLarge = (parseIntField(setBlock, "auto_zoom", 1) != 0);
+            out.settings.analogSensitivity = std::clamp(parseIntField(setBlock, "analog_sens", 1), 0, 2);
+            out.settings.defaultWallStyle = static_cast<WallStyle>(
+                std::clamp(parseIntField(setBlock, "wall_style", 0), 0, WALL_STYLE_COUNT - 1));
         }
-    } else if (data.find("\"name\"") != std::string::npos) {
-        out.profiles.push_back(parseProfileObject(data, 0));
-    }
 
-    if (out.profiles.empty()) {
+        std::string arr = extractBracedBlock(data, "profiles", '[', ']');
+        if (!arr.empty()) {
+            size_t pos = 1;
+            int idx = 0;
+            while (pos < arr.size() && static_cast<int>(out.profiles.size()) < MAX_PROFILES) {
+                size_t start = arr.find('{', pos);
+                if (start == std::string::npos) break;
+                int depth = 0;
+                bool inStr = false;
+                size_t cur = start;
+                for (; cur < arr.size(); ++cur) {
+                    char ch = arr[cur];
+                    if (ch == '"') inStr = !inStr;
+                    if (inStr) continue;
+                    if (ch == '{') ++depth;
+                    else if (ch == '}') {
+                        --depth;
+                        if (depth == 0) break;
+                    }
+                }
+                if (depth != 0) break;
+                out.profiles.push_back(parseProfileObject(arr.substr(start, cur - start + 1), idx++));
+                pos = cur + 1;
+            }
+        } else if (data.find("\"name\"") != std::string::npos) {
+            out.profiles.push_back(parseProfileObject(data, 0));
+        }
+        return !out.profiles.empty();
+    };
+
+    // Crash-safe Memory Stick recovery: fall back to .bak if primary save was ever truncated!
+    if (!tryLoadFile(filePath) && !tryLoadFile(filePath + ".bak")) {
         initDefaults(out);
         return false;
     }
@@ -464,70 +465,91 @@ bool SaveManager::load(SaveData& out, const std::string& path) {
 
 bool SaveManager::save(const SaveData& data, const std::string& path) {
     std::string filePath = path.empty() ? defaultSavePath() : path;
-    std::ofstream out(filePath, std::ios::trunc);
-    if (!out.is_open()) return false;
+    std::string tmpPath  = filePath + ".tmp";
+    std::string bakPath  = filePath + ".bak";
 
-    out << "{\n";
-    out << "  \"active_index\": " << data.activeIndex << ",\n";
-    out << "  \"settings\": {\n";
-    out << "    \"sound_muted\": " << (data.settings.soundMuted ? 1 : 0) << ",\n";
-    out << "    \"auto_zoom\": " << (data.settings.autoZoomLarge ? 1 : 0) << ",\n";
-    out << "    \"analog_sens\": " << data.settings.analogSensitivity << ",\n";
-    out << "    \"wall_style\": " << static_cast<int>(data.settings.defaultWallStyle) << "\n";
-    out << "  },\n";
-    out << "  \"profiles\": [\n";
-    for (size_t idx = 0; idx < data.profiles.size(); ++idx) {
-        const PlayerProfile& p = data.profiles[idx];
-        out << "    {\n";
-        out << "      \"id\": \"" << escapeJson(p.id) << "\",\n";
-        out << "      \"name\": \"" << escapeJson(p.name) << "\",\n";
-        out << "      \"avatar\": \"" << avatarKey(p.avatar) << "\",\n";
-        out << "      \"theme\": \"" << themeKey(p.theme) << "\",\n";
-        out << "      \"total_solved\": " << p.totalSolved << ",\n";
-        out << "      \"total_moves\": " << p.totalMoves << ",\n";
-        out << "      \"total_time_sec\": " << p.totalTimeSec << ",\n";
-        out << "      \"total_mice_caught\": " << p.totalMiceCaught << ",\n";
-        out << "      \"total_snakes_beat\": " << p.totalSnakesBeat << ",\n";
+    {
+        std::ofstream out(tmpPath, std::ios::trunc);
+        if (!out.is_open()) return false;
 
-        out << "      \"story_stars\": {";
-        bool first = true;
-        for (const auto& kv : p.storyStars) {
-            if (kv.second <= 0) continue;
-            if (!first) out << ",";
-            out << "\"" << escapeJson(kv.first) << "\":" << kv.second;
-            first = false;
+        out << "{\n";
+        out << "  \"active_index\": " << data.activeIndex << ",\n";
+        out << "  \"settings\": {\n";
+        out << "    \"sound_muted\": " << (data.settings.soundMuted ? 1 : 0) << ",\n";
+        out << "    \"auto_zoom\": " << (data.settings.autoZoomLarge ? 1 : 0) << ",\n";
+        out << "    \"analog_sens\": " << data.settings.analogSensitivity << ",\n";
+        out << "    \"wall_style\": " << static_cast<int>(data.settings.defaultWallStyle) << "\n";
+        out << "  },\n";
+        out << "  \"profiles\": [\n";
+        for (size_t idx = 0; idx < data.profiles.size(); ++idx) {
+            const PlayerProfile& p = data.profiles[idx];
+            out << "    {\n";
+            out << "      \"id\": \"" << escapeJson(p.id) << "\",\n";
+            out << "      \"name\": \"" << escapeJson(p.name) << "\",\n";
+            out << "      \"avatar\": \"" << avatarKey(p.avatar) << "\",\n";
+            out << "      \"theme\": \"" << themeKey(p.theme) << "\",\n";
+            out << "      \"total_solved\": " << p.totalSolved << ",\n";
+            out << "      \"total_moves\": " << p.totalMoves << ",\n";
+            out << "      \"total_time_sec\": " << p.totalTimeSec << ",\n";
+            out << "      \"total_mice_caught\": " << p.totalMiceCaught << ",\n";
+            out << "      \"total_snakes_beat\": " << p.totalSnakesBeat << ",\n";
+
+            out << "      \"story_stars\": {";
+            bool first = true;
+            for (const auto& kv : p.storyStars) {
+                if (kv.second <= 0) continue;
+                if (!first) out << ",";
+                out << "\"" << escapeJson(kv.first) << "\":" << kv.second;
+                first = false;
+            }
+            out << "},\n";
+
+            out << "      \"earned_achievements\": [";
+            first = true;
+            for (const auto& aid : p.earnedAchievements) {
+                if (!first) out << ",";
+                out << "\"" << escapeJson(aid) << "\"";
+                first = false;
+            }
+            out << "],\n";
+
+            out << "      \"custom_records\": [";
+            for (size_t r = 0; r < p.customRecords.size(); ++r) {
+                const CustomRecord& cr = p.customRecords[r];
+                if (r > 0) out << ",";
+                char tbuf[32];
+                std::snprintf(tbuf, sizeof(tbuf), "%.1f", cr.bestTimeSec);
+                out << "{\"key\":\"" << escapeJson(cr.key)
+                    << "\",\"shape\":\"" << shapeKey(cr.shape)
+                    << "\",\"size\":" << cr.size
+                    << ",\"challenge\":" << cr.challenge
+                    << ",\"seed\":\"" << escapeJson(cr.seed)
+                    << "\",\"stars\":" << cr.bestStars
+                    << ",\"moves\":" << cr.bestMoves
+                    << ",\"time\":" << tbuf
+                    << ",\"pct\":" << cr.bestPercentile << "}";
+            }
+            out << "]\n";
+            out << "    }" << (idx + 1 < data.profiles.size() ? ",\n" : "\n");
         }
-        out << "},\n";
-
-        out << "      \"earned_achievements\": [";
-        first = true;
-        for (const auto& aid : p.earnedAchievements) {
-            if (!first) out << ",";
-            out << "\"" << escapeJson(aid) << "\"";
-            first = false;
+        out << "  ]\n";
+        out << "}\n";
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            std::remove(tmpPath.c_str());
+            return false;
         }
-        out << "],\n";
-
-        out << "      \"custom_records\": [";
-        for (size_t r = 0; r < p.customRecords.size(); ++r) {
-            const CustomRecord& cr = p.customRecords[r];
-            if (r > 0) out << ",";
-            char tbuf[32];
-            std::snprintf(tbuf, sizeof(tbuf), "%.1f", cr.bestTimeSec);
-            out << "{\"key\":\"" << escapeJson(cr.key)
-                << "\",\"shape\":\"" << shapeKey(cr.shape)
-                << "\",\"size\":" << cr.size
-                << ",\"challenge\":" << cr.challenge
-                << ",\"seed\":\"" << escapeJson(cr.seed)
-                << "\",\"stars\":" << cr.bestStars
-                << ",\"moves\":" << cr.bestMoves
-                << ",\"time\":" << tbuf
-                << ",\"pct\":" << cr.bestPercentile << "}";
-        }
-        out << "]\n";
-        out << "    }" << (idx + 1 < data.profiles.size() ? ",\n" : "\n");
     }
-    out << "  ]\n";
-    out << "}\n";
-    return out.good();
+
+    // Atomic swap on Memory Stick: preserve previous valid save in .bak, then promote .tmp -> primary!
+    std::remove(bakPath.c_str());
+    std::rename(filePath.c_str(), bakPath.c_str());
+    if (std::rename(tmpPath.c_str(), filePath.c_str()) != 0) {
+        // Restore backup if rename failed
+        std::rename(bakPath.c_str(), filePath.c_str());
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+    return true;
 }

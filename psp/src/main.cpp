@@ -1,6 +1,7 @@
 #include <SDL.h>
 #ifdef __PSP__
 #include <pspdisplay.h>
+#include <psppower.h>
 #endif
 #include <algorithm>
 #include <array>
@@ -146,6 +147,10 @@ SDL_Color tierColor(AchTier t) {
 class MazeApp {
 public:
     bool init() {
+#ifdef __PSP__
+        // Unlock full Sony PSP 333 MHz CPU / 166 MHz Bus (retail PSP standard vs 222 MHz default!)
+        scePowerSetClockFrequency(333, 333, 166);
+#endif
         std::srand(static_cast<unsigned int>(std::time(nullptr)));
         if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK) != 0) return false;
         if (SDL_NumJoysticks() > 0) joy_ = SDL_JoystickOpen(0);
@@ -209,7 +214,9 @@ public:
             pollInput();
             update(dt, nowMs);
             render(nowMs);
+#ifndef __PSP__
             SDL_Delay(1);
+#endif
         }
     }
 
@@ -1036,7 +1043,6 @@ private:
                     }
                     break;
             }
-            SaveManager::save(save_);
         }
     }
 

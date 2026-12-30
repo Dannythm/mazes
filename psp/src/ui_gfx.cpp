@@ -179,7 +179,85 @@ bool UiGfx::init(SDL_Renderer* r) {
     texWorldThumbs_ = loadOpaqueBackdrop(assets::ASSET_WORLD_THUMBS, assets::ASSET_WORLD_THUMBS_len);
     texWorldActive_ = nullptr;
     activeWorldId_ = 0;
+    buildFastHudGlyphs();
     return true;
+}
+
+void UiGfx::buildFastHudGlyphs() {
+    TTF_Font* fgFont  = fonts_[static_cast<int>(FontSize::Body)];
+    TTF_Font* outFont = fontsOut_[static_cast<int>(FontSize::Body)];
+    if (!fgFont) return;
+
+    static constexpr const char* CHARSET = "0123456789./:s ";
+    SDL_Color white{255, 255, 255, 255};
+    for (const char* p = CHARSET; *p; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        char s[2] = {*p, '\0'};
+        int tw = 0, th = 0;
+        TTF_SizeUTF8(fgFont, s, &tw, &th);
+        FastGlyph& g = hudGlyphs_[ch];
+        g.adv = std::max(1, (tw + FONT_SUPERSAMPLE - 1) / FONT_SUPERSAMPLE);
+        if (ch == ' ') continue;
+
+        if (SDL_Surface* surf = TTF_RenderUTF8_Blended(fgFont, s, white)) {
+            g.fg = createTextureABGR8888(surf, true);
+            g.w = surf->w;
+            g.h = surf->h;
+            SDL_FreeSurface(surf);
+        }
+        if (outFont) {
+            if (SDL_Surface* os = TTF_RenderUTF8_Blended(outFont, s, white)) {
+                g.out = createTextureABGR8888(os, true);
+                g.outW = os->w;
+                g.outH = os->h;
+                SDL_FreeSurface(os);
+            }
+        }
+    }
+}
+
+int UiGfx::measureFastHudWidth(const char* text) const {
+    if (!text) return 0;
+    int total = 0;
+    for (const char* p = text; *p; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        if (ch < 128 && hudGlyphs_[ch].adv > 0) total += hudGlyphs_[ch].adv;
+    }
+    return total;
+}
+
+void UiGfx::drawFastHudText(int x, int y, const char* text, SDL_Color col, bool outlined) {
+    if (!text) return;
+    const float invS = 1.0f / static_cast<float>(FONT_SUPERSAMPLE);
+    float curX = static_cast<float>(x);
+    for (const char* p = text; *p; ++p) {
+        unsigned char ch = static_cast<unsigned char>(*p);
+        if (ch >= 128) continue;
+        const FastGlyph& g = hudGlyphs_[ch];
+        if (g.fg) {
+            float lw = static_cast<float>(g.w) * invS;
+            float lh = static_cast<float>(g.h) * invS;
+            if (outlined && g.out) {
+                float ow = static_cast<float>(g.outW) * invS;
+                float oh = static_cast<float>(g.outH) * invS;
+                float padX = (ow - lw) * 0.5f;
+                float padY = (oh - lh) * 0.5f;
+                SDL_SetTextureColorMod(g.out, 8, 12, 22);
+                SDL_SetTextureAlphaMod(g.out, static_cast<uint8_t>(col.a * 0.88f));
+                SDL_FRect ol{curX - padX, static_cast<float>(y) - padY, ow, oh};
+                SDL_RenderCopyF(r_, g.out, nullptr, &ol);
+                SDL_SetTextureColorMod(g.out, 255, 255, 255);
+                SDL_SetTextureAlphaMod(g.out, 255);
+            }
+            SDL_SetTextureColorMod(g.fg, col.r, col.g, col.b);
+            SDL_SetTextureAlphaMod(g.fg, col.a);
+            SDL_FRect dst{curX, static_cast<float>(y), lw, lh};
+            SDL_RenderCopyF(r_, g.fg, nullptr, &dst);
+            SDL_SetTextureColorMod(g.fg, 255, 255, 255);
+            SDL_SetTextureAlphaMod(g.fg, 255);
+        }
+        curX += static_cast<float>(g.adv);
+    }
 }
 
 void UiGfx::shutdown() {
@@ -188,6 +266,11 @@ void UiGfx::shutdown() {
         kv.second.out.destroy();
     }
     textCache_.clear();
+    for (auto& g : hudGlyphs_) {
+        if (g.fg)  { SDL_DestroyTexture(g.fg);  g.fg = nullptr; }
+        if (g.out) { SDL_DestroyTexture(g.out); g.out = nullptr; }
+        g.w = g.h = g.outW = g.outH = g.adv = 0;
+    }
 
     auto destroyArr = [](auto& arr) { for (auto& t : arr) if (t) { SDL_DestroyTexture(t); t = nullptr; } };
     destroyArr(texBg_);
@@ -383,6 +466,13 @@ const UiGfx::CachedText* UiGfx::getOrRenderText(const std::string& text, FontSiz
 int UiGfx::measureTextWidth(const std::string& text, FontSize sz) {
     int idx = static_cast<int>(sz);
     if (!fonts_[idx] || text.empty()) return 0;
+    // O(1) cache lookup first -> avoids 600+ FreeType shaping calls/sec on menus!
+    char keyBuf[16];
+    std::snprintf(keyBuf, sizeof(keyBuf), "%d|", idx);
+    auto it = textCache_.find(std::string(keyBuf) + text);
+    if (it != textCache_.end()) {
+        return (it->second.fg.totalW() + FONT_SUPERSAMPLE - 1) / FONT_SUPERSAMPLE;
+    }
     int w = 0, h = 0;
     TTF_SizeUTF8(fonts_[idx], text.c_str(), &w, &h);
     return (w + FONT_SUPERSAMPLE - 1) / FONT_SUPERSAMPLE;
@@ -664,9 +754,16 @@ void UiGfx::BeamBatch::addBeam(float x1, float y1, float x2, float y2, float thi
 void UiGfx::flushBeams(const BeamBatch& batch, bool additive) {
     if (!texBeam_ || batch.indices.empty()) return;
     SDL_SetTextureBlendMode(texBeam_, additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
-    SDL_RenderGeometry(r_, texBeam_,
-                       batch.verts.data(), static_cast<int>(batch.verts.size()),
-                       batch.indices.data(), static_cast<int>(batch.indices.size()));
+    // Chunk indices at <= 6000 (1000 quads) per call to stay strictly safe under PSP GU's 16-bit vertex limit!
+    constexpr int MAX_INDICES_PER_CALL = 6000;
+    int totalIdx = static_cast<int>(batch.indices.size());
+    int totalVerts = static_cast<int>(batch.verts.size());
+    for (int off = 0; off < totalIdx; off += MAX_INDICES_PER_CALL) {
+        int count = std::min(MAX_INDICES_PER_CALL, totalIdx - off);
+        SDL_RenderGeometry(r_, texBeam_,
+                           batch.verts.data(), totalVerts,
+                           batch.indices.data() + off, count);
+    }
     if (additive) SDL_SetTextureBlendMode(texBeam_, SDL_BLENDMODE_BLEND);
 }
 
@@ -701,6 +798,33 @@ void UiGfx::drawBeam(float x1, float y1, float x2, float y2, float thickness,
     SDL_SetTextureBlendMode(texBeam_, additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
     SDL_RenderGeometry(r_, texBeam_, v, 4, idx, 6);
     if (additive) SDL_SetTextureBlendMode(texBeam_, SDL_BLENDMODE_BLEND);
+}
+
+// Hardware-accelerated arbitrary convex/star/polar polygon fill via SDL_RenderGeometry!
+void UiGfx::fillPoly(const std::vector<Vec2>& pts, SDL_Color col) {
+    size_t n = pts.size();
+    if (n < 3) return;
+    float cx = 0.0f, cy = 0.0f;
+    for (const auto& p : pts) { cx += p.x; cy += p.y; }
+    cx /= static_cast<float>(n);
+    cy /= static_cast<float>(n);
+
+    std::vector<SDL_Vertex> verts;
+    std::vector<int> indices;
+    verts.reserve(n + 1);
+    indices.reserve(n * 3);
+    verts.push_back({{cx, cy}, col, {0.0f, 0.0f}});
+    for (const auto& p : pts) {
+        verts.push_back({{p.x, p.y}, col, {0.0f, 0.0f}});
+    }
+    for (size_t i = 0; i < n; ++i) {
+        indices.push_back(0);
+        indices.push_back(static_cast<int>(i + 1));
+        indices.push_back(static_cast<int>((i + 1) % n + 1));
+    }
+    SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r_, nullptr, verts.data(), static_cast<int>(verts.size()),
+                       indices.data(), static_cast<int>(indices.size()));
 }
 
 void UiGfx::drawGlow(float cx, float cy, float radius, SDL_Color col, bool additive) {

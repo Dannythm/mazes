@@ -16,6 +16,7 @@ struct CellEdge {
     bool isOuter = true;
     bool revealed = false;
     bool isTurnstile = false;
+    bool isGuardrail = false;
 
     Vec2 midpoint() const {
         if (pts.empty()) return {0.0f, 0.0f};
@@ -39,10 +40,14 @@ struct Cell {
     bool origHasItem = false;
     int origItemOrder = 0;
 
-    // 3D Weave Over/Under bridge metadata
-    bool isBridge = false;
+    // True 3D Weave Over/Under bridge topology
+    bool isBridge = false; // true on Overpass cell M
+    bool isOver   = false; // true on Overpass cell M
+    bool isUnder  = false; // true on dedicated Under-Tunnel cell U
+    int partnerId = -1;    // M <-> U partner link
     int overA = -1, overB = -1;
     int underA = -1, underB = -1;
+    int underEdgeA = -1, underEdgeB = -1;
 };
 
 class Grid {
@@ -62,6 +67,7 @@ public:
     void unlinkCells(int a, int b);
     int findEdgeTo(int a, int b) const;
     bool areLinked(int a, int b) const;
+    bool createWeaveCrossing(int bridgeId, int overEdgeA, int overEdgeB, int underEdgeA, int underEdgeB);
 
     int bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot = 0.30f) const;
 
@@ -81,6 +87,7 @@ public:
     int goalId = 0;
     int idealSteps = 1;
     int totalItems = 0;
+    bool hasWeave = false;
     MazeShape builtShape = MazeShape::Square;
     MazeMesh builtMesh = MazeMesh::Auto;
 

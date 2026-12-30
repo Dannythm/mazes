@@ -489,16 +489,13 @@ void Grid::buildPolarGrid(int size, bool isStar) {
             c.cx = rm * std::cos(am);
             c.cy = rm * std::sin(am);
 
-            float rIn0  = rInFrac  * (isStar ? starRadius(a0, outerR) : outerR);
-            float rOut0 = rOutFrac * (isStar ? starRadius(a0, outerR) : outerR);
-            float rOut1 = rOutFrac * (isStar ? starRadius(a1, outerR) : outerR);
-            float rIn1  = rInFrac  * (isStar ? starRadius(a1, outerR) : outerR);
-            c.poly = {
-                {rIn0 * std::cos(a0), rIn0 * std::sin(a0)},
-                {rOut0 * std::cos(a0), rOut0 * std::sin(a0)},
-                {rOut1 * std::cos(a1), rOut1 * std::sin(a1)},
-                {rIn1 * std::cos(a1), rIn1 * std::sin(a1)}
-            };
+            // Exact curved polar/star perimeter polygon so Weave decks match Circle & Star arcs 1:1!
+            auto inArc  = buildArcPoints(rInFrac,  a0, a1, isStar, outerR);
+            auto outArc = buildArcPoints(rOutFrac, a1, a0, isStar, outerR);
+            c.poly.clear();
+            c.poly.reserve(inArc.size() + outArc.size());
+            for (const auto& pt : inArc)  c.poly.push_back(pt);
+            for (const auto& pt : outArc) c.poly.push_back(pt);
             cells_.push_back(std::move(c));
         }
     }
@@ -637,10 +634,93 @@ void Grid::setWall(int a, int edgeIdx, bool walled) {
     if (a < 0 || a >= count()) return;
     if (edgeIdx < 0 || edgeIdx >= static_cast<int>(cells_[a].edges.size())) return;
     CellEdge& e = cells_[a].edges[edgeIdx];
+    if (e.isGuardrail) return;
     if (e.neighbor < 0) { e.wall = true; return; }
     e.wall = walled;
     int rev = findEdgeTo(e.neighbor, a);
     if (rev >= 0) cells_[e.neighbor].edges[rev].wall = walled;
+}
+
+bool Grid::createWeaveCrossing(int bridgeId, int overEdgeA, int overEdgeB, int underEdgeA, int underEdgeB) {
+    if (bridgeId < 0 || bridgeId >= count()) return false;
+    const Cell& mConst = cells_[bridgeId];
+    if (mConst.isOver || mConst.isUnder) return false;
+    int nE = static_cast<int>(mConst.edges.size());
+    if (overEdgeA < 0 || overEdgeA >= nE || overEdgeB < 0 || overEdgeB >= nE) return false;
+    if (underEdgeA < 0 || underEdgeA >= nE || underEdgeB < 0 || underEdgeB >= nE) return false;
+    if (overEdgeA == overEdgeB || underEdgeA == underEdgeB) return false;
+
+    int oA = mConst.edges[overEdgeA].neighbor;
+    int oB = mConst.edges[overEdgeB].neighbor;
+    int uA = mConst.edges[underEdgeA].neighbor;
+    int uB = mConst.edges[underEdgeB].neighbor;
+    if (oA < 0 || oB < 0 || uA < 0 || uB < 0) return false;
+    if (oA == oB || uA == uB || oA == uA || oA == uB || oB == uA || oB == uB) return false;
+
+    // Strict spacing: never place two Weave crossings directly adjacent to each other!
+    for (const auto& e : mConst.edges) {
+        if (e.neighbor >= 0 && (cells_[e.neighbor].isOver || cells_[e.neighbor].isUnder)) {
+            return false;
+        }
+    }
+    int revA = findEdgeTo(uA, bridgeId);
+    int revB = findEdgeTo(uB, bridgeId);
+    if (revA < 0 || revB < 0) return false;
+
+    // Spawn dedicated Under-Tunnel cell U (non-intersecting 3D topology: uA <-> U <-> uB!)
+    int underId = static_cast<int>(cells_.size());
+    Cell u;
+    u.id = underId;
+    u.row = mConst.row;
+    u.col = mConst.col;
+    u.cx = mConst.cx;
+    u.cy = mConst.cy;
+    u.visited = true;
+    u.isUnder = true;
+    u.partnerId = bridgeId;
+
+    CellEdge euA;
+    euA.neighbor = uA;
+    euA.pts = mConst.edges[underEdgeA].pts;
+    euA.wall = false;
+    euA.isOuter = false;
+    CellEdge euB;
+    euB.neighbor = uB;
+    euB.pts = mConst.edges[underEdgeB].pts;
+    euB.wall = false;
+    euB.isOuter = false;
+    u.edges.push_back(std::move(euA));
+    u.edges.push_back(std::move(euB));
+    cells_.push_back(std::move(u));
+
+    // Re-wire uA and uB to connect openly into U instead of M
+    cells_[uA].edges[revA].neighbor = underId;
+    cells_[uA].edges[revA].wall = false;
+    cells_[uB].edges[revB].neighbor = underId;
+    cells_[uB].edges[revB].wall = false;
+
+    // Lock M's tunnel-side edges as raised bridge guardrails (impassable from overpass!)
+    Cell& m = cells_[bridgeId];
+    m.isBridge = true;
+    m.isOver = true;
+    m.partnerId = underId;
+    m.overA = oA; m.overB = oB;
+    m.underA = uA; m.underB = uB;
+    m.underEdgeA = underEdgeA;
+    m.underEdgeB = underEdgeB;
+
+    m.edges[underEdgeA].wall = true;
+    m.edges[underEdgeA].isOuter = false;
+    m.edges[underEdgeA].isGuardrail = true;
+    m.edges[underEdgeA].neighbor = -1;
+
+    m.edges[underEdgeB].wall = true;
+    m.edges[underEdgeB].isOuter = false;
+    m.edges[underEdgeB].isGuardrail = true;
+    m.edges[underEdgeB].neighbor = -1;
+
+    hasWeave = true;
+    return true;
 }
 
 void Grid::linkCells(int a, int b) {
@@ -762,13 +842,21 @@ void Grid::randomizeStartAndGoal(SeededRandom& rng, int challenge) {
     int n = count();
     if (n <= 1) { startId = goalId = 0; return; }
 
-    int seedCell = rng.nextInt(0, n);
+    int seedCell = 0;
+    for (int tries = 0; tries < 24; ++tries) {
+        int cand = rng.nextInt(0, n);
+        if (!cells_[cand].isOver && !cells_[cand].isUnder) { seedCell = cand; break; }
+    }
     auto d0 = bfsDistances(seedCell);
     int endA = seedCell;
-    for (int i = 0; i < n; ++i) if (d0[i] > d0[endA]) endA = i;
+    for (int i = 0; i < n; ++i) {
+        if (!cells_[i].isOver && !cells_[i].isUnder && d0[i] > d0[endA]) endA = i;
+    }
     auto dA = bfsDistances(endA);
     int endB = endA;
-    for (int i = 0; i < n; ++i) if (dA[i] > dA[endB]) endB = i;
+    for (int i = 0; i < n; ++i) {
+        if (!cells_[i].isOver && !cells_[i].isUnder && dA[i] > dA[endB]) endB = i;
+    }
     int maxDiam = std::max(1, dA[endB]);
 
     if (challenge < 35) {
@@ -776,7 +864,7 @@ void Grid::randomizeStartAndGoal(SeededRandom& rng, int challenge) {
         int targetDist = std::max(2, static_cast<int>(maxDiam * (0.45 + 0.01 * challenge)));
         int best = endB, bestDiff = 1000000;
         for (int i = 0; i < n; ++i) {
-            if (i == startId || dA[i] < 0) continue;
+            if (i == startId || dA[i] < 0 || cells_[i].isOver || cells_[i].isUnder) continue;
             int diff = std::abs(dA[i] - targetDist);
             if (diff < bestDiff) { bestDiff = diff; best = i; }
         }
@@ -788,13 +876,16 @@ void Grid::randomizeStartAndGoal(SeededRandom& rng, int challenge) {
         double bestScore = -1e9;
         int bestS = endA, bestG = endB;
         std::vector<int> starts = {endA, endB};
-        for (int k = 0; k < std::min(10, n); ++k) starts.push_back(rng.nextInt(0, n));
+        for (int k = 0; k < std::min(10, n); ++k) {
+            int cand = rng.nextInt(0, n);
+            if (!cells_[cand].isOver && !cells_[cand].isUnder) starts.push_back(cand);
+        }
         double maxGeom = std::hypot(static_cast<double>(maxX - minX), static_cast<double>(maxY - minY));
         for (int s : starts) {
             auto ds = bfsDistances(s);
             const Cell& cs = cells_[s];
             for (int g = 0; g < n; ++g) {
-                if (g == s || ds[g] < maxDiam * 0.56) continue;
+                if (g == s || ds[g] < maxDiam * 0.56 || cells_[g].isOver || cells_[g].isUnder) continue;
                 const Cell& cg = cells_[g];
                 double geom = std::hypot(static_cast<double>(cs.cx - cg.cx), static_cast<double>(cs.cy - cg.cy));
                 double normPath = static_cast<double>(ds[g]) / static_cast<double>(maxDiam);

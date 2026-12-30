@@ -8,7 +8,7 @@ public:
     static void generate(Grid& grid, const MazeConfig& cfg);
 
 private:
-    static void carveGrowingTree(Grid& grid, SeededRandom& rng, MazeStyle style, int challenge);
+    static int carveGrowingTree(Grid& grid, SeededRandom& rng, MazeStyle style, int challenge, bool weave);
     static void carveWilsons(Grid& grid, SeededRandom& rng);
     static double evaluateCognitiveDifficulty(const Grid& grid, int challenge);
     static void applyTrapLoops(Grid& grid, SeededRandom& rng, int challenge);
