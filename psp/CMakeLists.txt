@@ -49,8 +49,8 @@ if(PSP)
         TARGET ${PROJECT_NAME}
         ICON_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/ICON0.PNG"
         BACKGROUND_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/PIC1.PNG"
-        PREVIEW_PATH NULL
-        TITLE "Kid Maze Explorer"
+        PREVIEW_PATH "${CMAKE_CURRENT_SOURCE_DIR}/assets/PIC0.PNG"
+        TITLE "Maze Explorer"
         BUILD_PRX
     )
 else()
