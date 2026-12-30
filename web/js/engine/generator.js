@@ -189,6 +189,43 @@ export class MazeGenerator {
       grid.initLivingWallSnakes();
     }
 
+    // Final mathematical solvability & full-connectivity safeguard (defensive guarantee):
+    // Ensures every single non-under/under cell is reachable from startCell on all shapes & modes!
+    if (grid.startCell && grid.cells.length > 1) {
+      const findComp = () => {
+        const seen = new Set([grid.startCell]);
+        const q = [grid.startCell];
+        for (let i = 0; i < q.length; i++) {
+          const c = q[i];
+          for (const [d, nb] of c.neighbors.entries()) {
+            if (nb && c.walls.get(d) === false && !seen.has(nb)) {
+              seen.add(nb);
+              q.push(nb);
+            }
+          }
+        }
+        return seen;
+      };
+      let guard = 0;
+      let seen = findComp();
+      while (seen.size < grid.cells.length && guard++ < 64) {
+        let bridged = false;
+        for (const c of seen) {
+          if (c.isOver || c.isUnder) continue;
+          for (const [d, nb] of c.neighbors.entries()) {
+            if (nb && !seen.has(nb) && !nb.isOver && !nb.isUnder) {
+              c.removeWall(d);
+              bridged = true;
+              break;
+            }
+          }
+          if (bridged) break;
+        }
+        if (!bridged) break;
+        seen = findComp();
+      }
+    }
+
     // Place collectible items spread across distinct side branches / dead-end alcoves
     if (itemCount > 0) {
       const isOrdered = Boolean(mods.collectibles && mods.collectibleOrder === 'ordered');
@@ -281,8 +318,8 @@ export class MazeGenerator {
   static carveSpanningTree(grid, rng, style = 'balanced', chal = 50, weave = false, modeOptions = null) {
     const mods = modeOptions || {};
     const styleMap = GENERATION_PROFILES[style] || GENERATION_PROFILES.balanced;
-    const baseProfile = styleMap[grid.shape] || styleMap.square;
-    const isPolar = (grid.meshType === 'polar_circle' || grid.meshType === 'polar_star');
+    const isPolar = (grid.meshType === 'polar_circle' || grid.meshType === 'polar_star' || grid.meshType === 'polar_hex');
+    const baseProfile = (grid.meshType === 'polar_hex' ? styleMap.circle : styleMap[grid.shape]) || styleMap.square;
 
     // At high challenge, boost newestProb slightly even in Branchy so the diameter stays huge,
     // while using mid-list picks to grow deep competing false subtrees rather than short stubs.
@@ -522,7 +559,7 @@ export class MazeGenerator {
   }
 
   static restoreSnapshot(grid, snap) {
-    if (snap.hasWeave && typeof grid.restoreBaseTopology === 'function') {
+    if ((snap.hasWeave || grid.hasWeave) && typeof grid.restoreBaseTopology === 'function') {
       grid.restoreBaseTopology();
     }
     grid.cells = snap.cells.slice();
@@ -659,7 +696,7 @@ export class MazeGenerator {
     const maxCol = Math.max(1, grid.cols || 1);
     for (let i = 0; i < solPath.length; i++) {
       const c = solPath[i];
-      if (grid.shape === 'circle' || grid.shape === 'star') {
+      if (grid.meshType === 'polar_circle' || grid.meshType === 'polar_star' || grid.meshType === 'polar_hex') {
         const numS = c.numSectors || 1;
         const qSector = c.row === 0 ? 0 : Math.floor((c.col / numS) * 4) + 1;
         const ringBand = c.row >= Math.floor(maxRow * 0.5) ? 'out' : 'in';

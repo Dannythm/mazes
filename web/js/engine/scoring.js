@@ -1,4 +1,4 @@
-import { Renderer2D } from './renderer2d.js?v=3.1.0';
+import { Renderer2D } from './renderer2d.js?v=3.1.3';
 
 // Abramowitz & Stegun 7.1.26 rational approximation for standard normal CDF Phi(z) (max error < 1.5e-7)
 function normalCDF(z) {
@@ -255,9 +255,11 @@ export function evaluateCustomScore({
 
   const shape = cfg.shape || 'square';
   const mesh = cfg.mesh || 'auto';
-  const effMesh = (mesh && mesh !== 'auto')
-    ? mesh
-    : (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : (shape === 'hexagon' ? 'hexagon' : (shape === 'triangle' ? 'triangle' : 'square'))));
+  const effMesh = (mesh === 'radial')
+    ? (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : 'polar_hex'))
+    : ((mesh && mesh !== 'auto')
+      ? mesh
+      : (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : (shape === 'hexagon' ? 'hexagon' : (shape === 'triangle' ? 'triangle' : 'square')))));
 
   // --- 1. IDEAL & MEDIAN STEPS ---
   // Dynamic wall modes (Sliding, Shifting, Slither):
@@ -344,7 +346,7 @@ export function evaluateCustomScore({
   // Calibrated to real drag/swipe/arrow speed; dynamic-wall modes scale turns/forks down
   // and add only a realistic wall-wait allowance rather than inflating time across the whole static tree!
   let secPerStep = 0.15;
-  if (effMesh === 'hexagon' || effMesh === 'polar_circle') secPerStep = 0.17;
+  if (effMesh === 'hexagon' || effMesh === 'polar_circle' || effMesh === 'polar_hex') secPerStep = 0.175;
   else if (effMesh === 'triangle' || effMesh === 'polar_star') secPerStep = 0.19;
 
   const readBaseSec = 0.9 + 0.045 * Math.sqrt(base.totalCells) * (0.55 + 0.45 * chalNorm) * (dynCount >= 2 && !cfg.fog ? 0.65 : 1.0);

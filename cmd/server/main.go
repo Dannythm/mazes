@@ -53,7 +53,7 @@ func getLocalIPs() []string {
 
 func printQR(portStr string, devNames []string) {
 	fmt.Printf("\n=======================================================\n")
-	fmt.Printf("   🧩 KID MAZE EXPLORER - SERVER STARTED 🧩\n")
+	fmt.Printf("   🧩 MAZE EXPLORER - SERVER STARTED 🧩\n")
 	fmt.Printf("=======================================================\n\n")
 
 	fmt.Printf(" Open in Browser on Host PC:\n   -> http://localhost%s/maze\n\n", portStr)

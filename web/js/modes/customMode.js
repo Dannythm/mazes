@@ -1,6 +1,6 @@
-import { Renderer2D } from '../engine/renderer2d.js?v=3.1.0';
-import { Grid } from '../engine/grid.js?v=3.1.0';
-import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.0';
+import { Renderer2D } from '../engine/renderer2d.js?v=3.1.3';
+import { Grid } from '../engine/grid.js?v=3.1.3';
+import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.2';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -300,6 +300,11 @@ export class CustomMode {
     const slideAxisPicker = document.getElementById('slideAxisPicker');
     const getEffectiveMeshType = () => {
       const m = this.mesh || 'auto';
+      if (m === 'radial') {
+        if (this.shape === 'circle') return 'polar_circle';
+        if (this.shape === 'star') return 'polar_star';
+        return 'polar_hex';
+      }
       if (m === 'square' || m === 'hexagon' || m === 'triangle') return m;
       if (this.shape === 'circle') return 'polar_circle';
       if (this.shape === 'star') return 'polar_star';

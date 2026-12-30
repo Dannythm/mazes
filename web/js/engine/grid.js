@@ -57,8 +57,48 @@ export class Grid {
     this.init();
   }
 
+  static isPolarMesh(m) {
+    return m === 'polar_circle' || m === 'polar_star' || m === 'polar_hex';
+  }
+
+  isPolarMesh() {
+    return Grid.isPolarMesh(this.meshType);
+  }
+
   init() {
     const m = this.mesh || 'auto';
+    if (m === 'radial') {
+      if (this.shape === 'circle') {
+        this.isCustomMesh = false;
+        this.meshType = 'polar_circle';
+        this.buildCircularGrid();
+        return;
+      }
+      if (this.shape === 'star') {
+        this.isCustomMesh = false;
+        this.meshType = 'polar_star';
+        this.buildStarGrid();
+        return;
+      }
+      this.isCustomMesh = true;
+      this.meshType = 'polar_hex';
+      if (this.shape === 'hexagon') {
+        this.polarSides = 6;
+        this.polarAspectX = 1.0;
+        this.polarAngleOffset = -Math.PI / 2;
+      } else if (this.shape === 'triangle') {
+        this.polarSides = 3;
+        this.polarAspectX = 1.0;
+        this.polarAngleOffset = -Math.PI / 2;
+      } else {
+        this.polarSides = 4;
+        this.polarAspectX = (this.shape === 'rectangle') ? 1.42 : 1.0;
+        this.polarAngleOffset = -Math.PI / 4;
+      }
+      this.buildRadialPolyGrid(this.polarSides);
+      return;
+    }
+
     const useNative = (
       m === 'auto' ||
       ((this.shape === 'square' || this.shape === 'rectangle') && m === 'square') ||
@@ -454,6 +494,72 @@ export class Grid {
         cell.addNeighbor('cw', currentRing[nextSector], 'ccw');
 
         // Inward neighbor (towards center)
+        const innerIdx = (r === 1) ? 0 : Math.floor(s / ratio);
+        const innerCell = innerRing[innerIdx];
+        if (!innerCell.outerCells) innerCell.outerCells = [];
+        const outIdx = innerCell.outerCells.length;
+        innerCell.outerCells.push(cell);
+
+        cell.addNeighbor('in', innerCell, `out_${outIdx}`);
+      }
+    }
+
+    this.startCell = centerCell;
+    const lastRing = ringCells[rings - 1];
+    this.endCell = lastRing[Math.floor(lastRing.length / 2)];
+  }
+
+  // --- 100% SYMMETRIC CONCENTRIC RADIAL POLYGON GRID (Hexagon / Square / Rect / Triangle) ---
+  buildRadialPolyGrid(sides = 6) {
+    this.cells = [];
+    const nSides = sides === 3 ? 3 : (sides === 4 ? 4 : 6);
+    const rings = Math.max(3, Math.floor(this.size / 2));
+    this.rings = rings;
+    const ringCells = [];
+
+    // Ring 0: Concentric Center Polygon Hub
+    const centerCell = new Cell(`c_0_0`, 0, 0, this.shape);
+    centerCell.numSectors = 1;
+    ringCells[0] = [centerCell];
+    this.cells.push(centerCell);
+
+    // Sector counts strictly aligned to polygon vertices so every corner is a clean spoke
+    // and every ratio (nSectors / innerNSectors) is an exact integer (1:1 or 2:1)!
+    let sectorCounts;
+    if (nSides === 6) {
+      sectorCounts = [1, 6, 12, 12, 24, 24, 24, 24, 24, 24, 48, 48];
+    } else if (nSides === 4) {
+      sectorCounts = [1, 4, 8, 8, 16, 16, 16, 16, 32, 32, 32, 32];
+    } else {
+      sectorCounts = [1, 3, 6, 12, 12, 12, 24, 24, 24, 24, 24, 24];
+    }
+
+    for (let r = 1; r < rings; r++) {
+      const numSectors = sectorCounts[Math.min(r, sectorCounts.length - 1)];
+      ringCells[r] = [];
+
+      for (let s = 0; s < numSectors; s++) {
+        const cell = new Cell(`c_${r}_${s}`, r, s, this.shape);
+        cell.numSectors = numSectors;
+        ringCells[r].push(cell);
+        this.cells.push(cell);
+      }
+    }
+
+    // Connect neighbors symmetrically across concentric polygon rings
+    for (let r = 1; r < rings; r++) {
+      const currentRing = ringCells[r];
+      const nSectors = currentRing.length;
+      const innerRing = ringCells[r - 1];
+      const innerNSectors = innerRing.length;
+      const ratio = nSectors / innerNSectors;
+
+      for (let s = 0; s < nSectors; s++) {
+        const cell = currentRing[s];
+        const nextSector = (s + 1) % nSectors;
+
+        cell.addNeighbor('cw', currentRing[nextSector], 'ccw');
+
         const innerIdx = (r === 1) ? 0 : Math.floor(s / ratio);
         const innerCell = innerRing[innerIdx];
         if (!innerCell.outerCells) innerCell.outerCells = [];
@@ -1087,7 +1193,7 @@ export class Grid {
   // Maps any cell across all 6 shapes into normalized [-1, 1] x [-1, 1] space for organic wave fields
   getNormalizedCellCoords(cell) {
     if (!cell) return { nx: 0, ny: 0 };
-    const isPolar = (this.meshType === 'polar_circle' || this.meshType === 'polar_star');
+    const isPolar = this.isPolarMesh();
     if (isPolar) {
       if (cell.row === 0) return { nx: 0, ny: 0 };
       const rNorm = (cell.row + 0.5) / (this.rings || 4);
@@ -1392,7 +1498,7 @@ export class Grid {
           this.setWallSymmetric(cell, 'right', isWall);
         }
       }
-    } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    } else if (this.isPolarMesh()) {
       const ringsMap = new Map();
       for (let c of this.cells) {
         if (c.row === 0) continue;
@@ -1548,15 +1654,15 @@ export class Grid {
   // Returns the downstream cell (direction the River Drift flows) for any cell on all 6 shapes
   getRiverDownstreamCell(cell) {
     if (!cell) return null;
+    if (this.isPolarMesh()) {
+      if (cell.row === 0) return null;
+      return cell.neighbors.get('cw') || null;
+    }
     if (this.shape === 'square' || this.shape === 'rectangle') {
       return cell.neighbors.get('right') || null;
     }
     if (this.shape === 'hexagon') {
       return cell.neighbors.get('right') || null;
-    }
-    if (this.shape === 'circle' || this.shape === 'star') {
-      if (cell.row === 0) return null;
-      return cell.neighbors.get('cw') || null;
     }
     if (this.shape === 'triangle') {
       const r1 = cell.neighbors.get('right');
@@ -1568,15 +1674,15 @@ export class Grid {
   // Returns the upstream cell (where walls drift FROM) for any cell on all 6 shapes
   getRiverUpstreamCell(cell) {
     if (!cell) return null;
+    if (this.isPolarMesh()) {
+      if (cell.row === 0) return null;
+      return cell.neighbors.get('ccw') || null;
+    }
     if (this.shape === 'square' || this.shape === 'rectangle') {
       return cell.neighbors.get('left') || null;
     }
     if (this.shape === 'hexagon') {
       return cell.neighbors.get('left') || null;
-    }
-    if (this.shape === 'circle' || this.shape === 'star') {
-      if (cell.row === 0) return null;
-      return cell.neighbors.get('ccw') || null;
     }
     if (this.shape === 'triangle') {
       const l1 = cell.neighbors.get('left');
@@ -1588,7 +1694,7 @@ export class Grid {
   // Returns the far-upstream (leftmost) cell on the same row when a drifting marker wraps around
   getRiverWrapUpstreamCell(cell) {
     if (!cell) return null;
-    if (this.shape === 'circle' || this.shape === 'star') {
+    if (this.isPolarMesh()) {
       return this.getRiverDownstreamCell(cell) || cell;
     }
     let cur = cell;
@@ -1604,7 +1710,7 @@ export class Grid {
   // True if `cell` is pinned against the downstream border and a solid upstream wall is sliding into it
   hasIncomingRiverCrushWall(cell) {
     if (!cell) return false;
-    if (this.shape === 'circle' || this.shape === 'star') return false; // Polar vortex wraps seamlessly
+    if (this.isPolarMesh()) return false; // Polar vortex wraps seamlessly
     if (this.getRiverDownstreamCell(cell)) return false; // Not pinned; cell drifts freely with the current
     const leftNb = cell.neighbors.get('left');
     if (!leftNb) return false;
@@ -1618,7 +1724,7 @@ export class Grid {
 
   // Dissolves the incoming upstream wall when a player is pinned at the downstream edge in Kids Mode (<50%)
   dissolveIncomingRiverWall(cell) {
-    if (!cell || this.shape === 'circle' || this.shape === 'star') return false;
+    if (!cell || this.isPolarMesh()) return false;
     if (this.getRiverDownstreamCell(cell)) return false;
     let dissolved = false;
     const leftNb = cell.neighbors.get('left');
@@ -1656,7 +1762,7 @@ export class Grid {
       oldWalls.set(this.cells[i], new Map(this.cells[i].walls));
     }
 
-    const isPolar = (this.shape === 'circle' || this.shape === 'star');
+    const isPolar = this.isPolarMesh();
 
     // Copy every wall from its upstream lattice counterpart
     for (let i = 0; i < edges.length; i++) {
@@ -1801,7 +1907,7 @@ export class Grid {
         { id: 'tri_2', label: '╲ Right', title: 'Slide diagonally aligned to the right slope' }
       ];
     }
-    if (meshType === 'polar_circle' || meshType === 'polar_star') {
+    if (Grid.isPolarMesh(meshType)) {
       return [
         { id: 'ring_alt', label: '↻ Alt', title: 'Alternating clockwise & counter-clockwise rings' },
         { id: 'ring_rev', label: '⟲ Flip', title: 'Reversed alternating ring rotation' },
@@ -1893,7 +1999,7 @@ export class Grid {
       return this._cellSlideSeg.get(cell).dir;
     }
     const ax = this.normalizeSlideAxis(this.slideAxis);
-    if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    if (this.isPolarMesh()) {
       if (cell.row === 0) return 0;
       if (ax === 'ring_rev') return (cell.row % 2 === 1) ? -1 : 1;
       if (ax === 'ring_step') return (cell.row % 2 === 1) ? 1 : 0;
@@ -2029,7 +2135,7 @@ export class Grid {
         }
         flushRun();
       }
-    } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    } else if (this.isPolarMesh()) {
       const ringsMap = new Map();
       for (const c of this.cells) {
         if (!ringsMap.has(c.row)) ringsMap.set(c.row, []);
@@ -2462,7 +2568,7 @@ export class Grid {
             }
           }
         }
-      } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+      } else if (this.isPolarMesh()) {
         if (!this._slidingRings) return adj;
         for (const [r, ringArr] of this._slidingRings.entries()) {
           if (r === 0) continue;
@@ -2537,7 +2643,7 @@ export class Grid {
           }
           if (repaired) break;
         }
-      } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+      } else if (this.isPolarMesh()) {
         for (const [r, ringArr] of this._slidingRings.entries()) {
           if (r === 0) continue;
           const nS = ringArr.length;
@@ -2673,7 +2779,7 @@ export class Grid {
       return result;
     }
 
-    if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    if (this.isPolarMesh()) {
       const ringsMap = this._slidingRings;
       if (!ringsMap) return result;
       const r = cell.row;
@@ -2885,7 +2991,7 @@ export class Grid {
 
     const shiftCellAlongLane = (c) => {
       if (!c) return c;
-      if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+      if (this.isPolarMesh()) {
         const dir = this.getSlidingLaneDir(c);
         if (dir === 0) return c;
         const ringArr = this._slidingRings ? this._slidingRings.get(c.row) : null;
@@ -2929,7 +3035,7 @@ export class Grid {
           seg.cells[i].walls.set(seamDir, oldSeam[src]);
         }
       }
-    } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    } else if (this.isPolarMesh()) {
       for (let r = 1; r < (this.rings || 4); r++) {
         const ringArr = this._slidingRings ? this._slidingRings.get(r) : null;
         if (!ringArr || ringArr.length === 0) continue;
@@ -3032,7 +3138,7 @@ export class Grid {
         const segA = this._cellSlideSeg ? this._cellSlideSeg.get(a) : null;
         const segB = this._cellSlideSeg ? this._cellSlideSeg.get(b) : null;
         const sameSeg = Boolean(segA && segA === segB);
-        const samePolarRing = (this.meshType === 'polar_circle' || this.meshType === 'polar_star') && a && b && a.row === b.row;
+        const samePolarRing = this.isPolarMesh() && a && b && a.row === b.row;
         const isDirectNb = Boolean(a && b && a.neighbors && [...a.neighbors.values()].includes(b));
         const isWrapNb = Boolean(sameSeg && segA.cells && segA.cells.length > 1 && (
           (a === segA.cells[0] && b === segA.cells[segA.cells.length - 1]) ||
@@ -3108,7 +3214,7 @@ export class Grid {
           registerEdge(c, 'down', dNb, vA, vB, { kind: 'sq', r1: c.row + 1, c1: c.col, r2: c.row + 1, c2: c.col + 1 });
         }
       }
-    } else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    } else if (this.isPolarMesh()) {
       for (const c of this.cells) {
         if (c.row === 0 || c.isOver || c.isUnder) continue;
         const r = c.row;
@@ -4385,11 +4491,11 @@ export class Grid {
     }
 
     // 3. POLAR CIRCLE & POLAR STAR
-    else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    else if (this.isPolarMesh()) {
       for (const [dir, M] of current.neighbors.entries()) {
         if (!M || !M.visited || touchBridge(M)) continue;
         if (current.walls.get(dir) === false) continue;
-        if (M.row < 1 || M.row >= (this.rings || 4) - 1) continue;
+        if (M.row < 2 || M.row >= (this.rings || 4) - 1) continue;
         if (!M.outerCells || M.outerCells.length !== 1) continue;
 
         const I = M.neighbors.get('in');
@@ -4397,6 +4503,7 @@ export class Grid {
         const L = M.neighbors.get('ccw');
         const R = M.neighbors.get('cw');
         if (!I || !O || !L || !R || I === O || L === R) continue;
+        if (I.numSectors !== M.numSectors || O.numSectors !== M.numSectors) continue;
         if (touchBridge(I) || touchBridge(O) || touchBridge(L) || touchBridge(R)) continue;
 
         const dirFromMToCurrent = findDir(M, current);
@@ -4947,12 +5054,12 @@ export class Grid {
     }
 
     // --- 3. POLAR CIRCLE & POLAR STAR (Curved Ring-Arc vs Radial Spoke Over/Under Bridges!) ---
-    else if (this.meshType === 'polar_circle' || this.meshType === 'polar_star') {
+    else if (this.isPolarMesh()) {
       for (const M of candidates) {
         if (created >= targetBridges) break;
         if (M === this.startCell || M === this.endCell || touchBridge(M)) continue;
-        if (M.row < 1 || M.row >= (this.rings || 4) - 1) continue;
-        // Require clean 1-to-1 outward neighbor so radial crossing is strictly 4-way
+        if (M.row < 2 || M.row >= (this.rings || 4) - 1) continue;
+        // Require clean 1-to-1 inward & outward sector match so polar crossings are strictly symmetric 4-way
         if (!M.outerCells || M.outerCells.length !== 1) continue;
 
         const I = M.neighbors.get('in');
@@ -4961,6 +5068,7 @@ export class Grid {
         const R = M.neighbors.get('cw');
         if (!I || !O || !L || !R) continue;
         if (I === O || L === R) continue;
+        if (I.numSectors !== M.numSectors || O.numSectors !== M.numSectors) continue;
         if (touchBridge(I) || touchBridge(O) || touchBridge(L) || touchBridge(R)) continue;
 
         const ringOpen = (M.walls.get('ccw') === false && M.walls.get('cw') === false && M.walls.get('in') !== false && M.walls.get('out_0') !== false);

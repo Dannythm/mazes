@@ -59,17 +59,18 @@ export const STORY_WORLDS = [
   },
   {
     id: 3, act: 1, name: 'Starlight Ring', icon: '🌟', accent: '#2980b9',
-    subtitle: 'Circular orbits & 5-point stars',
+    subtitle: 'Circular orbits, 5-point stars & radial hexagons',
     wallStyle: 'round',
-    debutTag: '⭕ Circle & ⭐ Star',
-    debutTip: 'Follow concentric rings around the center and duck through radial doorways!',
+    debutTag: '⭕ Circle, ⭐ Star & 🕸️ Radial Hex',
+    debutTip: 'Follow concentric rings around the center — including logo-style Radial Hexagons — and duck through radial doorways!',
     palette: {
       light: { bg: '#f0f7ff', wall: '#2980b9', outer: '#1a5276', trail: '#e84393', glow: 'rgba(232, 67, 147, 0.32)' },
       dark:  { bg: '#101d2e', wall: '#74b9ff', outer: '#0984e3', trail: '#fd79a8', glow: 'rgba(253, 121, 168, 0.35)' }
     },
     unlocks: {
       shapes: ['circle', 'star'],
-      label: '⭕ Circle & ⭐ Star Shapes'
+      meshes: ['radial'],
+      label: '⭕ Circle, ⭐ Star & 🕸️ Radial Mesh (Concentric Hex/Sq/Tri!)'
     }
   },
   {
@@ -373,9 +374,11 @@ export function getStoryWorld(chapter) {
 
 // Helper: pick an effective slide axis for a shape + mesh + level variety
 function pickSlideAxis(shape, mesh, level) {
-  const effMesh = (mesh && mesh !== 'auto')
-    ? mesh
-    : (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : (shape === 'hexagon' ? 'hexagon' : (shape === 'triangle' ? 'triangle' : 'square'))));
+  const effMesh = (mesh === 'radial')
+    ? (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : 'polar_hex'))
+    : ((mesh && mesh !== 'auto')
+      ? mesh
+      : (shape === 'circle' ? 'polar_circle' : (shape === 'star' ? 'polar_star' : (shape === 'hexagon' ? 'hexagon' : (shape === 'triangle' ? 'triangle' : 'square')))));
   if (effMesh === 'hexagon') {
     const hexAxes = ['hex_0', 'hex_1', 'hex_2', 'hex_3', 'hex_4', 'hex_5'];
     return hexAxes[(level - 1) % hexAxes.length];
@@ -384,7 +387,7 @@ function pickSlideAxis(shape, mesh, level) {
     const triAxes = ['tri_0', 'tri_1', 'tri_2'];
     return triAxes[(level - 1) % triAxes.length];
   }
-  if (effMesh === 'polar_circle' || effMesh === 'polar_star') {
+  if (effMesh === 'polar_circle' || effMesh === 'polar_star' || effMesh === 'polar_hex') {
     const polAxes = ['ring_alt', 'ring_rev', 'ring_step'];
     return polAxes[(level - 1) % polAxes.length];
   }
@@ -513,19 +516,26 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
     cfg.size = w2Sizes[lv - 1];
     cfg.challenge = w2Chals[lv - 1];
   } else if (ch === 3) {
-    // W3 Starlight Ring (15 levels): Circle & Star polar shapes with gradual ramp
-    cfg.shape = (lv <= 2 || lv % 2 === 0) ? 'circle' : 'star';
+    // W3 Starlight Ring (15 levels): Circle, Star & Concentric Radial Hexagon polar shapes!
+    if (lv === 4 || lv === 7 || lv === 10 || lv === 13) {
+      cfg.shape = 'hexagon';
+      cfg.mesh = 'radial';
+    } else {
+      cfg.shape = (lv <= 2 || lv % 2 === 0) ? 'circle' : 'star';
+    }
     cfg.size = Math.min(18, Math.round(6 + t * 12));
     cfg.challenge = Math.round(16 + t * 62);
   } else if (ch === 4) {
     // W4 Starlight Harvest (15 levels): Pac-Man Any Order (first half) -> Numbered 1->2->3 (second half)
     cfg.shape = lv <= 2 ? 'square' : pickShape(lv + 1);
+    if (lv === 6 || lv === 12) { cfg.shape = 'hexagon'; cfg.mesh = 'radial'; }
     cfg.collectibles = true;
     cfg.collectibleOrder = t >= 0.50 ? 'ordered' : 'free';
     cfg.collectibleCount = lv <= 2 ? 3 : (t < 0.45 ? 4 : (t < 0.78 ? 5 : (isBoss ? 7 : 6)));
   } else if (ch === 5) {
-    // W5 Winding Bridges (18 levels): Trap Loops & 3D Weave across all shapes; multi-path unlocks >55% + Star Hunt!
+    // W5 Winding Bridges (18 levels): Trap Loops & 3D Weave across all shapes (incl. Radial Hexagon!)
     cfg.shape = lv <= 2 ? 'square' : pickShape(lv);
+    if (lv === 8 || lv === 14) { cfg.shape = 'hexagon'; cfg.mesh = 'radial'; }
     cfg.weave = true;
     cfg.loops = lv >= 4;
     if (lv >= 7 && (lv % 3 === 1 || t >= 0.75)) {
@@ -550,6 +560,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
   } else if (ch === 7) {
     // W7 Swirling Canvas (16 levels): Paint Swirl + Rotating + cumulative Stars, Weave & Fog!
     cfg.shape = lv <= 2 ? 'circle' : pickShape(lv + 3);
+    if (lv === 9) { cfg.shape = 'hexagon'; cfg.mesh = 'radial'; }
     cfg.paintSwirl = lv <= 4 || lv % 2 === 1 || isBoss;
     cfg.rotating = lv >= 3;
     if (lv >= 4 && (lv % 3 === 1 || isBoss)) {
@@ -563,9 +574,9 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
       cfg.fogTrace = isBoss ? 'none' : 'ghost';
     }
   } else if (ch === 8) {
-    // W8 Shifting Tides (18 levels): Shifting waves + Custom Masked Meshes (Sq/Hex/Tri inside other shapes!)
+    // W8 Shifting Tides (18 levels): Shifting waves + Custom Masked & Radial Meshes!
     cfg.shape = lv <= 2 ? 'square' : pickShape(lv + 1);
-    const customMeshes = ['square', 'hexagon', 'triangle'];
+    const customMeshes = ['square', 'hexagon', 'triangle', 'radial'];
     cfg.mesh = lv <= 2 ? 'auto' : customMeshes[(lv - 3) % customMeshes.length];
     cfg.shifting = true;
     if (lv >= 5 && (lv % 3 === 2 || isBoss)) {
@@ -584,6 +595,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
     // W9 Clockwork Vault (20 levels): Move-driven Turnstiles + Weave/Loops, Meshes, Stars, Rotating & Fog!
     cfg.shape = lv <= 2 ? 'square' : pickShape(lv);
     if (lv >= 6 && lv % 4 === 2) cfg.mesh = (lv % 8 === 2 ? 'hexagon' : 'square');
+    if (lv === 12) { cfg.shape = 'hexagon'; cfg.mesh = 'radial'; }
     cfg.turnstiles = true;
     if (lv >= 4 && (lv % 3 === 1 || isBoss)) {
       cfg.collectibles = true;
@@ -597,9 +609,10 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
       cfg.fogTrace = t >= 0.88 ? 'none' : 'ghost';
     }
   } else if (ch === 10) {
-    // W10 Conveyor Citadel (20 levels): Multi-Axis Sliding across all shapes & custom meshes!
+    // W10 Conveyor Citadel (20 levels): Multi-Axis Sliding across all shapes & custom/radial meshes!
     cfg.shape = lv === 1 ? 'square' : (lv === 2 ? 'rectangle' : pickShape(lv + 1));
     if (lv === 8 || lv === 14) { cfg.shape = 'circle'; cfg.mesh = 'square'; }
+    if (lv === 9 || lv === 16) { cfg.shape = 'hexagon'; cfg.mesh = 'radial'; }
     if (lv === 11 || lv === 17) { cfg.shape = 'square'; cfg.mesh = 'hexagon'; }
     if (lv === 15) { cfg.shape = 'hexagon'; cfg.mesh = 'triangle'; }
     cfg.sliding = true;
@@ -684,7 +697,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
   } else if (ch === 15) {
     // W15 Clockwork Drift (26 levels): Turnstiles + Rotating + Paint Swirl + Custom Meshes + Fog + Stars
     cfg.shape = pickShape(lv + 2);
-    const meshes15 = ['auto', 'square', 'hexagon', 'triangle'];
+    const meshes15 = ['auto', 'square', 'hexagon', 'triangle', 'radial'];
     cfg.mesh = meshes15[lv % meshes15.length];
     cfg.turnstiles = true;
     cfg.rotating = lv >= 2;
@@ -787,7 +800,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
     const sub = (lv - 1) % 10;             // 0..9
     const subT = sub / 9;
     const allShapes = ['square', 'rectangle', 'hexagon', 'triangle', 'circle', 'star'];
-    const allMeshes = ['auto', 'square', 'hexagon', 'triangle'];
+    const allMeshes = ['auto', 'square', 'hexagon', 'triangle', 'radial'];
     const tierStyles = ['balanced', 'winding', 'branchy'];
 
     cfg.shape = allShapes[(tier * 2 + sub) % allShapes.length];
@@ -940,7 +953,7 @@ export function getStoryLevelConfig(chapter = 1, level = 1) {
     // L76-100: 25 Pure Invisible + Last 15 Steps Trace
     // L101-150: 50 PURE DARKNESS (Pure Invisible + Trace OFF!) mixing every mechanic up to L150 Void Sovereign!
     const allShapes = ['square', 'rectangle', 'hexagon', 'triangle', 'circle', 'star'];
-    const allMeshes = ['auto', 'square', 'hexagon', 'triangle'];
+    const allMeshes = ['auto', 'square', 'hexagon', 'triangle', 'radial'];
     const invStyles = ['balanced', 'winding', 'branchy'];
 
     cfg.invisible = true;
@@ -1144,7 +1157,7 @@ export function getStoryLevelBadges(cfg) {
   };
   const badges = [shapeNames[cfg.shape] || '🟦 Square'];
   if (cfg.mesh && cfg.mesh !== 'auto') {
-    const meshNames = { square: 'Sq Mesh', hexagon: 'Hex Mesh', triangle: 'Tri Mesh' };
+    const meshNames = { square: 'Sq Mesh', hexagon: 'Hex Mesh', triangle: 'Tri Mesh', radial: '🕸️ Radial' };
     badges.push(meshNames[cfg.mesh] || cfg.mesh);
   }
   badges.push(`${cfg.size}×${cfg.size}`);
@@ -1199,7 +1212,7 @@ export function computeProfileUnlocks(profile) {
 
   if (devMode) {
     ['square', 'rectangle', 'circle', 'triangle', 'hexagon', 'star'].forEach(s => shapes.add(s));
-    ['auto', 'square', 'hexagon', 'triangle'].forEach(m => meshes.add(m));
+    ['auto', 'square', 'hexagon', 'triangle', 'radial'].forEach(m => meshes.add(m));
     ['crisp', 'round', 'neon', 'double'].forEach(w => wallStyles.add(w));
     ['balanced', 'winding', 'branchy'].forEach(st => styles.add(st));
     ['loops', 'weave', 'fog', 'invisible', 'shifting', 'catMouse', 'snake', 'rotating', 'sliding', 'paintSwirl', 'slitherWalls', 'turnstiles', 'collectibles'].forEach(mod => modifiers.add(mod));
@@ -1217,7 +1230,7 @@ export function computeProfileUnlocks(profile) {
   // Helpful lookup: which World unlocks a given feature?
   const requiredWorldFor = {
     shape: { square: 0, rectangle: 1, hexagon: 2, triangle: 2, circle: 3, star: 3 },
-    mesh: { auto: 0, square: 8, hexagon: 8, triangle: 8 },
+    mesh: { auto: 0, radial: 3, square: 8, hexagon: 8, triangle: 8 },
     wallStyle: { crisp: 0, round: 0, neon: 1, double: 1 },
     style: { balanced: 0, winding: 1, branchy: 1 },
     modifier: {
@@ -1263,7 +1276,8 @@ export const MECHANIC_DEBUTS = [
   { key: 'catMouse',     icon: '🐭', label: 'Cat & Mouse' },
   { key: 'snake',        icon: '🐍', label: 'Maze Snake' },
   { key: 'slitherWalls', icon: '〰️', label: 'Slither Walls' },
-  { key: 'invisible',    icon: '👻', label: 'Invisible Walls' }
+  { key: 'invisible',    icon: '👻', label: 'Invisible Walls' },
+  { key: 'radial',       icon: '🕸️', label: 'Radial Mesh' }
 ];
 
 const SOLVE_MILESTONES = [
@@ -1433,6 +1447,7 @@ export const STORY_ACHIEVEMENTS = [
   { id: 'custom_speed_demon', category: 'custom', tier: 'normal', icon: '⚡', name: 'Lightning Dash', desc: 'Solve a Custom maze (size 12+) in under 15s with 3 Stars', check: (p, st) => st.persistedFeats.has('custom_speed_demon') },
   { id: 'custom_perfectionist', category: 'custom', tier: 'hard', icon: '🎯', name: 'Zero Detours', desc: 'Solve a static Custom maze (size 14+) in the exact ideal moves with 0 resets', check: (p, st) => st.persistedFeats.has('custom_perfectionist') },
   { id: 'custom_custom_mesh', category: 'custom', tier: 'normal', icon: '🕸️', name: 'Mesh Alchemist', desc: 'Earn 3 Stars on a Custom Mesh (non-Auto) at Challenge 60%+', check: (p, st) => st.persistedFeats.has('custom_custom_mesh') },
+  { id: 'custom_radial_hex_master', category: 'custom', tier: 'hard', icon: '⬡', name: 'Logo Sovereign', desc: 'Earn 3 Stars on a Custom Radial Hexagon with 3D Weave or Sliding Cryptex (size 16+, Chal 70%+)', check: (p, st) => st.persistedFeats.has('custom_radial_hex_master') },
   { id: 'custom_giant', category: 'custom', tier: 'hard', icon: '🏔️', name: 'Colossus Architect', desc: 'Conquer a 32×32+ Giant Custom maze with 0 resets', check: (p, st) => st.persistedFeats.has('custom_giant') },
   { id: 'custom_titan', category: 'custom', tier: 'brutal', icon: '🌋', name: 'Mega Titan', desc: 'Earn 3 Stars (90th+ pct) on a massive 40×40+ Custom maze', check: (p, st) => st.persistedFeats.has('custom_titan') },
   { id: 'custom_blind_pilot', category: 'custom', tier: 'hard', icon: '🕶️', name: 'Blindfolded', desc: 'Beat Pure Fog (Trace OFF) at size 18+ & Challenge 70%+ with 0 resets', check: (p, st) => st.persistedFeats.has('custom_blind_pilot') },
@@ -1459,7 +1474,8 @@ export function evaluateMechanicSolveAchievements(cfg, stars = 0) {
   const earned = [];
   for (let i = 0; i < MECHANIC_DEBUTS.length; i++) {
     const key = MECHANIC_DEBUTS[i].key;
-    if (cfg[key]) {
+    const active = key === 'radial' ? (cfg.mesh === 'radial') : Boolean(cfg[key]);
+    if (active) {
       earned.push(`mech_${key}_clear`);
       if (stars >= 3) {
         earned.push(`mech_${key}_3star`);
@@ -1509,6 +1525,9 @@ export function evaluateCustomSolveAchievements(cfg, runStats) {
   }
   if (cfg.mesh && cfg.mesh !== 'auto' && chal >= 60 && stars >= 3) {
     earned.push('custom_custom_mesh');
+  }
+  if (cfg.shape === 'hexagon' && cfg.mesh === 'radial' && (cfg.weave || cfg.sliding) && size >= 16 && chal >= 70 && stars >= 3) {
+    earned.push('custom_radial_hex_master');
   }
   if (size >= 32 && resets === 0) {
     earned.push('custom_giant');

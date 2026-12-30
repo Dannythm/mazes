@@ -1,13 +1,13 @@
-import { Grid } from './engine/grid.js?v=3.1.0';
-import { MazeGenerator } from './engine/generator.js?v=3.1.0';
-import { Renderer2D } from './engine/renderer2d.js?v=3.1.1';
-import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.1.0';
-import { InputHandler } from './input.js?v=3.1.0';
+import { Grid } from './engine/grid.js?v=3.1.3';
+import { MazeGenerator } from './engine/generator.js?v=3.1.3';
+import { Renderer2D } from './engine/renderer2d.js?v=3.1.3';
+import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.1.3';
+import { InputHandler } from './input.js?v=3.1.3';
 import { sound } from './audio.js?v=3.1.0';
 import { ProfileManager } from './profiles.js?v=3.1.0';
-import { CustomMode } from './modes/customMode.js?v=3.1.0';
-import { StoryMode } from './modes/storyMode.js?v=3.1.1';
-import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.0';
+import { CustomMode } from './modes/customMode.js?v=3.1.3';
+import { StoryMode } from './modes/storyMode.js?v=3.1.2';
+import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.2';
 import { APIClient } from './api.js?v=3.1.0';
 
 class App {
@@ -757,18 +757,14 @@ class App {
   updateWorldBackdrop(chapter) {
     const ch = (this.mode === 'story' && chapter >= 1 && chapter <= 21) ? chapter : 0;
     const imgEl = document.getElementById('worldBackdropImg');
-    if (ch > 0) {
-      if (imgEl && this._activeBackdropChapter !== ch) {
-        this._activeBackdropChapter = ch;
-        imgEl.src = `assets/worlds/w${ch}.jpg`;
-      }
-      document.body.classList.add('has-world-backdrop');
-      if (this.renderer) this.renderer.setHasWorldBackdrop(true);
-    } else {
-      this._activeBackdropChapter = 0;
-      document.body.classList.remove('has-world-backdrop');
-      if (this.renderer) this.renderer.setHasWorldBackdrop(false);
+    const desiredSrc = ch > 0 ? `assets/worlds/w${ch}.jpg` : 'assets/splash_bg.jpg?v=3.1.2';
+    const key = ch > 0 ? `w${ch}` : 'custom_splash';
+    if (imgEl && this._activeBackdropKey !== key) {
+      this._activeBackdropKey = key;
+      imgEl.src = desiredSrc;
     }
+    document.body.classList.add('has-world-backdrop');
+    if (this.renderer) this.renderer.setHasWorldBackdrop(true);
   }
 
   triggerShake(amount = 6) {
@@ -1042,11 +1038,17 @@ class App {
     }
 
     let bestNeighbor = null;
-    let maxDot = -Infinity;
+    let maxScore = -Infinity;
+    const isPolarOrAngled = this.grid.meshType !== 'square';
 
     for (let item of openNeighbors) {
-      if (item.dot > 0.10 && item.dot > maxDot) {
-        maxDot = item.dot;
+      if (item.dot <= 0.10) continue;
+      // On polar/hex/triangle junctions, gently deprioritize immediate backtracking when a
+      // forward corridor aligns well so pressing an arrow key enters diagonal radial doors cleanly
+      const backPenalty = (isPolarOrAngled && item.isPrev && item.dot < 0.94) ? 0.22 : 0;
+      const score = item.dot - backPenalty;
+      if (score > maxScore) {
+        maxScore = score;
         bestNeighbor = item.neighbor;
       }
     }

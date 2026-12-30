@@ -94,51 +94,51 @@ export class InputHandler {
       }
     });
 
-    // Keyboard Events for PC
+    // Keyboard Events for PC (with 8-way simultaneous arrow/WASD diagonal chords!)
+    const heldCardinals = new Set();
+    const keyToCardinal = (key) => {
+      switch (key) {
+        case 'ArrowUp': case 'w': case 'W': return 'up';
+        case 'ArrowDown': case 's': case 'S': return 'down';
+        case 'ArrowLeft': case 'a': case 'A': return 'left';
+        case 'ArrowRight': case 'd': case 'D': return 'right';
+        default: return null;
+      }
+    };
+
+    window.addEventListener('keyup', (e) => {
+      const c = keyToCardinal(e.key);
+      if (c) heldCardinals.delete(c);
+    });
+    window.addEventListener('blur', () => heldCardinals.clear());
+
     window.addEventListener('keydown', (e) => {
       const target = e.target;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
       }
 
+      const card = keyToCardinal(e.key);
+      if (card) heldCardinals.add(card);
+
       let dir = null;
-      switch (e.key) {
-        case 'ArrowUp':
-        case 'w':
-        case 'W':
-          dir = 'up';
-          break;
-        case 'ArrowDown':
-        case 's':
-        case 'S':
-          dir = 'down';
-          break;
-        case 'ArrowLeft':
-        case 'a':
-        case 'A':
-          dir = 'left';
-          break;
-        case 'ArrowRight':
-        case 'd':
-        case 'D':
-          dir = 'right';
-          break;
-        case 'e':
-        case 'E':
-          dir = 'up-right';
-          break;
-        case 'q':
-        case 'Q':
-          dir = 'up-left';
-          break;
-        case 'c':
-        case 'C':
-          dir = 'down-right';
-          break;
-        case 'z':
-        case 'Z':
-          dir = 'down-left';
-          break;
+      if (card) {
+        const up = heldCardinals.has('up');
+        const down = heldCardinals.has('down');
+        const left = heldCardinals.has('left');
+        const right = heldCardinals.has('right');
+        if (up && left) dir = 'up-left';
+        else if (up && right) dir = 'up-right';
+        else if (down && left) dir = 'down-left';
+        else if (down && right) dir = 'down-right';
+        else dir = card;
+      } else {
+        switch (e.key) {
+          case 'e': case 'E': dir = 'up-right'; break;
+          case 'q': case 'Q': dir = 'up-left'; break;
+          case 'c': case 'C': dir = 'down-right'; break;
+          case 'z': case 'Z': dir = 'down-left'; break;
+        }
       }
 
       if (dir && this.onDirection) {

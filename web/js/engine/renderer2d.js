@@ -408,6 +408,9 @@ export class Renderer2D {
       case 'polar_star':
         this.renderStarTriangular(grid, width, height);
         break;
+      case 'polar_hex':
+        this.renderPolarPoly(grid, width, height);
+        break;
       case 'hexagon':
         this.renderTrueHexagon(grid, width, height);
         break;
@@ -519,33 +522,25 @@ export class Renderer2D {
       };
     }
     if (m.kind === 'pol_in') {
-      const cx = width / 2, cy = height / 2;
-      const outerR = Math.min(width, height) / 2 - 36;
+      const { cx, cy, outerR } = this.getPolarGeometry(grid, width, height);
       const totalRings = grid.rings || 4;
-      const isStar = grid.shape === 'star';
-      const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+      const angOff = this.getPolarAngleOffset(grid);
       const aA = (m.s / m.numS) * 2 * Math.PI + angOff;
       const aB = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
-      const rA = (m.r / totalRings) * (isStar ? this.getStarRadius(aA, outerR) : outerR);
-      const rB = (m.r / totalRings) * (isStar ? this.getStarRadius(aB, outerR) : outerR);
+      const rFrac = m.r / totalRings;
       return {
-        a: { x: cx + rA * Math.cos(aA), y: cy + rA * Math.sin(aA) },
-        b: { x: cx + rB * Math.cos(aB), y: cy + rB * Math.sin(aB) }
+        a: this.getPolarPoint(grid, rFrac, aA, cx, cy, outerR),
+        b: this.getPolarPoint(grid, rFrac, aB, cx, cy, outerR)
       };
     }
     if (m.kind === 'pol_cw') {
-      const cx = width / 2, cy = height / 2;
-      const outerR = Math.min(width, height) / 2 - 36;
+      const { cx, cy, outerR } = this.getPolarGeometry(grid, width, height);
       const totalRings = grid.rings || 4;
-      const isStar = grid.shape === 'star';
-      const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+      const angOff = this.getPolarAngleOffset(grid);
       const endA = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
-      const baseR = isStar ? this.getStarRadius(endA, outerR) : outerR;
-      const rA = (m.r / totalRings) * baseR;
-      const rB = ((m.r + 1) / totalRings) * baseR;
       return {
-        a: { x: cx + rA * Math.cos(endA), y: cy + rA * Math.sin(endA) },
-        b: { x: cx + rB * Math.cos(endA), y: cy + rB * Math.sin(endA) }
+        a: this.getPolarPoint(grid, m.r / totalRings, endA, cx, cy, outerR),
+        b: this.getPolarPoint(grid, (m.r + 1) / totalRings, endA, cx, cy, outerR)
       };
     }
     return { a: { x: 0, y: 0 }, b: { x: 0, y: 0 } };
@@ -622,32 +617,17 @@ export class Renderer2D {
           const s = spokes[i];
           const m = s.edge.meta;
           if (m.kind === 'pol_in') {
-            const cx = width / 2, cy = height / 2;
-            const outerR = Math.min(width, height) / 2 - 36;
+            const { cx, cy, outerR } = this.getPolarGeometry(grid, width, height);
             const totalRings = grid.rings || 4;
-            const isStar = grid.shape === 'star';
-            const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+            const angOff = this.getPolarAngleOffset(grid);
             const aA = (m.s / m.numS) * 2 * Math.PI + angOff;
             const aB = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
-            if (isStar) {
-              const verts = this.getStarContourAngles(aA, aB);
-              for (let vi = 0; vi < verts.length; vi++) {
-                const a = verts[vi];
-                const rad = (m.r / totalRings) * this.getStarRadius(a, outerR);
-                const rx = cx + rad * Math.cos(a), ry = cy + rad * Math.sin(a);
-                const pt = isSwirl ? this.warpLiquidPoint(rx, ry, grid, width, height) : { x: rx, y: ry };
-                if (vi === 0) ctx.moveTo(pt.x, pt.y);
-                else ctx.lineTo(pt.x, pt.y);
-              }
-            } else {
-              const rInner = m.r * (outerR / totalRings);
-              for (let st = 0; st <= 8; st++) {
-                const a = aA + (st / 8) * (aB - aA);
-                const rx = cx + rInner * Math.cos(a), ry = cy + rInner * Math.sin(a);
-                const pt = isSwirl ? this.warpLiquidPoint(rx, ry, grid, width, height) : { x: rx, y: ry };
-                if (st === 0) ctx.moveTo(pt.x, pt.y);
-                else ctx.lineTo(pt.x, pt.y);
-              }
+            const verts = this.getPolarContourAngles(grid, aA, aB);
+            for (let vi = 0; vi < verts.length; vi++) {
+              const raw = this.getPolarPoint(grid, m.r / totalRings, verts[vi], cx, cy, outerR);
+              const pt = isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw;
+              if (vi === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
             }
           } else {
             this.traceWallSegment(ctx, s.p.x, s.p.y, s.f.x, s.f.y, grid, width, height, 4);
@@ -732,53 +712,31 @@ export class Renderer2D {
         this.traceWallSegment(ctx, sx, sy, ex, ey, grid, width, height, 4);
         tipPt = isSwirl ? this.warpLiquidPoint(ex, ey, grid, width, height) : { x: ex, y: ey };
       } else if (m.kind === 'pol_in') {
-        const cx = width / 2, cy = height / 2;
-        const outerR = Math.min(width, height) / 2 - 36;
+        const { cx, cy, outerR } = this.getPolarGeometry(grid, width, height);
         const totalRings = grid.rings || 4;
-        const isStar = grid.shape === 'star';
-        const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+        const angOff = this.getPolarAngleOffset(grid);
         const aA = (m.s / m.numS) * 2 * Math.PI + angOff;
         const aB = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
         const a0 = aA + (aB - aA) * u0;
         const a1 = aA + (aB - aA) * u1;
 
-        if (isStar) {
-          const verts = this.getStarContourAngles(a0, a1);
-          for (let i = 0; i < verts.length; i++) {
-            const a = verts[i];
-            const rad = (m.r / totalRings) * this.getStarRadius(a, outerR);
-            const rawX = cx + rad * Math.cos(a), rawY = cy + rad * Math.sin(a);
-            const pt = isSwirl ? this.warpLiquidPoint(rawX, rawY, grid, width, height) : { x: rawX, y: rawY };
-            if (i === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-            tipPt = pt;
-          }
-        } else {
-          const rInner = m.r * (outerR / totalRings);
-          const steps = 6;
-          for (let i = 0; i <= steps; i++) {
-            const a = a0 + (i / steps) * (a1 - a0);
-            const rawX = cx + rInner * Math.cos(a), rawY = cy + rInner * Math.sin(a);
-            const pt = isSwirl ? this.warpLiquidPoint(rawX, rawY, grid, width, height) : { x: rawX, y: rawY };
-            if (i === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-            tipPt = pt;
-          }
+        const verts = this.getPolarContourAngles(grid, a0, a1);
+        for (let i = 0; i < verts.length; i++) {
+          const raw = this.getPolarPoint(grid, m.r / totalRings, verts[i], cx, cy, outerR);
+          const pt = isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw;
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+          tipPt = pt;
         }
       } else if (m.kind === 'pol_cw') {
-        const cx = width / 2, cy = height / 2;
-        const outerR = Math.min(width, height) / 2 - 36;
+        const { cx, cy, outerR } = this.getPolarGeometry(grid, width, height);
         const totalRings = grid.rings || 4;
-        const isStar = grid.shape === 'star';
-        const angOff = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+        const angOff = this.getPolarAngleOffset(grid);
         const endA = ((m.s + 1) / m.numS) * 2 * Math.PI + angOff;
-        const baseR = isStar ? this.getStarRadius(endA, outerR) : outerR;
-        const rA = (m.r / totalRings) * baseR;
-        const rB = ((m.r + 1) / totalRings) * baseR;
-        const r0 = rA + (rB - rA) * u0;
-        const r1 = rA + (rB - rA) * u1;
-        const sx = cx + r0 * Math.cos(endA), sy = cy + r0 * Math.sin(endA);
-        const ex = cx + r1 * Math.cos(endA), ey = cy + r1 * Math.sin(endA);
+        const pA = this.getPolarPoint(grid, m.r / totalRings, endA, cx, cy, outerR);
+        const pB = this.getPolarPoint(grid, (m.r + 1) / totalRings, endA, cx, cy, outerR);
+        const sx = pA.x + (pB.x - pA.x) * u0, sy = pA.y + (pB.y - pA.y) * u0;
+        const ex = pA.x + (pB.x - pA.x) * u1, ey = pA.y + (pB.y - pA.y) * u1;
         this.traceWallSegment(ctx, sx, sy, ex, ey, grid, width, height, 4);
         tipPt = isSwirl ? this.warpLiquidPoint(ex, ey, grid, width, height) : { x: ex, y: ey };
       } else if (m.kind === 'hex') {
@@ -882,6 +840,10 @@ export class Renderer2D {
   }
 
   getMazeWarpBounds(grid, width, height) {
+    if (grid && grid.meshType === 'polar_hex') {
+      const { cx, cy, outerR, aspectX } = this.getPolarGeometry(grid, width, height);
+      return { cx, cy, halfW: outerR * aspectX, halfH: outerR, radial: true, outerR, aspectX, isPolarHex: true };
+    }
     const cx = width / 2;
     const cy = height / 2;
     if (grid.shape === 'square' || grid.shape === 'rectangle') {
@@ -920,7 +882,14 @@ export class Renderer2D {
     const ny = (y - b.cy) / b.halfH;
 
     let env = 0;
-    if (grid.shape === 'star') {
+    if (b.isPolarHex) {
+      const dx = (x - b.cx) / (b.aspectX || 1);
+      const dy = y - b.cy;
+      const ang = Math.atan2(dy, dx);
+      const polyR = Math.max(1, this.getPolarRadius(grid, ang, b.outerR));
+      const rNorm = Math.hypot(dx, dy) / polyR;
+      env = Math.pow(Math.max(0, 1 - rNorm * rNorm), 0.9);
+    } else if (grid.shape === 'star') {
       const dx = x - b.cx, dy = y - b.cy;
       const ang = Math.atan2(dy, dx);
       const starR = Math.max(1, this.getStarRadius(ang, b.outerR));
@@ -1015,7 +984,10 @@ export class Renderer2D {
   traceMazeClipPath(grid, width, height) {
     const ctx = this.ctx;
     ctx.beginPath();
-    if (grid.shape === 'circle') {
+    if (grid.meshType === 'polar_hex') {
+      const { cx, cy, outerR, aspectX } = this.getPolarGeometry(grid, width, height);
+      this.drawPolyBoundary(cx, cy, outerR, grid.polarSides || 6, this.getPolarAngleOffset(grid), aspectX);
+    } else if (grid.shape === 'circle') {
       ctx.arc(width / 2, height / 2, Math.min(width, height) / 2 - 36, 0, Math.PI * 2);
     } else if (grid.shape === 'star') {
       this.drawStarBoundary(width / 2, height / 2, Math.min(width, height) / 2 - 36, 5);
@@ -1135,20 +1107,24 @@ export class Renderer2D {
       // Counter-flowing sliding lane / Cryptex ring directional tracks (aligned to active mesh & slideAxis!)
       ctx.lineWidth = 1.8;
       const mType = grid.meshType || 'square';
-      if (mType === 'polar_circle' || mType === 'polar_star') {
-        const cx = width / 2, cy = height / 2;
-        const maxR = Math.min(width, height) / 2 - 36;
+      if (this.isPolarMesh(mType)) {
+        const { cx, cy, outerR, aspectX } = this.getPolarGeometry(grid, width, height);
         const totalRings = grid.rings || 4;
         for (let r = 1; r < totalRings; r++) {
           const ringArr = grid._slidingRings ? grid._slidingRings.get(r) : null;
           const dir = (ringArr && ringArr[0]) ? grid.getSlidingLaneDir(ringArr[0]) : ((r % 2 === 1) ? 1 : -1);
           if (dir === 0) continue;
-          const rad = ((r + 0.5) / totalRings) * maxR * (mType === 'polar_star' ? 0.72 : 1.0);
           ctx.strokeStyle = `rgba(${dir > 0 ? baseRgb : altRgb}, 0.20)`;
           ctx.setLineDash([14, 18]);
           ctx.lineDashOffset = -this.fluidPhase * 42 * dir;
           ctx.beginPath();
-          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          if (mType === 'polar_hex') {
+            const rad = ((r + 0.5) / totalRings) * outerR;
+            this.drawPolyBoundary(cx, cy, rad, grid.polarSides || 6, this.getPolarAngleOffset(grid), aspectX);
+          } else {
+            const rad = ((r + 0.5) / totalRings) * outerR * (mType === 'polar_star' ? 0.72 : 1.0);
+            ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+          }
           ctx.stroke();
         }
         ctx.setLineDash([]);
@@ -1621,11 +1597,14 @@ export class Renderer2D {
 
     // Estimate local cell spacing so flashlight always reveals ~3.2 clear cells around the player
     let cellSpan = 32;
-    if (grid.shape === 'square' || grid.shape === 'rectangle') {
+    if (this.isPolarMesh(grid.meshType)) {
+      const { outerR } = this.getPolarGeometry(grid, width, height);
+      const mult = grid.meshType === 'polar_star'
+        ? 0.65
+        : (grid.meshType === 'polar_hex' ? Math.cos(Math.PI / (grid.polarSides || 6)) : 1.0);
+      cellSpan = (outerR * mult) / (grid.rings || 4);
+    } else if (grid.shape === 'square' || grid.shape === 'rectangle') {
       cellSpan = Math.min((width - 72) / grid.cols, (height - 72) / grid.rows);
-    } else if (grid.shape === 'circle' || grid.shape === 'star') {
-      const outerR = Math.min(width, height) / 2 - 36;
-      cellSpan = (outerR * (grid.shape === 'star' ? 0.65 : 1.0)) / (grid.rings || 4);
     } else if (grid.shape === 'hexagon') {
       const R = grid.hexRadius || 2;
       cellSpan = Math.min((width - 80) / ((2 * R + 1) * 1.732), (height - 80) / ((2 * R + 1) * 1.5)) * 1.65;
@@ -1662,21 +1641,14 @@ export class Renderer2D {
   }
 
   traceGhostStep(ctx, grid, cCurr, cNext, width, height) {
-    if (grid.shape === 'circle' || grid.shape === 'star') {
-      const centerX = width / 2;
-      const centerY = height / 2;
-      const outerR = Math.min(width, height) / 2 - 36;
+    if (this.isPolarMesh(grid.meshType) || grid.shape === 'circle' || grid.shape === 'star') {
+      const { cx: centerX, cy: centerY, outerR } = this.getPolarGeometry(grid, width, height);
       const totalRings = grid.rings || 4;
-      const isStar = grid.shape === 'star';
-      const angleOffset = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+      const angleOffset = this.getPolarAngleOffset(grid);
 
       const getAngle = (c) => (c.row === 0 ? -Math.PI / 2 : ((c.col + 0.5) / (c.numSectors || 1)) * 2 * Math.PI + angleOffset);
       const getRatio = (c) => (c.row === 0 ? 0 : (c.row + 0.5) / totalRings);
-      const getPt = (ratio, ang) => {
-        const R = isStar ? this.getStarRadius(ang, outerR) : outerR;
-        const r = ratio * R;
-        return { x: centerX + r * Math.cos(ang), y: centerY + r * Math.sin(ang) };
-      };
+      const getPt = (ratio, ang) => this.getPolarPoint(grid, ratio, ang, centerX, centerY, outerR);
 
       const r1 = getRatio(cCurr), r2 = getRatio(cNext);
       const a1 = getAngle(cCurr), a2 = getAngle(cNext);
@@ -1688,18 +1660,10 @@ export class Renderer2D {
         while (dA > Math.PI) dA -= 2 * Math.PI;
         while (dA < -Math.PI) dA += 2 * Math.PI;
         if (Math.abs(dA) < 1e-4) return;
-        if (isStar) {
-          const verts = this.getStarContourAngles(aStart, aStart + dA);
-          for (let k = 1; k < verts.length; k++) {
-            const pt = getPt(rRatio, verts[k]);
-            ctx.lineTo(pt.x, pt.y);
-          }
-        } else {
-          const steps = Math.max(4, Math.ceil(Math.abs(dA) / (Math.PI / 18)));
-          for (let s = 1; s <= steps; s++) {
-            const pt = getPt(rRatio, aStart + (s / steps) * dA);
-            ctx.lineTo(pt.x, pt.y);
-          }
+        const verts = this.getPolarContourAngles(grid, aStart, aStart + dA);
+        for (let k = 1; k < verts.length; k++) {
+          const pt = getPt(rRatio, verts[k]);
+          ctx.lineTo(pt.x, pt.y);
         }
       };
 
@@ -2434,7 +2398,7 @@ export class Renderer2D {
     this.strokeStyledWalls(Math.max(3.2, baseWallW * 1.15), isSpace ? '#55efc4' : '#8e44ad');
   }
 
-  // Shared 3D-feeling curved Polar overpass deck (used natively by Circle AND 5-Point Star Weave bridges!)
+  // Shared 3D-feeling curved/polygonal Polar overpass deck (used natively by Circle, 5-Point Star, AND Radial Hexagon/Poly Weave bridges!)
   drawPolarBridgeDeck(c, grid, cx, cy, outerR, totalRings, isStar, baseWallW, width, height) {
     const ctx = this.ctx;
     const isSpace = this.theme === 'space';
@@ -2446,27 +2410,18 @@ export class Renderer2D {
     const r = c.row;
     const s = c.col;
     const numS = c.numSectors || 1;
-    const angleOffset = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+    const angleOffset = this.getPolarAngleOffset(grid);
     const aStart = (s / numS) * 2 * Math.PI + angleOffset;
     const aEnd = ((s + 1) / numS) * 2 * Math.PI + angleOffset;
     const rInFrac = r / totalRings;
     const rOutFrac = (r + 1) / totalRings;
 
     const ptAt = (rFrac, ang) => {
-      const baseR = isStar ? this.getStarRadius(ang, outerR) : outerR;
-      const rad = rFrac * baseR;
-      const rx = cx + rad * Math.cos(ang);
-      const ry = cy + rad * Math.sin(ang);
-      return isSwirl ? this.warpLiquidPoint(rx, ry, grid, width, height) : { x: rx, y: ry };
+      const raw = this.getPolarPoint(grid, rFrac, ang, cx, cy, outerR);
+      return isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, width, height) : raw;
     };
 
-    const sampleAngles = (a0, a1) => {
-      if (isStar) return this.getStarContourAngles(a0, a1);
-      const steps = 8;
-      const arr = [];
-      for (let i = 0; i <= steps; i++) arr.push(a0 + (i / steps) * (a1 - a0));
-      return arr;
-    };
+    const sampleAngles = (a0, a1) => this.getPolarContourAngles(grid, a0, a1);
 
     const fillPolarBand = (r0, r1, a0, a1, fill) => {
       const angs = sampleAngles(a0, a1);
@@ -2487,8 +2442,8 @@ export class Renderer2D {
 
     if (c.overAxis === 'ring') {
       const dA = aEnd - aStart;
-      const extA = dA * 0.12;
-      const shR = 0.20 / totalRings;
+      const extA = dA * 0.06;
+      const shR = 0.14 / totalRings;
       fillPolarBand(Math.max(0.05, rInFrac - shR), Math.min(0.99, rOutFrac + shR), aStart + dA * 0.08, aEnd - dA * 0.08, shadowColor);
       fillPolarBand(rInFrac, rOutFrac, aStart - extA, aEnd + extA, floorColor);
       fillPolarBand(rInFrac, rOutFrac, aStart - extA, aEnd + extA, deckTint);
@@ -2507,8 +2462,8 @@ export class Renderer2D {
       this.strokeStyledWalls(Math.max(2.8, baseWallW * 1.15), isSpace ? '#55efc4' : '#8e44ad');
     } else {
       const dA = aEnd - aStart;
-      const extR = 0.10 / totalRings;
-      const shA = dA * 0.22;
+      const extR = 0.05 / totalRings;
+      const shA = dA * 0.16;
       const r0 = Math.max(0.05, rInFrac - extR);
       const r1 = Math.min(0.99, rOutFrac + extR);
       fillPolarBand(rInFrac + 0.06 / totalRings, rOutFrac - 0.06 / totalRings, aStart - shA, aEnd + shA, shadowColor);
@@ -3292,12 +3247,118 @@ export class Renderer2D {
     };
   }
 
+  isPolarMesh(mType) {
+    return mType === 'polar_circle' || mType === 'polar_star' || mType === 'polar_hex';
+  }
+
+  getPolarAspectX(grid) {
+    return (grid && grid.meshType === 'polar_hex' && grid.polarAspectX) ? grid.polarAspectX : 1.0;
+  }
+
+  getPolarAngleOffset(grid) {
+    if (!grid) return -Math.PI / 2;
+    if (grid.meshType === 'polar_star') return this.getStarAngleOffset();
+    if (grid.meshType === 'polar_hex') {
+      return (typeof grid.polarAngleOffset === 'number') ? grid.polarAngleOffset : -Math.PI / 2;
+    }
+    return -Math.PI / 2;
+  }
+
+  getPolarGeometry(grid, width, height) {
+    const aspectX = this.getPolarAspectX(grid);
+    if (grid && grid.meshType === 'polar_hex' && grid.polarSides === 3) {
+      // Pointy-top equilateral triangle: vertices at -90 deg (top), +30 deg, +150 deg (flat base)
+      const outerR = Math.max(40, Math.min((width - 72) / 1.7320508, (height - 72) / 1.5));
+      return { cx: width / 2, cy: height / 2 + outerR * 0.25, outerR, aspectX: 1.0 };
+    }
+    const maxW = (width / 2 - 36) / aspectX;
+    const maxH = height / 2 - 36;
+    const outerR = Math.max(40, Math.min(maxW, maxH));
+    return { cx: width / 2, cy: height / 2, outerR, aspectX };
+  }
+
+  getPolyRadius(angle, outerR, sides = 6, angleOffset = -Math.PI / 2) {
+    const sectorA = (2 * Math.PI) / sides;
+    const halfA = sectorA * 0.5;
+    const local = (((angle - angleOffset) % sectorA) + sectorA) % sectorA;
+    const denom = Math.cos(local - halfA);
+    if (Math.abs(denom) < 1e-6) return outerR;
+    return (outerR * Math.cos(halfA)) / denom;
+  }
+
+  getPolarRadius(grid, angle, outerR) {
+    if (!grid) return outerR;
+    if (grid.meshType === 'polar_star') return this.getStarRadius(angle, outerR);
+    if (grid.meshType === 'polar_hex') {
+      return this.getPolyRadius(angle, outerR, grid.polarSides || 6, this.getPolarAngleOffset(grid));
+    }
+    return outerR;
+  }
+
+  getPolarPoint(grid, rFrac, angle, cx, cy, outerR) {
+    const rad = rFrac * this.getPolarRadius(grid, angle, outerR);
+    const aspectX = this.getPolarAspectX(grid);
+    return {
+      x: cx + rad * Math.cos(angle) * aspectX,
+      y: cy + rad * Math.sin(angle)
+    };
+  }
+
+  getPolarContourAngles(grid, startAngle, endAngle) {
+    if (grid && grid.meshType === 'polar_star') {
+      return this.getStarContourAngles(startAngle, endAngle);
+    }
+    if (grid && grid.meshType === 'polar_hex') {
+      const sides = grid.polarSides || 6;
+      const step = (2 * Math.PI) / sides;
+      const base = this.getPolarAngleOffset(grid);
+      const dir = endAngle >= startAngle ? 1 : -1;
+      const lo = Math.min(startAngle, endAngle);
+      const hi = Math.max(startAngle, endAngle);
+      const eps = 1e-6;
+      const kStart = Math.ceil((lo - base + eps) / step);
+      const kEnd = Math.floor((hi - base - eps) / step);
+      const midAngles = [];
+      for (let k = kStart; k <= kEnd; k++) {
+        midAngles.push(base + k * step);
+      }
+      if (dir < 0) midAngles.reverse();
+      return [startAngle, ...midAngles, endAngle];
+    }
+    // Smooth circular arc sampling
+    const steps = Math.max(4, Math.ceil(Math.abs(endAngle - startAngle) / (Math.PI / 18)));
+    const arr = [];
+    for (let i = 0; i <= steps; i++) {
+      arr.push(startAngle + (i / steps) * (endAngle - startAngle));
+    }
+    return arr;
+  }
+
+  drawPolyBoundary(cx, cy, outerR, sides = 6, angleOffset = -Math.PI / 2, aspectX = 1.0) {
+    for (let i = 0; i < sides; i++) {
+      const angle = angleOffset + (i * 2 * Math.PI) / sides;
+      const x = cx + outerR * Math.cos(angle) * aspectX;
+      const y = cy + outerR * Math.sin(angle);
+      if (i === 0) this.ctx.moveTo(x, y);
+      else this.ctx.lineTo(x, y);
+    }
+    this.ctx.closePath();
+  }
+
+  getPolarPolyCoords(c, grid, cx, cy, totalRings, outerR, driftP = 0) {
+    if (!c || c.row === 0) return { x: cx, y: cy };
+    const numS = c.numSectors || 1;
+    const angle = ((c.col + 0.5 + driftP) / numS) * 2 * Math.PI + this.getPolarAngleOffset(grid);
+    return this.getPolarPoint(grid, (c.row + 0.5) / totalRings, angle, cx, cy, outerR);
+  }
+
   drawPolarTrail(pathHistory, grid, centerX, centerY, outerR, slideP = 0, alternating = false) {
     if (!pathHistory || pathHistory.length < 2) return;
 
     const totalRings = grid.rings || 4;
-    const isStar = grid.shape === 'star';
-    const angleOffset = isStar ? this.getStarAngleOffset() : -Math.PI / 2;
+    const isStar = grid.meshType === 'polar_star';
+    const isPoly = grid.meshType === 'polar_hex';
+    const angleOffset = this.getPolarAngleOffset(grid);
 
     const getCellAngle = (c) => {
       if (c.row === 0) return -Math.PI / 2;
@@ -3316,12 +3377,7 @@ export class Renderer2D {
     const canvasH = this.canvas ? this.canvas.clientHeight : centerY * 2;
 
     const getPointAt = (rRatio, angle) => {
-      const R = isStar ? this.getStarRadius(angle, outerR) : outerR;
-      const r = rRatio * R;
-      const raw = {
-        x: centerX + r * Math.cos(angle),
-        y: centerY + r * Math.sin(angle)
-      };
+      const raw = this.getPolarPoint(grid, rRatio, angle, centerX, centerY, outerR);
       return isSwirl ? this.warpLiquidPoint(raw.x, raw.y, grid, canvasW, canvasH) : raw;
     };
 
@@ -3331,19 +3387,10 @@ export class Renderer2D {
       while (dAngle < -Math.PI) dAngle += 2 * Math.PI;
       if (Math.abs(dAngle) < 1e-4) return;
 
-      if (isStar) {
-        const verts = this.getStarContourAngles(aStart, aStart + dAngle);
-        for (let k = 1; k < verts.length; k++) {
-          const pt = getPointAt(rRatio, verts[k]);
-          ctx.lineTo(pt.x, pt.y);
-        }
-      } else {
-        const steps = Math.max(4, Math.ceil(Math.abs(dAngle) / (Math.PI / 18)));
-        for (let s = 1; s <= steps; s++) {
-          const a = aStart + (s / steps) * dAngle;
-          const pt = getPointAt(rRatio, a);
-          ctx.lineTo(pt.x, pt.y);
-        }
+      const verts = this.getPolarContourAngles(grid, aStart, aStart + dAngle);
+      for (let k = 1; k < verts.length; k++) {
+        const pt = getPointAt(rRatio, verts[k]);
+        ctx.lineTo(pt.x, pt.y);
       }
     };
 
@@ -3388,7 +3435,9 @@ export class Renderer2D {
       }
     };
 
-    const effectiveRingStep = isStar ? (outerR * 0.58) / totalRings : outerR / totalRings;
+    const effectiveRingStep = isStar
+      ? (outerR * 0.58) / totalRings
+      : (isPoly ? (outerR * Math.cos(Math.PI / (grid.polarSides || 6))) / totalRings : outerR / totalRings);
     const brushWidth = Math.max(3.5, Math.min(14, effectiveRingStep * 0.42));
 
     const pal = this.getPaletteColors();
@@ -3407,6 +3456,142 @@ export class Renderer2D {
     this.ctx.lineJoin = 'round';
     tracePath(this.ctx);
     this.ctx.stroke();
+  }
+
+  // --- CONCENTRIC RADIAL POLYGON RENDERER (Logo-Style Radial Hexagon + Concentric Square/Rect/Triangle!) ---
+  renderPolarPoly(grid, width, height) {
+    const { cx: centerX, cy: centerY, outerR, aspectX } = this.getPolarGeometry(grid, width, height);
+    const totalRings = grid.rings || 4;
+    const sides = grid.polarSides || 6;
+    const angleOffset = this.getPolarAngleOffset(grid);
+    const inRadiusStep = (outerR * Math.cos(Math.PI / sides)) / totalRings;
+
+    // Outer Concentric Polygon Frame
+    this.ctx.beginPath();
+    this.ctx.lineWidth = Math.max(3.5, Math.min(6, inRadiusStep * 0.28));
+    this.ctx.strokeStyle = this.getPaletteColors().outer;
+    this.ctx.lineCap = 'round';
+    this.ctx.lineJoin = 'round';
+    this.drawPolyBoundary(centerX, centerY, outerR, sides, angleOffset, aspectX);
+    this.ctx.stroke();
+
+    const isSliding = this.slidingEnabled && !grid.hasWeave;
+    const slideP = isSliding ? this.slideProgress : 0;
+    const isSwirl = this.isPaintSwirlActive();
+    const getRingSlide = (c) => (!isSliding || !c || c.row === 0) ? 0 : (grid.getSlidingLaneDir(c) * slideP);
+
+    const drawPolyTrailSlice = (cells, dimmed = false) => {
+      if (!cells || cells.length < 2) return;
+      if (dimmed) {
+        this.ctx.save();
+        this.ctx.globalAlpha = 0.55;
+        this.drawPolarTrail(cells, grid, centerX, centerY, outerR, slideP, true);
+        this.ctx.restore();
+      } else {
+        this.drawPolarTrail(cells, grid, centerX, centerY, outerR, slideP, true);
+      }
+    };
+
+    if (grid.hasWeave && this.pathHistory.length >= 2) {
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if (a.isUnder || b.isUnder) drawPolyTrailSlice([a, b], true);
+      }
+      let run = [];
+      for (let i = 0; i < this.pathHistory.length; i++) {
+        const c = this.pathHistory[i];
+        if (c.isOver || c.isUnder) {
+          if (run.length >= 2) drawPolyTrailSlice(run, false);
+          run = [];
+        } else {
+          run.push(c);
+        }
+      }
+      if (run.length >= 2) drawPolyTrailSlice(run, false);
+    } else {
+      drawPolyTrailSlice(this.pathHistory, false);
+    }
+
+    const polyWallW = Math.max(1.8, Math.min(3.5, inRadiusStep * 0.16));
+    this.ctx.beginPath();
+
+    grid.cells.forEach(c => {
+      if (c.row === 0 || c.isUnder) return;
+
+      const r = c.row;
+      const s = c.col;
+      const numS = c.numSectors || 1;
+      const rSlide = getRingSlide(c);
+      const startAngle = ((s + rSlide) / numS) * 2 * Math.PI + angleOffset;
+      const endAngle = ((s + 1 + rSlide) / numS) * 2 * Math.PI + angleOffset;
+
+      if (!(c.isOver && c.overAxis === 'ring') && c.walls.get('in') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('in'))) {
+        const verts = this.getPolarContourAngles(grid, startAngle, endAngle);
+        for (let i = 0; i < verts.length - 1; i++) {
+          const p0 = this.getPolarPoint(grid, r / totalRings, verts[i], centerX, centerY, outerR);
+          const p1 = this.getPolarPoint(grid, r / totalRings, verts[i + 1], centerX, centerY, outerR);
+          this.traceWallSegment(this.ctx, p0.x, p0.y, p1.x, p1.y, grid, width, height, 4);
+        }
+      }
+
+      if (!(c.isOver && c.overAxis === 'radial') && c.walls.get('cw') !== false && !this.isGrowingHeadEdge(c, c.neighbors.get('cw'))) {
+        const pIn = this.getPolarPoint(grid, r / totalRings, endAngle, centerX, centerY, outerR);
+        const pOut = this.getPolarPoint(grid, (r + 1) / totalRings, endAngle, centerX, centerY, outerR);
+        this.traceWallSegment(this.ctx, pIn.x, pIn.y, pOut.x, pOut.y, grid, width, height, 4);
+      }
+    });
+
+    this.traceSlitherWallSegments(grid, width, height);
+    this.strokeStyledWalls(polyWallW, this.getPaletteColors().wall);
+
+    const markerR = Math.max(5.5, Math.min(18, inRadiusStep * 0.42));
+    const avatarR = Math.max(6.5, Math.min(20, inRadiusStep * 0.46));
+
+    if (grid.startCell) {
+      const rawS = this.getPolarPolyCoords(grid.startCell, grid, centerX, centerY, totalRings, outerR, getRingSlide(grid.startCell));
+      const sPt = isSwirl ? this.warpLiquidPoint(rawS.x, rawS.y, grid, width, height) : rawS;
+      this.drawMarker(sPt.x, sPt.y, markerR, '🏁', 'rgba(0, 184, 148, 0.3)');
+    }
+    if (grid.endCell) {
+      const rawE = this.visualGoalPos || this.getPolarPolyCoords(grid.endCell, grid, centerX, centerY, totalRings, outerR, getRingSlide(grid.endCell));
+      const ePt = (isSwirl && !this.visualGoalPos) ? this.warpLiquidPoint(rawE.x, rawE.y, grid, width, height) : rawE;
+      this.drawGoalMarker(ePt.x, ePt.y, markerR, 'rgba(255, 234, 167, 0.4)');
+    }
+    grid.cells.forEach(c => {
+      if (c.hasItem) {
+        const rawI = this.getPolarPolyCoords(c, grid, centerX, centerY, totalRings, outerR, getRingSlide(c));
+        const iPt = isSwirl ? this.warpLiquidPoint(rawI.x, rawI.y, grid, width, height) : rawI;
+        this.drawCollectibleItem(iPt.x, iPt.y, markerR * 0.92, c);
+      }
+    });
+
+    if (this.playerCell && this.playerCell.isUnder) {
+      const rawP = this.visualPlayerPos || this.getPolarPolyCoords(this.playerCell, grid, centerX, centerY, totalRings, outerR, getRingSlide(this.playerCell));
+      const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(rawP.x, rawP.y, grid, width, height) : rawP;
+      this.ctx.save();
+      this.ctx.globalAlpha = 0.55;
+      this.drawAvatar(pPt.x, pPt.y, avatarR * 0.9);
+      this.ctx.restore();
+    }
+
+    if (grid.hasWeave) {
+      grid.cells.forEach(c => {
+        if (!c.isOver) return;
+        this.drawPolarBridgeDeck(c, grid, centerX, centerY, outerR, totalRings, false, polyWallW, width, height);
+      });
+      for (let i = 0; i < this.pathHistory.length - 1; i++) {
+        const a = this.pathHistory[i], b = this.pathHistory[i + 1];
+        if ((a.isOver || b.isOver) && !a.isUnder && !b.isUnder) {
+          drawPolyTrailSlice([a, b], false);
+        }
+      }
+    }
+
+    if (this.playerCell && !this.playerCell.isUnder) {
+      const rawP = this.visualPlayerPos || this.getPolarPolyCoords(this.playerCell, grid, centerX, centerY, totalRings, outerR, getRingSlide(this.playerCell));
+      const pPt = (isSwirl && !this.visualPlayerPos) ? this.warpLiquidPoint(rawP.x, rawP.y, grid, width, height) : rawP;
+      this.drawAvatar(pPt.x, pPt.y, avatarR);
+    }
   }
 
   // --- 5-POINT STAR CONCENTRIC POLAR RENDERER ---
@@ -3781,6 +3966,9 @@ export class Renderer2D {
           pt.y = rawY + diff * spec.uy;
         }
       }
+    } else if (mType === 'polar_hex') {
+      const { cx, cy, outerR } = this.getPolarGeometry(grid, width, height);
+      pt = this.getPolarPolyCoords(c, grid, cx, cy, grid.rings || 4, outerR, dir * slideP);
     } else if (mType === 'polar_star') {
       const maxR = Math.min(width, height) / 2 - 36;
       pt = this.getStarCoords(c, width / 2, height / 2, grid.rings || 4, maxR, dir * slideP);

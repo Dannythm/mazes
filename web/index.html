@@ -5,16 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Kid Maze Explorer 🧩</title>
-  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <meta name="apple-mobile-web-app-title" content="Maze Explorer">
+  <title>Maze Explorer 🧩</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png?v=3.1.2">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=3.1.2">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png?v=3.1.2">
 
   <!-- Google Fonts for Kid-friendly UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600;700&family=Nunito:wght@600;800;900&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=3.1.1">
-  <link rel="stylesheet" href="css/theme.css?v=3.1.1">
+  <link rel="stylesheet" href="css/style.css?v=3.1.3">
+  <link rel="stylesheet" href="css/theme.css?v=3.1.3">
 </head>
 <body class="theme-magic">
 
@@ -26,8 +29,14 @@
 
   <!-- Main Menu Welcome Screen -->
   <div id="mainMenu" class="main-menu-overlay is-loading">
+    <div class="menu-splash-bg" aria-hidden="true">
+      <img src="assets/splash_bg.jpg?v=3.1.2" class="menu-splash-img" alt="">
+      <div class="menu-splash-scrim"></div>
+    </div>
     <div class="menu-card">
-      <h1 class="menu-title">🧩 Kid Maze Explorer 🧩</h1>
+      <div class="menu-logo-wrap">
+        <img src="assets/logo.png?v=3.1.2" class="menu-logo" alt="Maze Explorer">
+      </div>
       <p class="menu-subtitle" id="menuSubtitle">Loading explorers...</p>
 
       <div class="menu-profiles-list" id="menuProfilesList">
@@ -91,6 +100,7 @@
               <button class="fog-trace-btn" data-mesh="square" title="90° square cells masked inside the selected outer shape">🟦 Sq</button>
               <button class="fog-trace-btn" data-mesh="hexagon" title="Hexagonal honeycomb cells masked inside the selected outer shape">⬡ Hex</button>
               <button class="fog-trace-btn" data-mesh="triangle" title="Triangular mesh cells masked inside the selected outer shape">🔺 Tri</button>
+              <button class="fog-trace-btn" data-mesh="radial" title="Concentric radial rings &amp; spokes (logo-style Radial Hexagon, plus concentric Square, Rect &amp; Triangle!)">🕸️ Radial</button>
             </div>
           </div>
           <div class="fog-trace-row">
@@ -555,6 +565,6 @@
   </script>
 
   <!-- JavaScript Modules -->
-  <script type="module" src="js/main.js?v=3.1.1"></script>
+  <script type="module" src="js/main.js?v=3.1.3"></script>
 </body>
 </html>

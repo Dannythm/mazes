@@ -48,12 +48,41 @@ html, body {
   left: 0;
   width: 100vw;
   height: 100vh;
-  background: var(--bg-gradient);
+  background: #0b1829;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 1000;
   padding: 20px;
+  overflow: hidden;
+}
+
+.menu-splash-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.menu-splash-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 42%;
+  display: block;
+  transform: scale(1.02);
+}
+
+.menu-splash-scrim {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(16, 26, 48, 0.28) 0%,
+    rgba(12, 22, 42, 0.56) 65%,
+    rgba(8, 14, 28, 0.78) 100%
+  );
 }
 
 .main-menu-overlay.hidden {
@@ -66,22 +95,44 @@ html, body {
 }
 
 .menu-card {
+  position: relative;
+  z-index: 1;
   background: var(--panel-bg);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  padding: 30px;
+  padding: 22px 28px 26px;
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 18px 48px rgba(4, 10, 24, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.42);
   width: 100%;
   max-width: 540px;
+  max-height: calc(100vh - 36px);
   text-align: center;
   border: 2px solid var(--panel-border);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   opacity: 1;
   transform: translateY(0);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.menu-logo-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin: -6px auto -4px;
+}
+
+.menu-logo {
+  display: block;
+  width: auto;
+  max-width: min(290px, 78%);
+  max-height: min(176px, 24vh);
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 18px rgba(6, 16, 32, 0.48)) drop-shadow(0 0 12px rgba(0, 206, 201, 0.22));
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
 .menu-actions.hidden {
@@ -395,6 +446,16 @@ html, body {
   display: flex;
   gap: 4px;
   flex: 1;
+}
+
+#meshPicker {
+  flex-wrap: wrap;
+}
+
+#meshPicker .fog-trace-btn {
+  min-width: 44px;
+  padding: 4px 5px;
+  font-size: 0.74rem;
 }
 
 .slide-axis-group {
@@ -2275,6 +2336,8 @@ body.has-world-backdrop .canvas-wrapper {
 }
 
 .glow-btn,
+.btn-primary,
+.btn-success,
 .nav-tab.active,
 .story-map-btn,
 .world-node.is-current,
@@ -2284,6 +2347,8 @@ body.has-world-backdrop .canvas-wrapper {
 }
 
 .glow-btn::after,
+.btn-primary::after,
+.btn-success::after,
 .nav-tab.active::after,
 .story-map-btn::after,
 .world-node.is-current::after,
@@ -2302,6 +2367,104 @@ body.has-world-backdrop .canvas-wrapper {
   );
   pointer-events: none;
   animation: pspSheenSweep 3.4s cubic-bezier(0.25, 0.8, 0.25, 1) infinite;
+}
+
+/* Global PSP-Style Glossy Glass Controls & Sculpted Custom Panel Pods */
+.app-header,
+.control-panel,
+.game-viewport,
+.menu-card,
+.start-box,
+.modal-content {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.04) 100%);
+}
+
+#customControls .control-group {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 245, 252, 0.38) 100%);
+  border: 1px solid rgba(155, 89, 182, 0.16);
+  border-radius: 14px;
+  padding: 10px 11px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 3px 10px rgba(34, 18, 56, 0.05);
+}
+
+.picker-btn,
+.fog-trace-btn,
+.loops-toggle-pill,
+.profile-badge,
+.btn-icon,
+.menu-profile-item,
+.profile-card,
+.avatar-opt,
+.stats-tab,
+.stats-kpi-card,
+.stats-record-row,
+.stats-leader-row {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(242, 238, 252, 0.72) 52%, rgba(232, 226, 246, 0.82) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), 0 2px 6px rgba(32, 18, 56, 0.08);
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.picker-btn:active,
+.fog-trace-btn:active,
+.loops-toggle-pill:active,
+.btn:active {
+  transform: translateY(1px) scale(0.98);
+}
+
+.picker-btn.active,
+.fog-trace-btn.active,
+.loops-toggle input:checked + .loops-toggle-pill,
+.nav-tab.active,
+.avatar-opt.active,
+.profile-card.active,
+.stats-tab.active,
+.btn-primary {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.38) 0%, rgba(255, 255, 255, 0.08) 49%, rgba(0, 0, 0, 0.14) 51%, rgba(0, 0, 0, 0.04) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 4px 12px rgba(142, 68, 173, 0.32);
+}
+
+.btn-success {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.06) 49%, rgba(0, 0, 0, 0.14) 51%, rgba(0, 0, 0, 0.04) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 4px 14px rgba(0, 184, 148, 0.35);
+}
+
+.btn-secondary {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.90) 0%, rgba(236, 234, 248, 0.85) 52%, rgba(222, 220, 238, 0.90) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 3px 8px rgba(32, 18, 56, 0.10);
+}
+
+.star-counter {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 240, 200, 0.25) 55%, rgba(253, 203, 110, 0.20) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 3px 10px rgba(243, 156, 18, 0.18);
+}
+
+.nav-modes {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(155, 89, 182, 0.18);
+  box-shadow: inset 0 1px 3px rgba(32, 18, 56, 0.08);
+}
+
+.hud-bar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 238, 255, 0.78) 100%);
+  border: 1px solid rgba(155, 89, 182, 0.22);
+}
+
+/* Glossy Specular Highlight on Difficulty Gauge & Sculpted Sliders */
+.difficulty-bar {
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.12);
+}
+
+.difficulty-bar::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.06) 100%);
+  z-index: 2;
+  pointer-events: none;
 }
 
 .world-node.is-current,
