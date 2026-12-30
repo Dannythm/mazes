@@ -1,12 +1,12 @@
 import { Grid } from './engine/grid.js?v=3.1.0';
 import { MazeGenerator } from './engine/generator.js?v=3.1.0';
-import { Renderer2D } from './engine/renderer2d.js?v=3.1.0';
+import { Renderer2D } from './engine/renderer2d.js?v=3.1.1';
 import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.1.0';
 import { InputHandler } from './input.js?v=3.1.0';
 import { sound } from './audio.js?v=3.1.0';
 import { ProfileManager } from './profiles.js?v=3.1.0';
 import { CustomMode } from './modes/customMode.js?v=3.1.0';
-import { StoryMode } from './modes/storyMode.js?v=3.1.0';
+import { StoryMode } from './modes/storyMode.js?v=3.1.1';
 import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.0';
 import { APIClient } from './api.js?v=3.1.0';
 
@@ -67,6 +67,9 @@ class App {
     this.recentWallBumps = [];
     this.invisibleVictoryReveal = false;
     this._achToastTimer = null;
+    this.shakeAmt = 0;
+    this.sparks = [];
+    this._activeBackdropChapter = 0;
 
     this.storyConfig = getStoryLevelConfig(1, 1);
     this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', invisible: false, invisibleMode: 'reveal', invisibleTrace: 'full', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, collectibles: false, collectibleOrder: 'free', collectibleCount: 0, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
@@ -240,6 +243,7 @@ class App {
       if (this.storyMode) this.storyMode.closeWorldMap();
       if (this.customMode) this.customMode.applyProfileUnlocks(this.activeProfile, false);
       this.renderer.setWorldPalette(null);
+      this.updateWorldBackdrop(0);
       this.startNewMaze();
     });
 
@@ -387,6 +391,9 @@ class App {
     };
 
     this.renderer.setWorldPalette(this.mode === 'story' ? (activeCfg.palette || null) : null);
+    this.updateWorldBackdrop(this.mode === 'story' ? (activeCfg.chapter || 1) : 0);
+    this.shakeAmt = 0;
+    this.sparks = [];
     this.renderer.setWallStyle(activeCfg.wallStyle || 'crisp');
     this.renderer.setFog(modeOptions.fog);
     this.renderer.setFogTraceMode(activeCfg.fogTrace || 'none');
@@ -747,6 +754,54 @@ class App {
     return list;
   }
 
+  updateWorldBackdrop(chapter) {
+    const ch = (this.mode === 'story' && chapter >= 1 && chapter <= 21) ? chapter : 0;
+    const imgEl = document.getElementById('worldBackdropImg');
+    if (ch > 0) {
+      if (imgEl && this._activeBackdropChapter !== ch) {
+        this._activeBackdropChapter = ch;
+        imgEl.src = `assets/worlds/w${ch}.jpg`;
+      }
+      document.body.classList.add('has-world-backdrop');
+      if (this.renderer) this.renderer.setHasWorldBackdrop(true);
+    } else {
+      this._activeBackdropChapter = 0;
+      document.body.classList.remove('has-world-backdrop');
+      if (this.renderer) this.renderer.setHasWorldBackdrop(false);
+    }
+  }
+
+  triggerShake(amount = 6) {
+    this.shakeAmt = Math.max(this.shakeAmt, amount);
+    this.startPlayerAnimation();
+  }
+
+  spawnSparkles(cell, count = 14, colors = null) {
+    if (!cell || !this.renderer || !this.grid) return;
+    const pos = this.renderer.getCellScreenPos(cell, this.grid);
+    if (!pos) return;
+    const pal = colors || ['#ffd700', '#fff3a1', '#00cec9', '#ffffff'];
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      const spd = 45 + Math.random() * 115;
+      const life = 0.34 + Math.random() * 0.28;
+      this.sparks.push({
+        x: pos.x,
+        y: pos.y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        life,
+        maxLife: life,
+        size: 3.2 + Math.random() * 3.0,
+        color: pal[i % pal.length]
+      });
+    }
+    if (this.sparks.length > 72) {
+      this.sparks = this.sparks.slice(-72);
+    }
+    this.startPlayerAnimation();
+  }
+
   handleGameOver(bannerText, subtitleText) {
     if (!this.gameStarted) return;
     sound.playCaught();
@@ -754,6 +809,7 @@ class App {
     clearInterval(this.timerInterval);
     this.stopDynamicModes();
     this.stopPlayerAnimation();
+    this.triggerShake(9.0);
     this.render();
 
     const modal = document.getElementById('gameOverModal');
@@ -791,7 +847,7 @@ class App {
       this.grid.initOriginShift(this.playerCell);
       this.snakeOriginCell = this.grid.originCell;
       this.snakeTrail = this.grid.originTrail ? this.grid.originTrail.slice() : [];
-      this.startPlayerAnimation();
+      this.triggerShake(7.5);
     }
   }
 
@@ -1091,7 +1147,7 @@ class App {
       this.lastWallBumpSoundTime = now;
       sound.playWallBump();
     }
-    this.startPlayerAnimation();
+    this.triggerShake(5.5);
   }
 
   moveToCell(cell) {
@@ -1157,8 +1213,10 @@ class App {
             if (bestFar) this.grid.endCell = bestFar;
           }
           sound.playGoalUnlock();
+          this.spawnSparkles(this.grid.endCell || cell, 22, ['#ffd700', '#00cec9', '#81ecec', '#ffffff']);
         } else {
           sound.playPickup();
+          this.spawnSparkles(cell, 14, ['#ffd700', '#fff3a1', '#ffffff', '#fdcb6e']);
         }
       } else {
         const nowMs = performance.now();
@@ -1400,11 +1458,28 @@ class App {
         }
       }
 
+      if (this.shakeAmt > 0) {
+        this.shakeAmt *= Math.exp(-dt * 20);
+        if (this.shakeAmt < 0.2) this.shakeAmt = 0;
+      }
+      if (this.sparks.length > 0) {
+        const drag = Math.exp(-dt * 4.2);
+        for (let i = this.sparks.length - 1; i >= 0; i--) {
+          const sp = this.sparks[i];
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.vx *= drag;
+          sp.vy *= drag;
+          sp.life -= dt;
+          if (sp.life <= 0) this.sparks.splice(i, 1);
+        }
+      }
+
       this.render();
 
       const keepMotion = liveDynamic && (activeCfg.shifting || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating);
       const keepInvFx = Boolean(activeCfg.invisible && !this.invisibleVictoryReveal && (this.recentWallBumps.length > 0 || (this.invisibleWallTimes && this.invisibleWallTimes.size > 0 && (activeCfg.invisibleMode === 'pulse' || activeCfg.invisibleMode === 'reveal'))));
-      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || this.goalUnlockAnimStart > 0 || keepMotion || keepInvFx);
+      const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || this.goalUnlockAnimStart > 0 || this.shakeAmt > 0 || this.sparks.length > 0 || keepMotion || keepInvFx);
       if (stillActive) {
         this.animFrameId = requestAnimationFrame(tick);
       } else {
@@ -1449,6 +1524,7 @@ class App {
     clearInterval(this.timerInterval);
     this.stopDynamicModes();
     this.invisibleVictoryReveal = true;
+    this.spawnSparkles(this.grid ? (this.grid.endCell || this.playerCell) : null, 28, ['#ffd700', '#00cec9', '#ff7675', '#a29bfe', '#ffffff']);
     this.render();
     sound.playVictory();
 
@@ -1791,7 +1867,9 @@ class App {
           invisibleRevealedEdges: this.invisibleRevealedEdges,
           invisibleWallTimes: this.invisibleWallTimes,
           recentWallBumps: this.recentWallBumps,
-          invisibleVictoryReveal: this.invisibleVictoryReveal
+          invisibleVictoryReveal: this.invisibleVictoryReveal,
+          shakeAmt: this.shakeAmt,
+          sparks: this.sparks
         }
       );
     }

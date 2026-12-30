@@ -200,6 +200,9 @@ export class StoryMode {
     this.currentPage = Math.floor((targetLv - 1) / 10);
     this.closeWorldMap();
     this.renderLevelGrid();
+    if (window.app && window.app.mode === 'story' && typeof window.app.updateWorldBackdrop === 'function') {
+      window.app.updateWorldBackdrop(chapter);
+    }
     if (autoLaunch && this.onLevelSelected) {
       this.onLevelSelected(this.getCurrentLevelConfig());
     }

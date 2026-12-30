@@ -53,6 +53,13 @@ export class Renderer2D {
     this.nextItemOrder = 1;
     this.goalUnlockAnimProgress = 1;
     this.worldPalette = null;
+    this.hasWorldBackdrop = false;
+    this.shakeAmt = 0;
+    this.sparks = [];
+  }
+
+  setHasWorldBackdrop(enabled) {
+    this.hasWorldBackdrop = Boolean(enabled);
   }
 
   setWorldPalette(palette) {
@@ -303,6 +310,7 @@ export class Renderer2D {
     const pal = this.getPaletteColors();
     if (pal.bg) {
       this.ctx.save();
+      this.ctx.globalAlpha = this.hasWorldBackdrop ? 0.82 : 1.0;
       this.ctx.fillStyle = pal.bg;
       this.ctx.fillRect(0, 0, width, height);
       this.ctx.restore();
@@ -340,6 +348,8 @@ export class Renderer2D {
       this.invisibleWallTimes = dynamicState.invisibleWallTimes || null;
       this.recentWallBumps = Array.isArray(dynamicState.recentWallBumps) ? dynamicState.recentWallBumps : [];
       this.invisibleVictoryReveal = Boolean(dynamicState.invisibleVictoryReveal);
+      this.shakeAmt = (typeof dynamicState.shakeAmt === 'number') ? dynamicState.shakeAmt : 0;
+      this.sparks = Array.isArray(dynamicState.sparks) ? dynamicState.sparks : [];
     } else {
       this.goalUnlocked = true;
       this.collectibleOrdered = false;
@@ -350,6 +360,8 @@ export class Renderer2D {
       this.invisibleWallTimes = null;
       this.recentWallBumps = [];
       this.invisibleVictoryReveal = false;
+      this.shakeAmt = 0;
+      this.sparks = [];
     }
     if (this.invisibleWalls && !this.invisibleVictoryReveal) {
       if (this.invisibleTrace === 'none') {
@@ -370,6 +382,12 @@ export class Renderer2D {
 
     const dynMat = this.getDynamicMatrix(grid.shape);
     this.ctx.save();
+    if (this.shakeAmt > 0.2) {
+      const tShake = performance.now() * 0.065;
+      const sx = Math.sin(tShake * 2.3) * this.shakeAmt;
+      const sy = Math.cos(tShake * 3.1) * this.shakeAmt * 0.75;
+      this.ctx.translate(sx, sy);
+    }
     if (dynMat.active) {
       const cx = width / 2;
       const cy = height / 2;
@@ -427,6 +445,10 @@ export class Renderer2D {
 
     if (this.snakeCaughtFlashTime > 0) {
       this.renderSnakeCaughtFeedback(grid, width, height);
+    }
+
+    if (this.sparks && this.sparks.length > 0) {
+      this.renderSparkles();
     }
 
     if (this.fogEnabled && this.playerCell) {
@@ -1444,13 +1466,70 @@ export class Renderer2D {
     ctx.restore();
   }
 
+  renderSparkles() {
+    const ctx = this.ctx;
+    ctx.save();
+    if (this.theme === 'space') {
+      ctx.globalCompositeOperation = 'lighter';
+    }
+    for (let i = 0; i < this.sparks.length; i++) {
+      const sp = this.sparks[i];
+      const frac = Math.max(0, Math.min(1, sp.life / Math.max(0.01, sp.maxLife)));
+      const r = sp.size * (0.45 + 0.55 * frac);
+      ctx.save();
+      ctx.globalAlpha = frac;
+      ctx.translate(sp.x, sp.y);
+
+      // Soft outer glow
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+      ctx.fillStyle = sp.color;
+      ctx.globalAlpha = frac * 0.28;
+      ctx.fill();
+
+      // Crisp 4-point PSP diamond sparkle core
+      ctx.globalAlpha = frac * 0.95;
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.5);
+      ctx.lineTo(r * 0.45, -r * 0.45);
+      ctx.lineTo(r * 1.5, 0);
+      ctx.lineTo(r * 0.45, r * 0.45);
+      ctx.lineTo(0, r * 1.5);
+      ctx.lineTo(-r * 0.45, r * 0.45);
+      ctx.lineTo(-r * 1.5, 0);
+      ctx.lineTo(-r * 0.45, -r * 0.45);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   drawGoalMarker(x, y, radius, defaultBg) {
     if (!this.goalUnlocked) return;
+    const ctx = this.ctx;
     const icon = this.catMouseEnabled ? '🐭' : '🏆';
     const bg = this.catMouseEnabled ? 'rgba(253, 203, 110, 0.48)' : defaultBg;
     const p = this.goalUnlockAnimProgress;
+
+    // Soft PSP-inspired golden radiance halo around the unlocked Trophy
+    if (!this.catMouseEnabled) {
+      const pulse = 0.88 + 0.12 * Math.sin(performance.now() * 0.0045);
+      const haloR = radius * 1.48 * pulse;
+      ctx.save();
+      const grad = ctx.createRadialGradient(x, y, radius * 0.2, x, y, haloR);
+      grad.addColorStop(0, 'rgba(255, 224, 92, 0.42)');
+      grad.addColorStop(0.6, 'rgba(255, 204, 42, 0.16)');
+      grad.addColorStop(1, 'rgba(255, 204, 42, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(x, y, haloR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     if (p < 1) {
-      const ctx = this.ctx;
       const easeOut = 1 - Math.pow(1 - p, 3);
       const ringR = radius * (1.1 + easeOut * 1.9);
       const ringAlpha = Math.max(0, (1 - p) * 0.85);
