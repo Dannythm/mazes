@@ -99,7 +99,7 @@ namespace campaign {
 const StoryWorldInfo& getWorld(int worldId);
 int getWorldLevelCount(int worldId);
 int getRequiredStarsForWorld(int worldId);
-bool isWorldUnlocked(const PlayerProfile& p, int worldId);
+bool isWorldUnlocked(const PlayerProfile& p, int worldId, bool devMode = false);
 std::string getActLabel(int act);
 std::string getWorld21TierLabel(int level);
 std::string getWorld20TierLabel(int level);
@@ -107,7 +107,7 @@ std::string getWorld20TierLabel(int level);
 MazeConfig getStoryLevelConfig(int worldId, int level);
 std::vector<std::string> getLevelBadges(const MazeConfig& cfg);
 
-ProfileUnlocks computeUnlocks(const PlayerProfile& p);
+ProfileUnlocks computeUnlocks(const PlayerProfile& p, bool devMode = false);
 
 // Evaluates all 154 achievements (matching web storyCampaign.js 1:1!)
 AchievementReport computeAchievements(const PlayerProfile& p);

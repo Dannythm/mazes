@@ -40,7 +40,6 @@ if(PSP)
         png
         bz2
         z
-        SDL2_gfx
         SDL2::SDL2
     )
     target_compile_options(${PROJECT_NAME} PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
@@ -63,7 +62,6 @@ else()
     target_link_libraries(${PROJECT_NAME} PRIVATE
         ${TTF_TARGET}
         ${IMG_TARGET}
-        SDL2_gfx
         SDL2::SDL2
     )
     if(TARGET SDL2::SDL2main)

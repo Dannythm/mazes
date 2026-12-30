@@ -48,5 +48,9 @@ Full single-player C++17 + SDL2 (`SDL2_ttf` + `SDL2_image` + `SDL2_gfx`) port of
 
 ## Running on PPSSPP or Real PSP-2000
 
-- **PPSSPP**: `File → Load...` → open `psp\dist\MazeExplorer\EBOOT.PBP` (or `psp\build-psp\EBOOT.PBP`).
+- **PPSSPP**: `File → Load...` → open `psp\dist\MazeExplorer\EBOOT.PBP`.
 - **PSP-2000 (CFW)**: Copy the entire `psp\dist\MazeExplorer\` folder to `ms0:/PSP/GAME/MazeExplorer/`, then launch **Kid Maze Explorer** from `Game → Memory Stick` on the XMB!
+- **Hidden Developer Mode (Unlock All 21 Worlds & Custom Tools)**:
+  - **In-game secret combo**: Open **Configuration**, hold **`L + R`**, and press **`SELECT`** (`Q + E + Delete` on keyboard) to toggle `DEV` mode live without affecting kids' normal progression.
+  - **Or file trigger**: Place an empty `devmode.txt` beside `EBOOT.PBP`.
+- **Automated PPSSPP Visual QA**: Run `.\psp\tools\test_ppsspp.ps1` to launch PPSSPP, capture pixel-exact `480×272` VRAM screenshots into `psp\build-psp\shots\`, and exit automatically.

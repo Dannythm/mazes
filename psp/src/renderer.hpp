@@ -13,6 +13,13 @@ struct BumpFlash {
     uint32_t expireMs = 0;
 };
 
+struct SparkParticle {
+    float wx, wy; // world space
+    float vx, vy;
+    float life, maxLife;
+    SDL_Color col;
+};
+
 struct PlayRenderState {
     const Grid* grid = nullptr;
     const MazeConfig* cfg = nullptr;
@@ -30,7 +37,9 @@ struct PlayRenderState {
     bool won = false;
     bool followZoom = false;
     uint32_t nowMs = 0;
+    float shakeAmt = 0.0f;
     BumpFlash bumpFlash;
+    const std::vector<SparkParticle>* sparks = nullptr;
 };
 
 class MazeRenderer {
@@ -49,9 +58,9 @@ public:
 
 private:
     void buildFogTexture();
-    void drawStyledWall(float x1, float y1, float x2, float y2, int thick,
-                        SDL_Color col, WallStyle style, bool isOuter, const ThemePalette& pal);
-    void drawPaintSwirl(int bx, int by, int bw, int bh, float phase, const ThemePalette& pal);
+    void drawStyledPolyline(const std::vector<Vec2>& screenPts, float thick,
+                            SDL_Color col, WallStyle style, bool isOuter, const ThemePalette& pal);
+    void drawPaintSwirl(int bx, int by, int bw, int bh, float phase);
     void renderFogMask(int px, int py, int radiusPx);
 
     SDL_Renderer* r_ = nullptr;

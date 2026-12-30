@@ -8,7 +8,7 @@ import io
 import math
 import os
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
+from PIL import Image, ImageDraw, ImageFilter, ImageEnhance, ImageOps
 
 REPO = Path(__file__).resolve().parents[2]
 PSP_DIR = REPO / "psp"
@@ -317,8 +317,9 @@ def make_lock_sprite(size: int = 48) -> bytes:
     return to_png_bytes(im.resize((size, size), Image.Resampling.LANCZOS))
 
 
-def make_world_thumb(src_jpg: Path) -> bytes:
-    W, H = 192, 108
+def make_world_backdrop(src_jpg: Path) -> bytes:
+    """Native 480x272 crisp PSP backdrop (zero 2.5x upscaling blur!)."""
+    W, H = 480, 272
     if src_jpg.exists():
         im = Image.open(src_jpg).convert("RGB")
         src_ratio = im.width / im.height
@@ -333,10 +334,126 @@ def make_world_thumb(src_jpg: Path) -> bytes:
             im = im.crop((0, top, im.width, top + new_h))
         im = im.resize((W, H), Image.Resampling.LANCZOS)
         im = ImageEnhance.Contrast(im).enhance(1.06)
-        im = ImageEnhance.Color(im).enhance(1.10)
+        im = ImageEnhance.Color(im).enhance(1.12)
+        im = ImageEnhance.Sharpness(im).enhance(1.15)
     else:
-        im = Image.new("RGB", (W, H), (28, 44, 62))
-    return to_jpg_bytes(im, quality=78)
+        im = Image.new("RGB", (W, H), (24, 38, 54))
+    return to_jpg_bytes(im, quality=84)
+
+
+def make_9slice_card(size: int = 64, radius: int = 14) -> bytes:
+    """4x supersampled anti-aliased frosted glass card (white-tinted for hardware RGB color modulation)."""
+    S = size * 4
+    R = radius * 4
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    # Soft vertical gradient fill (brighter top edge -> slightly deeper bottom)
+    mask = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mask)
+    md.rounded_rectangle([4, 4, S - 5, S - 5], radius=R, fill=255)
+
+    grad = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    gp = grad.load()
+    for y in range(S):
+        t = y / (S - 1)
+        # Subtle sheen: 255 at top -> 212 at bottom
+        v = int(255 - 43 * t)
+        # Extra delicate top-edge glass rim reflection (first 8% only, never a harsh 1/3 bar!)
+        if t < 0.08:
+            v = min(255, int(v + (1.0 - t / 0.08) * 18))
+        for x in range(S):
+            gp[x, y] = (v, v, v, 255)
+
+    im.paste(grad, (0, 0), mask)
+    return to_png_bytes(im.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def make_9slice_border(size: int = 64, radius: int = 14, width_px: int = 2) -> bytes:
+    """4x supersampled anti-aliased rounded border ring (white for hardware color modulation)."""
+    S = size * 4
+    R = radius * 4
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([4, 4, S - 5, S - 5], radius=R, outline=(255, 255, 255, 255), width=width_px * 4)
+    return to_png_bytes(im.resize((size, size), Image.Resampling.LANCZOS))
+
+
+def make_beam_texture(size: int = 32) -> bytes:
+    """Anti-aliased soft-edged beam texture for razor-smooth hardware-rotated SDL_RenderGeometry walls & trails."""
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    px = im.load()
+    mid = (size - 1) * 0.5
+    for y in range(size):
+        # Smooth anti-aliased profile across thickness (Y axis)
+        dy = abs(y - mid) / mid  # 0 at center, 1 at outer edge
+        # Crisp flat solid core (0..0.72), silky smooth AA ramp (0.72..1.0)
+        if dy <= 0.72:
+            a = 255
+        else:
+            t = max(0.0, min(1.0, (1.0 - dy) / 0.28))
+            a = int((t * t * (3.0 - 2.0 * t)) * 255)
+        # Subtle specular highlight down the middle of the beam!
+        bright = int(255 - 24 * dy * dy)
+        for x in range(size):
+            px[x, y] = (bright, bright, bright, a)
+    return to_png_bytes(im)
+
+
+def make_glow_texture(size: int = 64) -> bytes:
+    """Smooth Gaussian radial glow sprite for SDL_BLENDMODE_ADD hardware bloom."""
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    px = im.load()
+    mid = (size - 1) * 0.5
+    for y in range(size):
+        for x in range(size):
+            r = math.hypot(x - mid, y - mid) / mid
+            if r >= 1.0:
+                px[x, y] = (255, 255, 255, 0)
+            else:
+                g = math.exp(-3.4 * r * r) * (1.0 - r * r)
+                px[x, y] = (255, 255, 255, max(0, min(255, int(g * 255))))
+    return to_png_bytes(im)
+
+
+def make_ps_button(kind: str, size: int = 48) -> bytes:
+    """Authentic glossy PlayStation PSP button icons (4x supersampled, DBZ-grade contrast)."""
+    S = size * 4
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    if kind in ("L", "R"):
+        # High-contrast dark metallic PSP shoulder trigger pill
+        d.rounded_rectangle([S*0.04, S*0.16, S*0.96, S*0.84], radius=S//3,
+                            fill=(18, 24, 34, 252), outline=(228, 238, 252, 255), width=S//16)
+        d.rounded_rectangle([S*0.10, S*0.22, S*0.90, S*0.46], radius=S//5, fill=(255, 255, 255, 58))
+        w = max(5, S // 10)
+        col = (248, 252, 255, 255)
+        if kind == "L":
+            d.line([(S*0.37, S*0.31), (S*0.37, S*0.69), (S*0.67, S*0.69)], fill=col, width=w, joint="curve")
+        else:
+            d.line([(S*0.34, S*0.69), (S*0.34, S*0.31), (S*0.58, S*0.31)], fill=col, width=w)
+            d.arc([S*0.44, S*0.31, S*0.68, S*0.53], -90, 90, fill=col, width=w)
+            d.line([(S*0.34, S*0.52), (S*0.58, S*0.52)], fill=col, width=w)
+            d.line([(S*0.50, S*0.52), (S*0.67, S*0.69)], fill=col, width=w)
+    else:
+        # Glossy jet-black PlayStation face button sphere with crisp silver rim & bold glowing symbol
+        d.ellipse([S*0.04, S*0.04, S*0.96, S*0.96], fill=(16, 20, 28, 255),
+                  outline=(215, 226, 242, 250), width=S//16)
+        d.ellipse([S*0.16, S*0.10, S*0.84, S*0.46], fill=(255, 255, 255, 52))
+        w = max(6, S // 9)
+        if kind == "cross":
+            c = (126, 192, 255, 255)  # PlayStation Blue Cross
+            d.line([(S*0.30, S*0.30), (S*0.70, S*0.70)], fill=c, width=w)
+            d.line([(S*0.70, S*0.30), (S*0.30, S*0.70)], fill=c, width=w)
+        elif kind == "circle":
+            c = (255, 114, 126, 255)  # PlayStation Red Circle
+            d.ellipse([S*0.27, S*0.27, S*0.73, S*0.73], outline=c, width=w)
+        elif kind == "triangle":
+            c = (78, 240, 174, 255)   # PlayStation Green Triangle
+            pts = [(S*0.50, S*0.22), (S*0.76, S*0.70), (S*0.24, S*0.70)]
+            d.polygon(pts, outline=c, width=w)
+        elif kind == "square":
+            c = (250, 140, 224, 255)  # PlayStation Pink Square
+            d.rectangle([S*0.29, S*0.29, S*0.71, S*0.71], outline=c, width=w)
+    return to_png_bytes(im.resize((size, size), Image.Resampling.LANCZOS))
 
 
 def make_mouse_sprite(size: int = 48) -> bytes:
@@ -395,16 +512,19 @@ def make_medal_sprite(size: int = 48) -> bytes:
     return to_png_bytes(im.resize((size, size), Image.Resampling.LANCZOS))
 
 
-def pick_font_bytes() -> bytes:
+def pick_font_bytes(regular: bool = False) -> bytes:
     candidates = [
-        Path(r"C:\Windows\Fonts\trebucbd.ttf"),
-        Path(r"C:\Windows\Fonts\Candarab.ttf"),
-        Path(r"C:\Windows\Fonts\verdanab.ttf"),
+        Path(r"C:\Windows\Fonts\segoeui.ttf"),
+        Path(r"C:\Windows\Fonts\arial.ttf"),
+        Path(r"C:\Windows\Fonts\calibri.ttf"),
+    ] if regular else [
         Path(r"C:\Windows\Fonts\segoeuib.ttf"),
+        Path(r"C:\Windows\Fonts\arialbd.ttf"),
+        Path(r"C:\Windows\Fonts\calibrib.ttf"),
     ]
     for p in candidates:
         if p.exists():
-            print(f"Using TTF font: {p} ({p.stat().st_size:,} bytes)")
+            print(f"Using {'Regular' if regular else 'Bold'} TTF font: {p} ({p.stat().st_size:,} bytes)")
             return p.read_bytes()
     raise RuntimeError("No TrueType font found in C:\\Windows\\Fonts!")
 
@@ -419,9 +539,26 @@ def format_c_array(name: str, data: bytes) -> str:
     return "\n".join(lines)
 
 
+def make_world_thumb_atlas() -> bytes:
+    """Packs all 21 Worlds into one 384x144 (6x4 grid, 64x36 each) atlas so StoryMap scrolls at locked 60 FPS!"""
+    TW, TH, COLS, ROWS = 64, 36, 6, 4
+    atlas = Image.new("RGB", (TW * COLS, TH * ROWS), (14, 24, 36))
+    for w in range(1, 22):
+        idx = w - 1
+        col, row = idx % COLS, idx // COLS
+        src = WORLDS_DIR / f"w{w}.jpg"
+        if src.exists():
+            im = Image.open(src).convert("RGB")
+            im = ImageOps.fit(im, (TW, TH), method=Image.Resampling.LANCZOS)
+            atlas.paste(im, (col * TW, row * TH))
+    return to_jpg_bytes(atlas, quality=88)
+
+
 def main():
     assets = {
-        "ASSET_FONT_TTF":     pick_font_bytes(),
+        "ASSET_FONT_TTF":       pick_font_bytes(regular=False),
+        "ASSET_FONT_REG_TTF":   pick_font_bytes(regular=True),
+        "ASSET_WORLD_THUMBS":   make_world_thumb_atlas(),
         "ASSET_BG_SPACE":     make_backdrop(WORLDS_DIR / "w20.jpg", (10, 20, 34, 155), (14, 28, 44, 195), 0.72),
         "ASSET_BG_MAGIC":     make_backdrop(WORLDS_DIR / "w7.jpg",  (248, 178, 224, 155), (168, 186, 245, 175), 0.92),
         "ASSET_BG_FOREST":    make_backdrop(WORLDS_DIR / "w1.jpg",  (14, 42, 30, 125), (10, 26, 22, 185), 0.78),
@@ -440,9 +577,19 @@ def main():
         "ASSET_ICON_MOUSE":     make_mouse_sprite(48),
         "ASSET_ICON_SNAKE":     make_snake_sprite(48),
         "ASSET_ICON_MEDAL":     make_medal_sprite(48),
+        "ASSET_UI_CARD":        make_9slice_card(64, 14),
+        "ASSET_UI_BORDER":      make_9slice_border(64, 14, 2),
+        "ASSET_BEAM":           make_beam_texture(32),
+        "ASSET_GLOW":           make_glow_texture(64),
+        "ASSET_BTN_CROSS":      make_ps_button("cross", 48),
+        "ASSET_BTN_CIRCLE":     make_ps_button("circle", 48),
+        "ASSET_BTN_TRIANGLE":   make_ps_button("triangle", 48),
+        "ASSET_BTN_SQUARE":     make_ps_button("square", 48),
+        "ASSET_BTN_L":          make_ps_button("L", 48),
+        "ASSET_BTN_R":          make_ps_button("R", 48),
     }
     for w in range(1, 22):
-        assets[f"ASSET_WORLD_{w}"] = make_world_thumb(WORLDS_DIR / f"w{w}.jpg")
+        assets[f"ASSET_WORLD_{w}"] = make_world_backdrop(WORLDS_DIR / f"w{w}.jpg")
 
     total_bytes = sum(len(v) for v in assets.values())
     print(f"Total embedded HD asset pack: {total_bytes:,} bytes ({total_bytes/1024:.1f} KB)")

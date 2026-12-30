@@ -190,8 +190,8 @@ int getRequiredStarsForWorld(int worldId) {
     return (cumLevels * 3) / 2;
 }
 
-bool isWorldUnlocked(const PlayerProfile& p, int worldId) {
-    if (worldId <= 1) return true;
+bool isWorldUnlocked(const PlayerProfile& p, int worldId, bool devMode) {
+    if (devMode || worldId <= 1) return true;
     int req = getRequiredStarsForWorld(worldId);
     if (p.totalStoryStars() < req) return false;
     // World 21 unlocks right alongside World 16 (Act IV)!
@@ -723,14 +723,14 @@ std::vector<std::string> getLevelBadges(const MazeConfig& cfg) {
 }
 
 // --- Real Progression Unlocks (NO dev mode!) ---
-ProfileUnlocks computeUnlocks(const PlayerProfile& p) {
+ProfileUnlocks computeUnlocks(const PlayerProfile& p, bool devMode) {
     ProfileUnlocks u;
     for (int w = 1; w <= STORY_MAX_WORLDS; ++w) {
-        if (p.getLevelStars(w, getWorldLevelCount(w)) > 0) {
+        if (devMode || p.getLevelStars(w, getWorldLevelCount(w)) > 0) {
             u.worldsMastered.insert(w);
         }
     }
-    auto mastered = [&](int w) { return u.worldsMastered.count(w) > 0; };
+    auto mastered = [&](int w) { return devMode || u.worldsMastered.count(w) > 0; };
 
     u.shapes[static_cast<int>(MazeShape::Square)]    = true;
     u.shapes[static_cast<int>(MazeShape::Rectangle)] = mastered(1);

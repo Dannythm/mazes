@@ -1,5 +1,4 @@
 #include "renderer.hpp"
-#include <SDL2_gfxPrimitives.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -48,53 +47,68 @@ void MazeRenderer::buildFogTexture() {
     }
 }
 
-void MazeRenderer::drawStyledWall(float x1, float y1, float x2, float y2, int thick,
-                                  SDL_Color col, WallStyle style, bool isOuter,
-                                  const ThemePalette& pal) {
+void MazeRenderer::drawStyledPolyline(const std::vector<Vec2>& pts, float thick,
+                                      SDL_Color col, WallStyle style, bool isOuter,
+                                      const ThemePalette& pal) {
+    if (pts.size() < 2) return;
+
+    // 1. Optional additive neon bloom OR subtle 3D drop shadow underneath walls!
     if (style == WallStyle::Neon) {
-        SDL_Color glow = col;
-        glow.a = static_cast<uint8_t>(col.a / 4);
-        gfx_->drawRoundedSegment(x1, y1, x2, y2, thick + 4, glow);
-        gfx_->drawRoundedSegment(x1, y1, x2, y2, thick, col);
-        SDL_Color core{255, 255, 255, static_cast<uint8_t>(col.a * 3 / 4)};
-        gfx_->drawRoundedSegment(x1, y1, x2, y2, std::max(1, thick - 2), core);
+        SDL_Color bloom = col;
+        bloom.a = static_cast<uint8_t>(col.a / 3);
+        for (size_t i = 1; i < pts.size(); ++i) {
+            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick + 5.5f, bloom, true);
+        }
+    } else if (!pal.isLight && isOuter) {
+        SDL_Color bloom = col;
+        bloom.a = static_cast<uint8_t>(col.a / 4);
+        for (size_t i = 1; i < pts.size(); ++i) {
+            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick + 4.0f, bloom, true);
+        }
+    } else {
+        // Subtle 2.5D depth shadow offset (+1, +1.5)
+        SDL_Color sh{0, 0, 0, static_cast<uint8_t>(col.a / 4)};
+        for (size_t i = 1; i < pts.size(); ++i) {
+            gfx_->drawBeam(pts[i - 1].x + 1.0f, pts[i - 1].y + 1.5f,
+                           pts[i].x + 1.0f, pts[i].y + 1.5f, thick, sh, false);
+        }
+    }
+
+    // 2. Main silky anti-aliased hardware beam
+    float mainThick = (style == WallStyle::Double) ? (thick + 2.2f) : thick;
+    for (size_t i = 1; i < pts.size(); ++i) {
+        gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, mainThick, col, false);
+    }
+
+    // 3. Inner highlight core (Neon white laser core OR Double architectural carved channel)
+    if (style == WallStyle::Neon) {
+        SDL_Color core{255, 255, 255, static_cast<uint8_t>(col.a * 4 / 5)};
+        for (size_t i = 1; i < pts.size(); ++i) {
+            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, std::max(1.2f, thick * 0.42f), core, true);
+        }
     } else if (style == WallStyle::Double) {
-        gfx_->drawRoundedSegment(x1, y1, x2, y2, thick + 2, col);
         SDL_Color inner = pal.mazeFloor;
         inner.a = col.a;
-        gfx_->drawRoundedSegment(x1, y1, x2, y2, std::max(1, thick - 1), inner);
-    } else if (style == WallStyle::Crisp) {
-        thickLineRGBA(r_, static_cast<Sint16>(std::round(x1)), static_cast<Sint16>(std::round(y1)),
-                      static_cast<Sint16>(std::round(x2)), static_cast<Sint16>(std::round(y2)),
-                      static_cast<Uint8>(thick), col.r, col.g, col.b, col.a);
-    } else {
-        if (isOuter) {
-            SDL_Color glow = col;
-            glow.a = static_cast<uint8_t>(col.a / 5);
-            gfx_->drawRoundedSegment(x1, y1, x2, y2, thick + 3, glow);
+        for (size_t i = 1; i < pts.size(); ++i) {
+            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, std::max(1.2f, thick * 0.55f), inner, false);
         }
-        gfx_->drawRoundedSegment(x1, y1, x2, y2, thick, col);
     }
 }
 
-void MazeRenderer::drawPaintSwirl(int bx, int by, int bw, int bh, float phase, const ThemePalette& pal) {
-    // Lush animated mixing liquid paint ribbons inside the maze frame!
+void MazeRenderer::drawPaintSwirl(int bx, int by, int bw, int bh, float phase) {
     static constexpr SDL_Color SWIRL_COLS[4] = {
-        {253, 121, 168, 42}, {0, 206, 201, 42}, {162, 155, 254, 42}, {253, 203, 110, 38}
+        {253, 121, 168, 72}, {0, 206, 201, 72}, {162, 155, 254, 72}, {253, 203, 110, 62}
     };
     float cx = bx + bw * 0.5f;
     float cy = by + bh * 0.5f;
-    float maxR = std::min(bw, bh) * 0.46f;
+    float maxR = std::min(bw, bh) * 0.52f;
     for (int k = 0; k < 4; ++k) {
         float ang = phase * (0.65f + k * 0.22f) + k * 1.57f;
-        float ox = cx + std::cos(ang) * maxR * 0.42f;
-        float oy = cy + std::sin(ang * 1.3f) * maxR * 0.36f;
-        int rad = static_cast<int>(maxR * (0.42f + 0.12f * std::sin(phase + k)));
-        filledCircleRGBA(r_, static_cast<Sint16>(ox), static_cast<Sint16>(oy),
-                         static_cast<Sint16>(rad),
-                         SWIRL_COLS[k].r, SWIRL_COLS[k].g, SWIRL_COLS[k].b, SWIRL_COLS[k].a);
+        float ox = cx + std::cos(ang) * maxR * 0.36f;
+        float oy = cy + std::sin(ang * 1.3f) * maxR * 0.30f;
+        float rad = maxR * (0.58f + 0.14f * std::sin(phase + k));
+        gfx_->drawGlow(ox, oy, rad, SWIRL_COLS[k], true);
     }
-    (void)pal;
 }
 
 void MazeRenderer::renderFogMask(int px, int py, int radiusPx) {
@@ -138,8 +152,8 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     int worldId = cfg.isStory ? cfg.storyWorld : 0;
     ThemePalette pal = UiGfx::paletteFor(st.profile->theme, worldId);
 
-    // 1. Illustrated PSP backdrop
-    gfx_->drawBackdrop(st.profile->theme, worldId, st.nowMs);
+    // 1. Crisp native 480x272 illustrated PSP backdrop (waves subtle during gameplay)
+    gfx_->drawBackdrop(st.profile->theme, worldId, st.nowMs, false);
 
     const int playTop = HUD_H + 8;
     const int playH = SCREEN_H - playTop - 8;
@@ -150,8 +164,7 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     float midX = 0.5f * (g.minX + g.maxX);
     float midY = 0.5f * (g.minY + g.maxY);
 
-    // Leave tiny margin when rotating so corners stay visible
-    float rotMargin = cfg.rotating ? 0.84f : 1.0f;
+    float rotMargin = cfg.rotating ? 0.84f : 0.96f;
     float fitScale = std::min(playW / worldW, playH / worldH) * rotMargin;
     float scale = st.followZoom ? std::max(fitScale, 25.0f / std::max(0.1f, g.avgCellSpan)) : fitScale;
     float cellPx = g.avgCellSpan * scale;
@@ -160,10 +173,16 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     float cosA = std::cos(angle);
     float sinA = std::sin(angle);
 
-    float screenCx = SCREEN_W * 0.5f;
-    float screenCy = playTop + playH * 0.5f;
+    // Micro camera shake on bump/hit for tactile PSP feedback!
+    float shakeX = 0.0f, shakeY = 0.0f;
+    if (st.shakeAmt > 0.05f) {
+        shakeX = std::sin(st.nowMs * 0.09f) * st.shakeAmt * 3.5f;
+        shakeY = std::cos(st.nowMs * 0.11f) * st.shakeAmt * 2.5f;
+    }
 
-    // Smooth camera offset when followZoom is enabled
+    float screenCx = SCREEN_W * 0.5f + shakeX;
+    float screenCy = playTop + playH * 0.5f + shakeY;
+
     auto rotateLocal = [&](float wx, float wy) -> Vec2 {
         float lx = (wx - midX) * scale;
         float ly = (wy - midY) * scale;
@@ -172,18 +191,11 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
 
     if (st.followZoom) {
         Vec2 pRot = rotateLocal(st.visualX, st.visualY);
-        float wantX = -pRot.x;
-        float wantY = -pRot.y;
-        if (!camInitialized_) {
-            camOffX_ = wantX; camOffY_ = wantY; camInitialized_ = true;
-        } else {
-            camOffX_ += (wantX - camOffX_) * 0.22f;
-            camOffY_ += (wantY - camOffY_) * 0.22f;
-        }
+        float wantX = -pRot.x, wantY = -pRot.y;
+        if (!camInitialized_) { camOffX_ = wantX; camOffY_ = wantY; camInitialized_ = true; }
+        else { camOffX_ += (wantX - camOffX_) * 0.22f; camOffY_ += (wantY - camOffY_) * 0.22f; }
     } else {
-        camOffX_ = 0.0f;
-        camOffY_ = 0.0f;
-        camInitialized_ = false;
+        camOffX_ = 0.0f; camOffY_ = 0.0f; camInitialized_ = false;
     }
 
     auto toScreen = [&](float wx, float wy) -> Vec2 {
@@ -194,36 +206,36 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     SDL_Rect playClip{0, HUD_H, SCREEN_W, SCREEN_H - HUD_H};
     SDL_RenderSetClipRect(r_, &playClip);
 
-    // 2. Frosted-glass Maze Board Frame
-    int boardW = std::min(SCREEN_W - 12, static_cast<int>(worldW * scale) + 18);
-    int boardH = std::min(SCREEN_H - HUD_H - 8, static_cast<int>(worldH * scale) + 16);
+    // 2. Clean 9-slice frosted-glass Maze Mat (silky smooth corners, NO ugly top-third box bar!)
+    int boardW = std::min(SCREEN_W - 12, static_cast<int>(worldW * scale) + 22);
+    int boardH = std::min(SCREEN_H - HUD_H - 8, static_cast<int>(worldH * scale) + 18);
     if (cfg.rotating) {
-        int diag = static_cast<int>(std::hypot(worldW, worldH) * scale) + 12;
+        int diag = static_cast<int>(std::hypot(worldW, worldH) * scale) + 14;
         boardW = std::min(SCREEN_W - 12, diag);
         boardH = std::min(SCREEN_H - HUD_H - 8, diag);
     }
     int bx = static_cast<int>(screenCx - boardW * 0.5f);
     int by = static_cast<int>(screenCy - boardH * 0.5f);
-    gfx_->drawGlassCard(bx, by, boardW, boardH, 10, pal.mazeFloor, pal.cardBorder, false);
+    gfx_->drawGlassCard(bx, by, boardW, boardH, 12, pal.mazeFloor, pal.cardBorder, false);
 
-    // Optional Paint Swirl liquid effect behind maze corridors!
+    // Paint Swirl liquid bloom waves
     if (cfg.paintSwirl && st.live) {
-        SDL_Rect swirlClip{bx + 2, by + 2, boardW - 4, boardH - 4};
+        SDL_Rect swirlClip{bx + 3, by + 3, boardW - 6, boardH - 6};
         SDL_RenderSetClipRect(r_, &swirlClip);
-        drawPaintSwirl(bx, by, boardW, boardH, st.live->swirlPhase, pal);
+        drawPaintSwirl(bx, by, boardW, boardH, st.live->swirlPhase);
         SDL_RenderSetClipRect(r_, &playClip);
     }
 
-    // Subtle spatial center dots in Invisible Mode so player feels the grid spacing
+    // Subtle spatial center dots in Invisible Mode
     if (cfg.invisible && cellPx >= 10.0f) {
+        SDL_Color dotCol = pal.wall; dotCol.a = 65;
         for (int i = 0; i < g.count(); ++i) {
             Vec2 sp = toScreen(g.at(i).cx, g.at(i).cy);
-            filledCircleRGBA(r_, static_cast<Sint16>(sp.x), static_cast<Sint16>(sp.y),
-                             1, pal.wall.r, pal.wall.g, pal.wall.b, 48);
+            gfx_->drawGlow(sp.x, sp.y, 2.2f, dotCol, false);
         }
     }
 
-    // 3. Glowing Felt-Tip Player Trail
+    // 3. Silky Low-Pass Filtered + Quadratic Bezier Spline Trail (1:1 port of web drawTriangleBrushTrail!)
     if (st.trail && st.trail->size() >= 2) {
         TraceMode activeTrace = TraceMode::Full;
         if (cfg.invisible) activeTrace = cfg.invisibleTrace;
@@ -233,27 +245,81 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
         if (activeTrace != TraceMode::Off) {
             size_t total = st.trail->size();
             size_t startIdx = (activeTrace == TraceMode::Last15 && total > 16) ? (total - 16) : 0;
-            int trailThick = std::clamp(static_cast<int>(cellPx * 0.24f), 2, 7);
-            for (size_t i = startIdx + 1; i < total; ++i) {
-                const Cell& a = g.at((*st.trail)[i - 1]);
-                const Cell& b = g.at((*st.trail)[i]);
-                Vec2 sa = toScreen(a.cx, a.cy);
-                Vec2 sb = toScreen(b.cx, b.cy);
+
+            std::vector<Vec2> raw;
+            raw.reserve(total - startIdx);
+            for (size_t i = startIdx; i < total; ++i) {
+                raw.push_back(toScreen(g.at((*st.trail)[i]).cx, g.at((*st.trail)[i]).cy));
+            }
+
+            // Apply exact 1-2-1 binomial low-pass filter on Triangle meshes (Nyquist zero cancels alternating centroid zigzag!)
+            bool isTriMesh = (cfg.mesh == MazeMesh::Triangle) ||
+                             (cfg.mesh == MazeMesh::Auto && cfg.shape == MazeShape::Triangle);
+            std::vector<Vec2> ctrl = raw;
+            if (isTriMesh && raw.size() >= 3) {
+                std::vector<Vec2> next = ctrl;
+                for (size_t i = 1; i + 1 < ctrl.size(); ++i) {
+                    next[i].x = 0.25f * ctrl[i - 1].x + 0.50f * ctrl[i].x + 0.25f * ctrl[i + 1].x;
+                    next[i].y = 0.25f * ctrl[i - 1].y + 0.50f * ctrl[i].y + 0.25f * ctrl[i + 1].y;
+                }
+                ctrl = std::move(next);
+            }
+
+            // Subdivide via quadratic Bezier midpoint spline (silky smooth corridors on ALL 6 shapes!)
+            std::vector<Vec2> spline;
+            if (ctrl.size() == 2) {
+                spline = ctrl;
+            } else {
+                spline.reserve(ctrl.size() * 4);
+                spline.push_back(ctrl[0]);
+                Vec2 prev{(ctrl[0].x + ctrl[1].x) * 0.5f, (ctrl[0].y + ctrl[1].y) * 0.5f};
+                spline.push_back(prev);
+                for (size_t i = 1; i + 1 < ctrl.size(); ++i) {
+                    Vec2 cp = ctrl[i];
+                    Vec2 nxt{(ctrl[i].x + ctrl[i + 1].x) * 0.5f, (ctrl[i].y + ctrl[i + 1].y) * 0.5f};
+                    constexpr int STEPS = 4;
+                    for (int s = 1; s <= STEPS; ++s) {
+                        float t = static_cast<float>(s) / static_cast<float>(STEPS);
+                        float u = 1.0f - t;
+                        spline.push_back({
+                            u * u * prev.x + 2.0f * u * t * cp.x + t * t * nxt.x,
+                            u * u * prev.y + 2.0f * u * t * cp.y + t * t * nxt.y
+                        });
+                    }
+                    prev = nxt;
+                }
+                spline.push_back(ctrl.back());
+            }
+
+            float trailThick = std::clamp(cellPx * 0.25f, 2.4f, 6.2f);
+            // Pass 1: Soft outer trail glow (drawn entirely beneath the solid core)
+            for (size_t i = 1; i < spline.size(); ++i) {
                 float fade = 1.0f;
                 if (activeTrace == TraceMode::Last15) {
-                    fade = 0.22f + 0.78f * static_cast<float>(i - startIdx) / static_cast<float>(total - startIdx);
+                    fade = 0.22f + 0.78f * static_cast<float>(i) / static_cast<float>(spline.size());
                 }
                 SDL_Color glow = pal.trailGlow;
-                glow.a = static_cast<uint8_t>(glow.a * fade);
-                gfx_->drawRoundedSegment(sa.x, sa.y, sb.x, sb.y, trailThick + 4, glow);
+                glow.a = static_cast<uint8_t>(glow.a * fade * 0.36f);
+                gfx_->drawBeam(spline[i - 1].x, spline[i - 1].y, spline[i].x, spline[i].y,
+                               trailThick + 3.6f, glow, false);
+            }
+            // Pass 2: Seamless solid felt-tip core (full alpha avoids segment overlap beads!)
+            for (size_t i = 1; i < spline.size(); ++i) {
+                float fade = 1.0f;
+                if (activeTrace == TraceMode::Last15) {
+                    fade = 0.22f + 0.78f * static_cast<float>(i) / static_cast<float>(spline.size());
+                }
                 SDL_Color core = pal.trail;
-                core.a = static_cast<uint8_t>(std::clamp(fade * 225.0f, 35.0f, 235.0f));
-                gfx_->drawRoundedSegment(sa.x, sa.y, sb.x, sb.y, trailThick, core);
+                core.a = (activeTrace == TraceMode::Last15)
+                    ? static_cast<uint8_t>(std::clamp(fade * 255.0f, 44.0f, 255.0f))
+                    : 255;
+                gfx_->drawBeam(spline[i - 1].x, spline[i - 1].y, spline[i].x, spline[i].y,
+                               trailThick, core, false);
             }
         }
     }
 
-    // 4. 3D Weave Bridge Decks (dark tunnel shadow + raised overpass rails!)
+    // 4. 3D Weave Over/Under Bridge Decks
     for (int i = 0; i < g.count(); ++i) {
         const Cell& c = g.at(i);
         if (!c.isBridge || c.overA < 0 || c.overB < 0) continue;
@@ -262,20 +328,17 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
         Vec2 sB = toScreen(g.at(c.overB).cx, g.at(c.overB).cy);
         Vec2 p1{(sc.x + sA.x) * 0.5f, (sc.y + sA.y) * 0.5f};
         Vec2 p2{(sc.x + sB.x) * 0.5f, (sc.y + sB.y) * 0.5f};
-        int deckW = std::clamp(static_cast<int>(cellPx * 0.62f), 5, 16);
-        // Dark tunnel shadow underneath
-        gfx_->drawSoftCircle(static_cast<int>(sc.x), static_cast<int>(sc.y), deckW / 2 + 2, {6, 10, 18, 175});
-        // Elevated bridge deck
-        SDL_Color deckCol = pal.isLight ? SDL_Color{226, 238, 248, 235} : SDL_Color{32, 62, 78, 240};
-        gfx_->drawRoundedSegment(p1.x, p1.y, p2.x, p2.y, deckW, deckCol);
-        // Bright bridge rails on sides
+        float deckW = std::clamp(cellPx * 0.62f, 5.0f, 15.0f);
+        gfx_->drawGlow(sc.x, sc.y, deckW * 0.85f, {4, 8, 16, 185}, false);
+        SDL_Color deckCol = pal.isLight ? SDL_Color{226, 238, 248, 238} : SDL_Color{34, 66, 84, 242};
+        gfx_->drawBeam(p1.x, p1.y, p2.x, p2.y, deckW, deckCol, false);
         float dx = p2.x - p1.x, dy = p2.y - p1.y;
         float len = std::hypot(dx, dy);
         if (len > 1.0f) {
-            float nx = -dy / len * (deckW * 0.45f);
-            float ny =  dx / len * (deckW * 0.45f);
-            gfx_->drawRoundedSegment(p1.x + nx, p1.y + ny, p2.x + nx, p2.y + ny, 2, pal.accent);
-            gfx_->drawRoundedSegment(p1.x - nx, p1.y - ny, p2.x - nx, p2.y - ny, 2, pal.accent);
+            float nx = -dy / len * (deckW * 0.44f);
+            float ny =  dx / len * (deckW * 0.44f);
+            gfx_->drawBeam(p1.x + nx, p1.y + ny, p2.x + nx, p2.y + ny, 2.0f, pal.accent, false);
+            gfx_->drawBeam(p1.x - nx, p1.y - ny, p2.x - nx, p2.y - ny, 2.0f, pal.accent, false);
         }
     }
 
@@ -283,51 +346,50 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     if (st.live && cfg.turnstiles) {
         for (int tid : st.live->turnstileCells) {
             Vec2 sp = toScreen(g.at(tid).cx, g.at(tid).cy);
-            int rad = std::clamp(static_cast<int>(cellPx * 0.28f), 3, 8);
-            gfx_->drawSoftCircle(static_cast<int>(sp.x), static_cast<int>(sp.y), rad + 2, {255, 200, 72, 95});
-            gfx_->drawSoftCircle(static_cast<int>(sp.x), static_cast<int>(sp.y), rad, {245, 182, 42, 235});
+            float rad = std::clamp(cellPx * 0.34f, 4.0f, 10.0f);
+            gfx_->drawGlow(sp.x, sp.y, rad * 1.4f, {255, 198, 64, 150}, true);
+            gfx_->drawGlow(sp.x, sp.y, rad * 0.7f, {255, 226, 128, 240}, false);
         }
     }
 
     // 6. Start Flag Sprite
     {
-        const Cell& sc = g.at(g.startId);
-        Vec2 sp = toScreen(sc.cx, sc.cy);
+        Vec2 sp = toScreen(g.at(g.startId).cx, g.at(g.startId).cy);
         int sz = std::clamp(static_cast<int>(cellPx * 0.72f), 9, 26);
-        gfx_->drawSprite(gfx_->flagTex(), static_cast<int>(sp.x), static_cast<int>(sp.y), sz, 210);
+        gfx_->drawSprite(gfx_->flagTex(), static_cast<int>(sp.x), static_cast<int>(sp.y), sz, 215);
     }
 
-    // 7. Star Hunt Collectibles
+    // 7. Star Hunt Collectibles + additive golden aura
     float bob = std::sin(st.nowMs * 0.0055f) * 1.3f;
     for (int i = 0; i < g.count(); ++i) {
         const Cell& c = g.at(i);
         if (!c.hasItem) continue;
         Vec2 sp = toScreen(c.cx, c.cy);
         bool isNext = (cfg.collectibleOrder == CollectibleOrder::AnyOrder) || (c.itemOrder == st.nextOrderItem);
-        int sz = std::clamp(static_cast<int>(cellPx * 0.78f), 10, 26);
+        int sz = std::clamp(static_cast<int>(cellPx * 0.80f), 10, 26);
+        if (isNext) {
+            gfx_->drawGlow(sp.x, sp.y + bob, sz * 0.75f, {255, 206, 52, 110}, true);
+        }
         gfx_->drawSprite(isNext ? gfx_->starOnTex() : gfx_->starOffTex(),
                          static_cast<int>(sp.x), static_cast<int>(sp.y + bob), sz, isNext ? 255 : 205);
         if (cfg.collectibleOrder == CollectibleOrder::Ordered && cellPx >= 12.0f) {
             gfx_->drawTextCentered(static_cast<int>(sp.x), static_cast<int>(sp.y + bob) - 6,
                                    std::to_string(c.itemOrder), FontSize::Small,
-                                   isNext ? SDL_Color{30, 18, 8, 255} : SDL_Color{235, 242, 255, 255}, false);
+                                   isNext ? SDL_Color{255, 255, 240, 255} : SDL_Color{210, 224, 242, 255}, true);
         }
     }
 
-    // 8. Goal Trophy OR Runaway Mouse Sprite!
+    // 8. Goal Trophy OR Runaway Mouse + radiant pulsing bloom!
     {
-        Vec2 gp;
-        if (st.live && st.live->mouseActive) {
-            gp = toScreen(st.live->mouseVisX, st.live->mouseVisY);
-        } else {
-            gp = toScreen(g.at(g.goalId).cx, g.at(g.goalId).cy);
-        }
+        Vec2 gp = (st.live && st.live->mouseActive)
+            ? toScreen(st.live->mouseVisX, st.live->mouseVisY)
+            : toScreen(g.at(g.goalId).cx, g.at(g.goalId).cy);
         int sz = std::clamp(static_cast<int>(cellPx * 0.86f), 11, 30);
         if (st.goalUnlocked) {
             float pulse = 0.85f + 0.15f * std::sin(st.nowMs * 0.007f);
-            SDL_Color aura = (st.live && st.live->mouseActive) ? SDL_Color{255, 132, 168, 85} : pal.starGold;
-            aura.a = static_cast<uint8_t>(75 * pulse);
-            gfx_->drawSoftCircle(static_cast<int>(gp.x), static_cast<int>(gp.y), sz / 2 + 2, aura);
+            SDL_Color aura = (st.live && st.live->mouseActive) ? SDL_Color{255, 132, 168, 125} : SDL_Color{255, 214, 68, 130};
+            aura.a = static_cast<uint8_t>(aura.a * pulse);
+            gfx_->drawGlow(gp.x, gp.y, sz * 0.90f, aura, true);
             SDL_Texture* gTex = (st.live && st.live->mouseActive) ? gfx_->mouseTex() : gfx_->trophyTex();
             gfx_->drawSprite(gTex, static_cast<int>(gp.x), static_cast<int>(gp.y - bob * 0.5f), sz);
         } else {
@@ -335,29 +397,30 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
         }
     }
 
-    // 9. Maze Walls (all 6 shapes + 4 wall styles + Invisible Walls!)
-    int wallThick = (cellPx >= 19.0f) ? 3 : 2;
+    // 9. Hardware Anti-Aliased Maze Walls (supporting smooth Circle arcs & Star contours!)
+    float wallThick = (cellPx >= 19.0f) ? 3.2f : 2.3f;
     float pulseAlpha = 0.0f;
     if (cfg.invisible && cfg.invisibleMode == InvisibleMode::Pulse && !st.won) {
         float phase = std::fmod(st.nowMs * 0.001f, 3.5f);
         if (phase < 0.95f) pulseAlpha = std::sin((phase / 0.95f) * 3.1415926f);
     }
 
+    std::vector<Vec2> sPts;
+    sPts.reserve(8);
     for (int i = 0; i < g.count(); ++i) {
         const Cell& c = g.at(i);
         for (int eIdx = 0; eIdx < static_cast<int>(c.edges.size()); ++eIdx) {
             const CellEdge& e = c.edges[eIdx];
-            if (!e.wall) continue;
-            // Draw each shared interior wall exactly once (where cell id < neighbor id)
+            if (!e.wall || e.pts.size() < 2) continue;
             if (!e.isOuter && e.neighbor >= 0 && i > e.neighbor) continue;
 
-            Vec2 s1 = toScreen(e.p1.x, e.p1.y);
-            Vec2 s2 = toScreen(e.p2.x, e.p2.y);
+            sPts.clear();
+            for (const auto& pt : e.pts) sPts.push_back(toScreen(pt.x, pt.y));
 
             if (!cfg.invisible || st.won || e.isOuter) {
-                SDL_Color wc = e.isOuter ? pal.outerWall : (e.isTurnstile ? SDL_Color{255, 198, 72, 255} : pal.wall);
-                drawStyledWall(s1.x, s1.y, s2.x, s2.y, e.isOuter ? wallThick + 1 : wallThick,
-                               wc, cfg.wallStyle, e.isOuter, pal);
+                SDL_Color wc = e.isOuter ? pal.outerWall
+                             : (e.isTurnstile ? SDL_Color{255, 198, 72, 255} : pal.wall);
+                drawStyledPolyline(sPts, e.isOuter ? wallThick + 1.0f : wallThick, wc, cfg.wallStyle, e.isOuter, pal);
             } else {
                 bool rev = e.revealed;
                 if (!rev && e.neighbor >= 0) {
@@ -366,80 +429,92 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
                 }
                 if (cfg.invisibleMode == InvisibleMode::Reveal && rev) {
                     SDL_Color wc = pal.wall; wc.a = 215;
-                    drawStyledWall(s1.x, s1.y, s2.x, s2.y, wallThick, wc, cfg.wallStyle, false, pal);
+                    drawStyledPolyline(sPts, wallThick, wc, cfg.wallStyle, false, pal);
                 } else if (cfg.invisibleMode == InvisibleMode::Pulse && pulseAlpha > 0.04f) {
                     SDL_Color wc = pal.wall;
-                    wc.a = static_cast<uint8_t>(std::clamp(pulseAlpha * 190.0f, 0.0f, 220.0f));
-                    drawStyledWall(s1.x, s1.y, s2.x, s2.y, wallThick, wc, cfg.wallStyle, false, pal);
+                    wc.a = static_cast<uint8_t>(std::clamp(pulseAlpha * 195.0f, 0.0f, 225.0f));
+                    drawStyledPolyline(sPts, wallThick, wc, cfg.wallStyle, false, pal);
                 }
             }
         }
     }
 
-    // Active Invisible Wall Bump Shimmer (420ms red-amber glow)
+    // Active Invisible Wall Bump Shimmer (additive glowing red-amber beam!)
     if (cfg.invisible && !st.won && st.bumpFlash.cellId >= 0 && st.nowMs < st.bumpFlash.expireMs) {
         const Cell& bc = g.at(st.bumpFlash.cellId);
         if (st.bumpFlash.edgeIdx >= 0 && st.bumpFlash.edgeIdx < static_cast<int>(bc.edges.size())) {
             const CellEdge& be = bc.edges[st.bumpFlash.edgeIdx];
-            Vec2 s1 = toScreen(be.p1.x, be.p1.y);
-            Vec2 s2 = toScreen(be.p2.x, be.p2.y);
-            float rem = static_cast<float>(st.bumpFlash.expireMs - st.nowMs) / 420.0f;
-            SDL_Color flash{255, 112, 88, static_cast<uint8_t>(std::clamp(rem * 255.0f, 0.0f, 255.0f))};
-            gfx_->drawRoundedSegment(s1.x, s1.y, s2.x, s2.y, wallThick + 3, flash);
+            if (be.pts.size() >= 2) {
+                float rem = static_cast<float>(st.bumpFlash.expireMs - st.nowMs) / 420.0f;
+                SDL_Color flash{255, 118, 86, static_cast<uint8_t>(std::clamp(rem * 255.0f, 0.0f, 255.0f))};
+                sPts.clear();
+                for (const auto& pt : be.pts) sPts.push_back(toScreen(pt.x, pt.y));
+                for (size_t k = 1; k < sPts.size(); ++k) {
+                    gfx_->drawBeam(sPts[k - 1].x, sPts[k - 1].y, sPts[k].x, sPts[k].y, wallThick + 4.5f, flash, true);
+                }
+            }
         }
     }
 
-    // 10. Living Maze Snake (glowing multi-segment body + Viper Head sprite!)
+    // 10. Living Maze Snake
     if (st.live && st.live->snakeActive && !st.live->snakeBody.empty()) {
         bool nightmare = (cfg.challenge > 85);
-        SDL_Color bodyCol = nightmare ? SDL_Color{255, 76, 66, 235} : SDL_Color{46, 214, 112, 235};
-        int segThick = std::clamp(static_cast<int>(cellPx * 0.44f), 4, 12);
+        SDL_Color bodyCol = nightmare ? SDL_Color{255, 76, 66, 240} : SDL_Color{46, 214, 112, 240};
+        float segThick = std::clamp(cellPx * 0.44f, 4.0f, 11.5f);
         for (size_t i = 1; i < st.live->snakeBody.size(); ++i) {
             Vec2 sa = (i == 1) ? toScreen(st.live->snakeVisX, st.live->snakeVisY)
                                : toScreen(g.at(st.live->snakeBody[i - 1]).cx, g.at(st.live->snakeBody[i - 1]).cy);
             Vec2 sb = toScreen(g.at(st.live->snakeBody[i]).cx, g.at(st.live->snakeBody[i]).cy);
-            int w = std::max(2, segThick - static_cast<int>(i));
-            gfx_->drawRoundedSegment(sa.x, sa.y, sb.x, sb.y, w, bodyCol);
+            gfx_->drawBeam(sa.x, sa.y, sb.x, sb.y, std::max(2.5f, segThick - i * 1.1f), bodyCol, false);
         }
         Vec2 sh = toScreen(st.live->snakeVisX, st.live->snakeVisY);
         int headSz = std::clamp(static_cast<int>(cellPx * 0.88f), 11, 28);
-        if (nightmare) {
-            gfx_->drawSoftCircle(static_cast<int>(sh.x), static_cast<int>(sh.y), headSz / 2 + 2, {255, 62, 52, 115});
-        }
+        gfx_->drawGlow(sh.x, sh.y, headSz * 0.78f, nightmare ? SDL_Color{255, 62, 52, 145} : SDL_Color{46, 214, 112, 110}, true);
         gfx_->drawSprite(gfx_->snakeTex(), static_cast<int>(sh.x), static_cast<int>(sh.y), headSz);
     }
 
-    // 11. Player Explorer Avatar Sprite
+    // 11. Live Sparkle Particle Bursts (on Star pickup & Goal unlock!)
+    if (st.sparks) {
+        for (const auto& spk : *st.sparks) {
+            float alphaFrac = std::clamp(spk.life / std::max(0.01f, spk.maxLife), 0.0f, 1.0f);
+            Vec2 ss = toScreen(spk.wx, spk.wy);
+            SDL_Color c = spk.col;
+            c.a = static_cast<uint8_t>(255 * alphaFrac);
+            gfx_->drawGlow(ss.x, ss.y, 4.5f + 4.0f * (1.0f - alphaFrac), c, true);
+        }
+    }
+
+    // 12. Player Explorer Avatar + Glowing Halo
     Vec2 sp = toScreen(st.visualX, st.visualY);
     {
         int avSz = std::clamp(static_cast<int>(cellPx * 0.90f), 11, 32);
-        SDL_Color halo = pal.accent; halo.a = 72;
-        gfx_->drawSoftCircle(static_cast<int>(sp.x), static_cast<int>(sp.y), avSz / 2 + 2, halo);
+        SDL_Color halo = pal.accent; halo.a = 120;
+        gfx_->drawGlow(sp.x, sp.y, avSz * 0.78f, halo, !pal.isLight);
         gfx_->drawSprite(gfx_->avatarTex(st.profile->avatar),
                          static_cast<int>(sp.x), static_cast<int>(sp.y + bob * 0.7f), avSz);
     }
 
-    // 12. Fog of War Radial Lantern Mask
+    // 13. Fog of War Radial Lantern Mask
     if (cfg.fog && !st.won) {
         int fogRadius = std::max(46, static_cast<int>(cellPx * 3.1f));
         renderFogMask(static_cast<int>(sp.x), static_cast<int>(sp.y), fogRadius);
         if (cfg.fogTrace != TraceMode::Off && st.trail && st.trail->size() >= 2) {
             size_t total = st.trail->size();
             size_t startIdx = (cfg.fogTrace == TraceMode::Last15 && total > 16) ? (total - 16) : 0;
-            int tThick = std::max(2, static_cast<int>(cellPx * 0.16f));
+            float tThick = std::max(2.0f, cellPx * 0.16f);
             for (size_t i = startIdx + 1; i < total; ++i) {
                 Vec2 sa = toScreen(g.at((*st.trail)[i - 1]).cx, g.at((*st.trail)[i - 1]).cy);
                 Vec2 sb = toScreen(g.at((*st.trail)[i]).cx, g.at((*st.trail)[i]).cy);
-                SDL_Color ghost = pal.trail; ghost.a = 105;
-                gfx_->drawRoundedSegment(sa.x, sa.y, sb.x, sb.y, tThick, ghost);
+                SDL_Color ghost = pal.trail; ghost.a = 125;
+                gfx_->drawBeam(sa.x, sa.y, sb.x, sb.y, tThick, ghost, true);
             }
         }
     }
 
     SDL_RenderSetClipRect(r_, nullptr);
 
-    // 13. Translucent Top PSP HUD Bar
-    gfx_->drawGlassCard(4, 2, SCREEN_W - 8, HUD_H - 4, 8, pal.cardFill, pal.cardBorder, false);
+    // 14. Sleek PSP Top HUD Bar with authentic PlayStation Square button badge!
+    gfx_->drawGlassCard(4, 2, SCREEN_W - 8, HUD_H - 4, 10, pal.cardFill, pal.cardBorder, false);
     gfx_->drawSprite(gfx_->avatarTex(st.profile->avatar), 18, HUD_H / 2, 18);
 
     char leftBuf[48];
@@ -448,18 +523,18 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     } else {
         std::snprintf(leftBuf, sizeof(leftBuf), "%s  %s", st.profile->name.c_str(), shapeLabel(cfg.shape));
     }
-    gfx_->drawText(31, 8, leftBuf, FontSize::Small, pal.textPrimary, !pal.isLight);
+    gfx_->drawText(31, 7, leftBuf, FontSize::Small, pal.textPrimary, !pal.isLight);
 
     char midBuf[88];
     if (cfg.collectibles && g.totalItems > 0) {
-        std::snprintf(midBuf, sizeof(midBuf), "M:%d   %.1fs   Stars:%d/%d",
+        std::snprintf(midBuf, sizeof(midBuf), "Moves %d   %.1fs   Stars %d/%d",
                       st.moves, st.elapsedSec, st.itemsCollected, g.totalItems);
     } else {
-        std::snprintf(midBuf, sizeof(midBuf), "Moves: %d    Time: %.1fs",
+        std::snprintf(midBuf, sizeof(midBuf), "Moves %d    Time %.1fs",
                       st.moves, st.elapsedSec);
     }
-    gfx_->drawTextCentered(SCREEN_W / 2 + 12, 7, midBuf, FontSize::Body, pal.accent, !pal.isLight);
+    gfx_->drawTextCentered(SCREEN_W / 2 + 6, 7, midBuf, FontSize::Body, pal.accent, !pal.isLight);
 
-    gfx_->drawTextRight(SCREEN_W - 12, 8, st.followZoom ? "[SQ] Zoom" : "[SQ] Fit",
-                        FontSize::Small, pal.textMuted, false);
+    gfx_->drawPsButton(PsBtn::Square, SCREEN_W - 44, HUD_H / 2, 13);
+    gfx_->drawText(SCREEN_W - 35, 7, st.followZoom ? "Zoom" : "Fit", FontSize::Small, pal.textPrimary, !pal.isLight);
 }

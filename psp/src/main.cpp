@@ -1,11 +1,15 @@
 #include <SDL.h>
-#include <SDL2_gfxPrimitives.h>
+#ifdef __PSP__
+#include <pspdisplay.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,12 +45,12 @@ enum class Screen {
     ProfileSelect,
     ProfileEditor,
     HubMenu,
-    StoryMap,      // Upward-scrolling 21-World Mario World / Candy Crush path!
-    StoryLevels,   // Stage picker for any World (10..150 stages)
-    CustomSetup,   // Full sandbox with real Story progression unlocks!
-    Achievements,  // 154 Medals gallery with filter tabs
-    Stats,         // Profile statistics & replayable Custom Records
-    Settings,      // Configuration UI
+    StoryMap,
+    StoryLevels,
+    CustomSetup,
+    Achievements,
+    Stats,
+    Settings,
     Playing,
     Paused,
     Victory,
@@ -63,6 +67,7 @@ struct InputState {
     bool hasHeldVec = false;
     float lastVecX = 0.0f, lastVecY = 0.0f;
     uint32_t nextRepeatMs = 0;
+    bool heldL = false, heldR = false;
 
     void clearEdges() {
         confirm = back = reset = zoom = pause = select = shoulderL = shoulderR = false;
@@ -169,6 +174,16 @@ public:
         profileCursor_ = save_.activeIndex;
         customCfg_.wallStyle = save_.settings.defaultWallStyle;
         customCfg_.seed = randomSeedString();
+        transProgress_ = 0.0f;
+        transDir_ = 1;
+
+        // Optional Dev Mode file trigger (drop empty devmode.txt beside EBOOT.PBP)
+        {
+            std::ifstream df("devmode.txt");
+            if (df.good()) devMode_ = true;
+        }
+        // Optional automated PPSSPP screenshot test harness (only runs if autotest.txt exists!)
+        loadAutoTestQueue();
         return true;
     }
 
@@ -199,6 +214,20 @@ public:
     }
 
 private:
+    // Fluid PSP-style screen transition helper (cubic ease-out slide + crisp fade!)
+    void switchScreen(Screen next, int slideDir = 1) {
+        screen_ = next;
+        transProgress_ = 0.0f;
+        transDir_ = slideDir;
+    }
+
+    int slideOffsetX() const {
+        if (transProgress_ >= 1.0f) return 0;
+        float inv = 1.0f - transProgress_;
+        float ease = inv * inv * inv; // cubic ease-out!
+        return static_cast<int>(std::round(ease * 28.0f * static_cast<float>(transDir_)));
+    }
+
     ThemeId currentUiTheme() const {
         if (screen_ == Screen::ProfileEditor) return editDraft_.theme;
         if (screen_ == Screen::ProfileSelect &&
@@ -211,6 +240,15 @@ private:
     void showToast(const std::string& msg, uint32_t nowMs) {
         toastText_ = msg;
         toastExpireMs_ = nowMs + 2200;
+    }
+
+    void spawnSparks(float wx, float wy, SDL_Color col, int count = 12) {
+        for (int i = 0; i < count; ++i) {
+            float ang = (static_cast<float>(std::rand()) / RAND_MAX) * 6.28318f;
+            float spd = (1.1f + (static_cast<float>(std::rand()) / RAND_MAX) * 2.6f) * grid_.avgCellSpan;
+            float life = 0.28f + (static_cast<float>(std::rand()) / RAND_MAX) * 0.28f;
+            sparks_.push_back({wx, wy, std::cos(ang) * spd, std::sin(ang) * spd, life, life, col});
+        }
     }
 
     void pollInput() {
@@ -287,6 +325,8 @@ private:
 
         input_.up = up; input_.down = down; input_.left = left; input_.right = right;
         input_.stickX = sx; input_.stickY = sy;
+        input_.heldL = keys[SDL_SCANCODE_Q] || (joy_ && SDL_JoystickGetButton(joy_, PSP_BTN_L));
+        input_.heldR = keys[SDL_SCANCODE_E] || (joy_ && SDL_JoystickGetButton(joy_, PSP_BTN_R));
     }
 
     void cycleTheme(ThemeId& t, int dir) {
@@ -305,7 +345,7 @@ private:
             editDraft_.theme = static_cast<ThemeId>(save_.profiles.size() % THEME_COUNT);
         }
         editSection_ = 0; oskRow_ = 0; oskCol_ = 0;
-        screen_ = Screen::ProfileEditor;
+        switchScreen(Screen::ProfileEditor, 1);
     }
 
     void commitProfileDraft() {
@@ -320,11 +360,11 @@ private:
         }
         SaveManager::save(save_);
         sound_.playGoalUnlock();
-        screen_ = Screen::ProfileSelect;
+        switchScreen(Screen::ProfileSelect, -1);
     }
 
     void sanitizeCustomCfgForUnlocks() {
-        ProfileUnlocks u = campaign::computeUnlocks(save_.active());
+        ProfileUnlocks u = campaign::computeUnlocks(save_.active(), devMode_);
         if (!u.shapes[static_cast<int>(customCfg_.shape)]) customCfg_.shape = MazeShape::Square;
         if (!u.meshes[static_cast<int>(customCfg_.mesh)]) customCfg_.mesh = MazeMesh::Auto;
         if (!u.wallStyles[static_cast<int>(customCfg_.wallStyle)]) customCfg_.wallStyle = WallStyle::Round;
@@ -350,11 +390,11 @@ private:
             {255, 214, 68, 255}, {85, 239, 196, 255}, {253, 121, 168, 255},
             {116, 185, 255, 255}, {255, 159, 67, 255}, {162, 155, 254, 255}
         };
-        for (int i = 0; i < 44; ++i) {
+        for (int i = 0; i < 48; ++i) {
             float ang = (static_cast<float>(std::rand()) / RAND_MAX) * 6.28318f;
-            float spd = 50.0f + (static_cast<float>(std::rand()) / RAND_MAX) * 145.0f;
-            confetti_.push_back({240.0f + (std::rand() % 60 - 30), 80.0f + (std::rand() % 28 - 14),
-                                 std::cos(ang) * spd, std::sin(ang) * spd - 65.0f, COLS[i % 6], 3 + (i % 3)});
+            float spd = 55.0f + (static_cast<float>(std::rand()) / RAND_MAX) * 150.0f;
+            confetti_.push_back({240.0f + (std::rand() % 60 - 30), 76.0f + (std::rand() % 28 - 14),
+                                 std::cos(ang) * spd, std::sin(ang) * spd - 70.0f, COLS[i % 6], 3 + (i % 3)});
         }
     }
 
@@ -374,7 +414,7 @@ private:
         resetsThisRun_ = 0;
         resetPlayerState(false);
         followZoom_ = save_.settings.autoZoomLarge && (activeCfg_.size >= 18);
-        screen_ = Screen::Playing;
+        switchScreen(Screen::Playing, 1);
     }
 
     void resetPlayerState(bool countAsReset) {
@@ -387,12 +427,14 @@ private:
         visualY_ = grid_.at(playerCell_).cy;
         trail_.clear();
         trail_.push_back(playerCell_);
+        sparks_.clear();
         moves_ = 0;
         elapsedSec_ = 0.0f;
         itemsCollected_ = 0;
         nextOrderItem_ = 1;
         goalUnlocked_ = (grid_.totalItems == 0);
         won_ = false;
+        shakeAmt_ = 0.0f;
         bumpFlash_ = BumpFlash{};
         revealAdjacentWalls(playerCell_);
     }
@@ -413,7 +455,6 @@ private:
 
     void attemptMoveVector(float dx, float dy, uint32_t nowMs) {
         if (won_) return;
-        // Un-rotate player input when board is rotating so UP always means screen-UP!
         if (activeCfg_.rotating) {
             float c = std::cos(-live_.boardAngleRad);
             float s = std::sin(-live_.boardAngleRad);
@@ -422,8 +463,7 @@ private:
             dx = rx; dy = ry;
         }
 
-        // First look for an open edge matching direction
-        int openEdge = grid_.bestEdgeInDir(playerCell_, dx, dy, true, 0.34f);
+        int openEdge = grid_.bestEdgeInDir(playerCell_, dx, dy, true, 0.32f);
 
         // Enforce 3D Weave Over/Under bridge rules!
         const Cell& cur = grid_.at(playerCell_);
@@ -431,16 +471,14 @@ private:
             int candNb = cur.edges[openEdge].neighbor;
             bool enteredOver  = (prevPlayerCell_ == cur.overA || prevPlayerCell_ == cur.overB);
             bool enteredUnder = (prevPlayerCell_ == cur.underA || prevPlayerCell_ == cur.underB);
-            if (enteredOver && candNb != cur.overA && candNb != cur.overB) {
-                openEdge = -1; // Cannot jump off the side of an overpass bridge!
-            } else if (enteredUnder && candNb != cur.underA && candNb != cur.underB) {
-                openEdge = -1; // Cannot clip through tunnel ceiling!
-            }
+            if (enteredOver && candNb != cur.overA && candNb != cur.overB) openEdge = -1;
+            else if (enteredUnder && candNb != cur.underA && candNb != cur.underB) openEdge = -1;
         }
 
         if (openEdge < 0) {
-            int wallEdge = grid_.bestEdgeInDir(playerCell_, dx, dy, false, 0.25f);
+            int wallEdge = grid_.bestEdgeInDir(playerCell_, dx, dy, false, 0.24f);
             sound_.playWallBump();
+            shakeAmt_ = 0.65f;
             if (activeCfg_.invisible && wallEdge >= 0) {
                 Cell& mc = grid_.at(playerCell_);
                 mc.edges[wallEdge].revealed = true;
@@ -465,7 +503,6 @@ private:
         sound_.playStep();
         revealAdjacentWalls(nextId);
 
-        // Trigger move-driven mechanics (Turnstiles + Snake collision check)
         LiveEvent ev;
         live_.onPlayerStep(grid_, activeCfg_, playerCell_, ev);
         if (ev.turnstileClicked) sound_.playSelect();
@@ -474,7 +511,6 @@ private:
             return;
         }
 
-        // Star Hunt collectibles
         Cell& nc = grid_.at(nextId);
         if (nc.hasItem) {
             bool canCollect = (activeCfg_.collectibleOrder == CollectibleOrder::AnyOrder)
@@ -482,9 +518,12 @@ private:
             if (canCollect) {
                 nc.hasItem = false;
                 ++itemsCollected_;
+                spawnSparks(nc.cx, nc.cy, {255, 214, 68, 255}, 14);
                 if (activeCfg_.collectibleOrder == CollectibleOrder::Ordered) ++nextOrderItem_;
                 if (itemsCollected_ >= grid_.totalItems && !goalUnlocked_) {
                     goalUnlocked_ = true;
+                    const Cell& gc = grid_.at(grid_.goalId);
+                    spawnSparks(gc.cx, gc.cy, {85, 239, 196, 255}, 18);
                     sound_.playGoalUnlock();
                 } else {
                     sound_.playItem(itemsCollected_);
@@ -492,9 +531,9 @@ private:
             }
         }
 
-        // Victory check (Trophy OR catching the Mouse!)
         int goalTarget = live_.mouseActive ? live_.mouseCell : grid_.goalId;
         if (nextId == goalTarget && goalUnlocked_) {
+            spawnSparks(nc.cx, nc.cy, {255, 224, 96, 255}, 20);
             handleVictory();
         }
     }
@@ -502,6 +541,7 @@ private:
     void triggerGameOver(const std::string& reason) {
         gameOverReason_ = reason;
         gameOverCursor_ = 0;
+        shakeAmt_ = 1.0f;
         sound_.playReset();
         screen_ = Screen::GameOver;
     }
@@ -519,8 +559,7 @@ private:
         if (activeCfg_.snake)    p.totalSnakesBeat += 1;
 
         if (activeCfg_.isStory) {
-            int w = activeCfg_.storyWorld;
-            int lv = activeCfg_.storyLevel;
+            int w = activeCfg_.storyWorld, lv = activeCfg_.storyLevel;
             int prevBest = p.getLevelStars(w, lv);
             bool wasMastered = p.getLevelStars(w, campaign::getWorldLevelCount(w)) > 0;
             if (victory_.stars > prevBest) {
@@ -532,7 +571,6 @@ private:
                 victory_.worldUnlockBanner = std::string("UNLOCKED: ") + campaign::getWorld(w).unlockLabel;
             }
         } else {
-            // Save / update Custom Mode record!
             std::string key = std::string(shapeKey(activeCfg_.shape)) + "_" + std::to_string(activeCfg_.size)
                             + "_" + std::to_string(activeCfg_.challenge) + "_" + activeCfg_.seed;
             auto it = std::find_if(p.customRecords.begin(), p.customRecords.end(),
@@ -554,7 +592,6 @@ private:
             }
         }
 
-        // Evaluate all 154 achievements & mechanic/custom feats!
         CustomSolveRunStats rs;
         rs.moves = moves_; rs.timeSec = elapsedSec_; rs.resets = resetsThisRun_;
         rs.stars = victory_.stars; rs.percentile = victory_.percentile;
@@ -569,9 +606,23 @@ private:
         screen_ = Screen::Victory;
     }
 
-    // --- UPDATE LOOP ---
+    // --- UPDATE ---
 
     void update(float dt, uint32_t nowMs) {
+        if (transProgress_ < 1.0f) {
+            transProgress_ = std::min(1.0f, transProgress_ + dt * 4.8f); // ~210ms fluid PSP slide!
+        }
+        if (shakeAmt_ > 0.0f) {
+            shakeAmt_ = std::max(0.0f, shakeAmt_ - dt * 5.2f);
+        }
+        for (size_t i = 0; i < sparks_.size(); ) {
+            sparks_[i].wx += sparks_[i].vx * dt;
+            sparks_[i].wy += sparks_[i].vy * dt;
+            sparks_[i].life -= dt;
+            if (sparks_[i].life <= 0.0f) { sparks_[i] = sparks_.back(); sparks_.pop_back(); }
+            else ++i;
+        }
+
         switch (screen_) {
             case Screen::ProfileSelect: updateProfileSelect(); break;
             case Screen::ProfileEditor: updateProfileEditor(); break;
@@ -630,7 +681,7 @@ private:
                 save_.activeIndex = profileCursor_;
                 SaveManager::save(save_);
                 hubCursor_ = 0;
-                screen_ = Screen::HubMenu;
+                switchScreen(Screen::HubMenu, 1);
             } else {
                 openProfileEditor(-1);
             }
@@ -638,7 +689,7 @@ private:
     }
 
     void updateProfileEditor() {
-        if (input_.back) { sound_.playSelect(); screen_ = Screen::ProfileSelect; return; }
+        if (input_.back) { sound_.playSelect(); switchScreen(Screen::ProfileSelect, -1); return; }
         if (input_.pause) { commitProfileDraft(); return; }
         if (input_.zoom && !editDraft_.name.empty()) { editDraft_.name.pop_back(); sound_.playReset(); }
         if (input_.shoulderL) { editSection_ = (editSection_ + 3) % 4; sound_.playSelect(); }
@@ -675,26 +726,16 @@ private:
     }
 
     void updateHubMenu() {
-        // 6 Hub items in 2 columns x 3 rows:
-        // 0: Story Mode   | 1: Custom Mazes
-        // 2: Achievements | 3: Stats & Records
-        // 4: Config       | 5: Switch Explorer
         if (input_.back) {
             sound_.playSelect();
             profileCursor_ = save_.activeIndex;
-            screen_ = Screen::ProfileSelect;
+            switchScreen(Screen::ProfileSelect, -1);
             return;
         }
-        if (input_.leftPressed() || input_.rightPressed()) {
-            hubCursor_ ^= 1;
-            sound_.playSelect();
-        } else if (input_.upPressed()) {
-            hubCursor_ = (hubCursor_ + 4) % 6;
-            sound_.playSelect();
-        } else if (input_.downPressed()) {
-            hubCursor_ = (hubCursor_ + 2) % 6;
-            sound_.playSelect();
-        }
+        if (input_.leftPressed() || input_.rightPressed()) { hubCursor_ ^= 1; sound_.playSelect(); }
+        else if (input_.upPressed()) { hubCursor_ = (hubCursor_ + 4) % 6; sound_.playSelect(); }
+        else if (input_.downPressed()) { hubCursor_ = (hubCursor_ + 2) % 6; sound_.playSelect(); }
+
         if (input_.shoulderL || input_.shoulderR) {
             cycleTheme(save_.active().theme, input_.shoulderR ? 1 : -1);
             SaveManager::save(save_);
@@ -706,79 +747,64 @@ private:
             SaveManager::save(save_);
             sound_.playSelect();
         }
-        if (input_.reset) {
-            sound_.playSelect();
-            openProfileEditor(save_.activeIndex);
-            return;
-        }
+        if (input_.reset) { sound_.playSelect(); openProfileEditor(save_.activeIndex); return; }
+
         if (input_.confirm) {
             sound_.playSelect();
             if (hubCursor_ == 0) {
-                // Focus highest unlocked world on the upward-scrolling World Map!
                 int topW = 1;
-                for (int w = 1; w <= STORY_MAX_WORLDS; ++w) {
-                    if (campaign::isWorldUnlocked(save_.active(), w)) topW = w;
-                }
+                for (int w = 1; w <= STORY_MAX_WORLDS; ++w) if (campaign::isWorldUnlocked(save_.active(), w, devMode_)) topW = w;
+                if (devMode_) topW = 1;
                 mapWorldCursor_ = topW;
                 mapScrollTarget_ = static_cast<float>(topW - 1);
                 mapScrollCur_ = mapScrollTarget_;
-                screen_ = Screen::StoryMap;
+                switchScreen(Screen::StoryMap, 1);
             } else if (hubCursor_ == 1) {
                 sanitizeCustomCfgForUnlocks();
                 customCursor_ = 0; customScroll_ = 0;
-                screen_ = Screen::CustomSetup;
+                switchScreen(Screen::CustomSetup, 1);
             } else if (hubCursor_ == 2) {
                 achFilter_ = 0; achCursor_ = 0; achScroll_ = 0;
                 achCache_ = campaign::computeAchievements(save_.active());
-                screen_ = Screen::Achievements;
+                switchScreen(Screen::Achievements, 1);
             } else if (hubCursor_ == 3) {
                 statsTab_ = 0; statsCursor_ = 0; statsScroll_ = 0;
                 achCache_ = campaign::computeAchievements(save_.active());
-                screen_ = Screen::Stats;
+                switchScreen(Screen::Stats, 1);
             } else if (hubCursor_ == 4) {
                 settingsCursor_ = 0; resetConfirmArm_ = false;
-                screen_ = Screen::Settings;
+                switchScreen(Screen::Settings, 1);
             } else {
                 profileCursor_ = save_.activeIndex;
-                screen_ = Screen::ProfileSelect;
+                switchScreen(Screen::ProfileSelect, -1);
             }
         }
     }
 
     void updateStoryMap(float dt, uint32_t nowMs) {
-        if (input_.back) { sound_.playSelect(); screen_ = Screen::HubMenu; return; }
-
-        // UPWARD SCROLL: Pressing UP climbs to the NEXT World (W1 -> W2 -> ... -> W21)!
+        if (input_.back) { sound_.playSelect(); switchScreen(Screen::HubMenu, -1); return; }
         if (input_.upPressed() || input_.rightPressed()) {
-            if (mapWorldCursor_ < STORY_MAX_WORLDS) {
-                ++mapWorldCursor_;
-                sound_.playSelect();
-            }
+            if (mapWorldCursor_ < STORY_MAX_WORLDS) { ++mapWorldCursor_; sound_.playSelect(); }
         } else if (input_.downPressed() || input_.leftPressed()) {
-            if (mapWorldCursor_ > 1) {
-                --mapWorldCursor_;
-                sound_.playSelect();
-            }
+            if (mapWorldCursor_ > 1) { --mapWorldCursor_; sound_.playSelect(); }
         } else if (input_.shoulderR) {
-            mapWorldCursor_ = std::min(STORY_MAX_WORLDS, mapWorldCursor_ + 5);
-            sound_.playSelect();
+            mapWorldCursor_ = std::min(STORY_MAX_WORLDS, mapWorldCursor_ + 5); sound_.playSelect();
         } else if (input_.shoulderL) {
-            mapWorldCursor_ = std::max(1, mapWorldCursor_ - 5);
-            sound_.playSelect();
+            mapWorldCursor_ = std::max(1, mapWorldCursor_ - 5); sound_.playSelect();
         }
 
         mapScrollTarget_ = static_cast<float>(mapWorldCursor_ - 1);
         mapScrollCur_ += (mapScrollTarget_ - mapScrollCur_) * std::min(1.0f, dt * 11.0f);
 
         if (input_.confirm) {
-            if (campaign::isWorldUnlocked(save_.active(), mapWorldCursor_)) {
+            if (campaign::isWorldUnlocked(save_.active(), mapWorldCursor_, devMode_)) {
                 sound_.playSelect();
                 selectedWorld_ = mapWorldCursor_;
                 int lc = campaign::getWorldLevelCount(selectedWorld_);
-                int hi = save_.active().highestUnlockedLevel(selectedWorld_, lc);
+                int hi = devMode_ ? 1 : save_.active().highestUnlockedLevel(selectedWorld_, lc);
                 levelCursor_ = std::clamp(hi - 1, 0, lc - 1);
                 levelScrollRow_ = std::max(0, (levelCursor_ / 5) - 1);
-                screen_ = Screen::StoryLevels;
+                switchScreen(Screen::StoryLevels, 1);
             } else {
                 sound_.playWallBump();
                 int req = campaign::getRequiredStarsForWorld(mapWorldCursor_);
@@ -791,13 +817,13 @@ private:
     void updateStoryLevels() {
         const auto& w = campaign::getWorld(selectedWorld_);
         int lc = w.levelCount;
-        int maxUnl = save_.active().highestUnlockedLevel(selectedWorld_, lc);
+        int maxUnl = devMode_ ? lc : save_.active().highestUnlockedLevel(selectedWorld_, lc);
 
-        if (input_.back) { sound_.playSelect(); screen_ = Screen::StoryMap; return; }
-        if (input_.leftPressed() && levelCursor_ > 0)          { --levelCursor_; sound_.playSelect(); }
+        if (input_.back) { sound_.playSelect(); switchScreen(Screen::StoryMap, -1); return; }
+        if (input_.leftPressed() && levelCursor_ > 0)            { --levelCursor_; sound_.playSelect(); }
         else if (input_.rightPressed() && levelCursor_ + 1 < lc) { ++levelCursor_; sound_.playSelect(); }
-        else if (input_.upPressed() && levelCursor_ >= 5)       { levelCursor_ -= 5; sound_.playSelect(); }
-        else if (input_.downPressed() && levelCursor_ + 5 < lc) { levelCursor_ += 5; sound_.playSelect(); }
+        else if (input_.upPressed() && levelCursor_ >= 5)        { levelCursor_ -= 5; sound_.playSelect(); }
+        else if (input_.downPressed() && levelCursor_ + 5 < lc)  { levelCursor_ += 5; sound_.playSelect(); }
         else if (input_.shoulderL) { levelCursor_ = std::max(0, levelCursor_ - 15); sound_.playSelect(); }
         else if (input_.shoulderR) { levelCursor_ = std::min(lc - 1, levelCursor_ + 15); sound_.playSelect(); }
 
@@ -809,32 +835,22 @@ private:
             if (levelCursor_ + 1 <= maxUnl) {
                 sound_.playSelect();
                 startStoryLevel(selectedWorld_, levelCursor_ + 1);
-            } else {
-                sound_.playWallBump();
-            }
+            } else sound_.playWallBump();
         }
     }
 
     void updateCustomMenu(uint32_t nowMs) {
         constexpr int TOTAL_ROWS = 21;
         constexpr int VISIBLE_ROWS = 9;
-        ProfileUnlocks u = campaign::computeUnlocks(save_.active());
+        ProfileUnlocks u = campaign::computeUnlocks(save_.active(), devMode_);
 
-        if (input_.back) { sound_.playSelect(); screen_ = Screen::HubMenu; return; }
-        if (input_.upPressed()) {
-            customCursor_ = (customCursor_ + TOTAL_ROWS - 1) % TOTAL_ROWS;
-            sound_.playSelect();
-        } else if (input_.downPressed()) {
-            customCursor_ = (customCursor_ + 1) % TOTAL_ROWS;
-            sound_.playSelect();
-        }
+        if (input_.back) { sound_.playSelect(); switchScreen(Screen::HubMenu, -1); return; }
+        if (input_.upPressed()) { customCursor_ = (customCursor_ + TOTAL_ROWS - 1) % TOTAL_ROWS; sound_.playSelect(); }
+        else if (input_.downPressed()) { customCursor_ = (customCursor_ + 1) % TOTAL_ROWS; sound_.playSelect(); }
         if (customCursor_ < customScroll_) customScroll_ = customCursor_;
         if (customCursor_ >= customScroll_ + VISIBLE_ROWS) customScroll_ = customCursor_ - VISIBLE_ROWS + 1;
 
-        if (input_.shoulderL || input_.shoulderR) {
-            customCfg_.seed = randomSeedString();
-            sound_.playSelect();
-        }
+        if (input_.shoulderL || input_.shoulderR) { customCfg_.seed = randomSeedString(); sound_.playSelect(); }
 
         int delta = 0;
         if (input_.leftPressed()) delta = -1;
@@ -848,31 +864,25 @@ private:
 
         if (delta != 0) {
             switch (customCursor_) {
-                case 0: { // Shape
-                    int cur = static_cast<int>(customCfg_.shape);
-                    int next = (cur + SHAPE_COUNT + delta) % SHAPE_COUNT;
-                    // Try finding next unlocked shape, or inform user if next is locked
-                    if (u.shapes[next]) {
-                        customCfg_.shape = static_cast<MazeShape>(next);
-                        sound_.playSelect();
-                    } else {
-                        lockHint(ProfileUnlocks::requiredWorldForShape(static_cast<MazeShape>(next)));
-                    }
+                case 0: {
+                    int next = (static_cast<int>(customCfg_.shape) + SHAPE_COUNT + delta) % SHAPE_COUNT;
+                    if (u.shapes[next]) { customCfg_.shape = static_cast<MazeShape>(next); sound_.playSelect(); }
+                    else lockHint(ProfileUnlocks::requiredWorldForShape(static_cast<MazeShape>(next)));
                     break;
                 }
-                case 1: { // Mesh
+                case 1: {
                     int next = (static_cast<int>(customCfg_.mesh) + MESH_COUNT + delta) % MESH_COUNT;
                     if (u.meshes[next]) { customCfg_.mesh = static_cast<MazeMesh>(next); sound_.playSelect(); }
                     else lockHint(ProfileUnlocks::requiredWorldForMesh(static_cast<MazeMesh>(next)));
                     break;
                 }
-                case 2: { // Wall Style
+                case 2: {
                     int next = (static_cast<int>(customCfg_.wallStyle) + WALL_STYLE_COUNT + delta) % WALL_STYLE_COUNT;
                     if (u.wallStyles[next]) { customCfg_.wallStyle = static_cast<WallStyle>(next); sound_.playSelect(); }
                     else lockHint(ProfileUnlocks::requiredWorldForWallStyle(static_cast<WallStyle>(next)));
                     break;
                 }
-                case 3: { // Personality
+                case 3: {
                     int next = (static_cast<int>(customCfg_.style) + 3 + delta) % 3;
                     if (u.styles[next]) { customCfg_.style = static_cast<MazeStyle>(next); sound_.playSelect(); }
                     else lockHint(ProfileUnlocks::requiredWorldForStyle(static_cast<MazeStyle>(next)));
@@ -880,11 +890,8 @@ private:
                 }
                 case 4: customCfg_.size = std::clamp(customCfg_.size + delta * 2, 6, 40); sound_.playSelect(); break;
                 case 5: customCfg_.challenge = std::clamp(customCfg_.challenge + delta * 5, 5, 95); sound_.playSelect(); break;
-                case 6: // Star Hunt
-                    if (!u.collectibles) lockHint(4);
-                    else { customCfg_.collectibles = !customCfg_.collectibles; sound_.playSelect(); }
-                    break;
-                case 7: // Star Hunt Order & Count
+                case 6: if (!u.collectibles) lockHint(4); else { customCfg_.collectibles = !customCfg_.collectibles; sound_.playSelect(); } break;
+                case 7:
                     if (!u.collectibles) lockHint(4);
                     else {
                         int st = (customCfg_.collectibleOrder == CollectibleOrder::Ordered) ? 2 : (customCfg_.collectibleCount >= 5 ? 1 : 0);
@@ -895,39 +902,15 @@ private:
                         sound_.playSelect();
                     }
                     break;
-                case 8: // Trap Loops
-                    if (!u.loops) lockHint(5);
-                    else { customCfg_.loops = !customCfg_.loops; sound_.playSelect(); }
-                    break;
-                case 9: // 3D Weave
-                    if (!u.weave) lockHint(5);
-                    else { customCfg_.weave = !customCfg_.weave; if (customCfg_.weave) customCfg_.sliding = false; sound_.playSelect(); }
-                    break;
-                case 10: // Fog of War
-                    if (!u.fog) lockHint(6);
-                    else { customCfg_.fog = !customCfg_.fog; sound_.playSelect(); }
-                    break;
-                case 11: // Fog Trace
-                    if (!u.fog) lockHint(6);
-                    else { customCfg_.fogTrace = static_cast<TraceMode>((static_cast<int>(customCfg_.fogTrace) + 3 + delta) % 3); sound_.playSelect(); }
-                    break;
-                case 12: // Paint Swirl
-                    if (!u.paintSwirl) lockHint(7);
-                    else { customCfg_.paintSwirl = !customCfg_.paintSwirl; sound_.playSelect(); }
-                    break;
-                case 13: // Rotating
-                    if (!u.rotating) lockHint(7);
-                    else { customCfg_.rotating = !customCfg_.rotating; sound_.playSelect(); }
-                    break;
-                case 14: // Shifting
-                    if (!u.shifting) lockHint(8);
-                    else { customCfg_.shifting = !customCfg_.shifting; sound_.playSelect(); }
-                    break;
-                case 15: // Turnstiles
-                    if (!u.turnstiles) lockHint(9);
-                    else { customCfg_.turnstiles = !customCfg_.turnstiles; if (customCfg_.turnstiles) customCfg_.sliding = false; sound_.playSelect(); }
-                    break;
-                case 16: // Sliding
+                case 8:  if (!u.loops) lockHint(5); else { customCfg_.loops = !customCfg_.loops; sound_.playSelect(); } break;
+                case 9:  if (!u.weave) lockHint(5); else { customCfg_.weave = !customCfg_.weave; if (customCfg_.weave) customCfg_.sliding = false; sound_.playSelect(); } break;
+                case 10: if (!u.fog) lockHint(6); else { customCfg_.fog = !customCfg_.fog; sound_.playSelect(); } break;
+                case 11: if (!u.fog) lockHint(6); else { customCfg_.fogTrace = static_cast<TraceMode>((static_cast<int>(customCfg_.fogTrace) + 3 + delta) % 3); sound_.playSelect(); } break;
+                case 12: if (!u.paintSwirl) lockHint(7); else { customCfg_.paintSwirl = !customCfg_.paintSwirl; sound_.playSelect(); } break;
+                case 13: if (!u.rotating) lockHint(7); else { customCfg_.rotating = !customCfg_.rotating; sound_.playSelect(); } break;
+                case 14: if (!u.shifting) lockHint(8); else { customCfg_.shifting = !customCfg_.shifting; sound_.playSelect(); } break;
+                case 15: if (!u.turnstiles) lockHint(9); else { customCfg_.turnstiles = !customCfg_.turnstiles; if (customCfg_.turnstiles) customCfg_.sliding = false; sound_.playSelect(); } break;
+                case 16:
                     if (!u.sliding) lockHint(10);
                     else {
                         customCfg_.sliding = !customCfg_.sliding;
@@ -935,21 +918,12 @@ private:
                         sound_.playSelect();
                     }
                     break;
-                case 17: // Cat & Mouse
-                    if (!u.catMouse) lockHint(11);
-                    else { customCfg_.catMouse = !customCfg_.catMouse; sound_.playSelect(); }
-                    break;
-                case 18: // Maze Snake
-                    if (!u.snake) lockHint(12);
-                    else { customCfg_.snake = !customCfg_.snake; sound_.playSelect(); }
-                    break;
-                case 19: // Slither Walls / Invisible Walls
+                case 17: if (!u.catMouse) lockHint(11); else { customCfg_.catMouse = !customCfg_.catMouse; sound_.playSelect(); } break;
+                case 18: if (!u.snake) lockHint(12); else { customCfg_.snake = !customCfg_.snake; sound_.playSelect(); } break;
+                case 19:
                     if (!u.slitherWalls && !u.invisible) lockHint(13);
                     else {
-                        // Cycle: Off -> Slither (if unlocked) -> Inv Reveal -> Inv Pulse -> Inv Pure (if unlocked)
-                        int mode = 0;
-                        if (customCfg_.slitherWalls) mode = 1;
-                        else if (customCfg_.invisible) mode = 2 + static_cast<int>(customCfg_.invisibleMode);
+                        int mode = customCfg_.slitherWalls ? 1 : (customCfg_.invisible ? (2 + static_cast<int>(customCfg_.invisibleMode)) : 0);
                         mode = (mode + 5 + delta) % 5;
                         if (mode == 1 && !u.slitherWalls) { lockHint(13); break; }
                         if (mode >= 2 && !u.invisible) { lockHint(14); break; }
@@ -963,7 +937,6 @@ private:
                 case 20: break;
             }
         }
-
         if ((input_.confirm && customCursor_ == TOTAL_ROWS - 1) || input_.pause) {
             sound_.playSelect();
             startCustomMaze(customCfg_);
@@ -985,12 +958,9 @@ private:
     }
 
     void updateAchievements() {
-        if (input_.back) { sound_.playSelect(); screen_ = Screen::HubMenu; return; }
-        if (input_.shoulderL || input_.leftPressed()) {
-            achFilter_ = (achFilter_ + 6) % 7; achCursor_ = 0; achScroll_ = 0; sound_.playSelect();
-        } else if (input_.shoulderR || input_.rightPressed()) {
-            achFilter_ = (achFilter_ + 1) % 7; achCursor_ = 0; achScroll_ = 0; sound_.playSelect();
-        }
+        if (input_.back) { sound_.playSelect(); switchScreen(Screen::HubMenu, -1); return; }
+        if (input_.shoulderL || input_.leftPressed()) { achFilter_ = (achFilter_ + 6) % 7; achCursor_ = 0; achScroll_ = 0; sound_.playSelect(); }
+        else if (input_.shoulderR || input_.rightPressed()) { achFilter_ = (achFilter_ + 1) % 7; achCursor_ = 0; achScroll_ = 0; sound_.playSelect(); }
         auto list = filteredAchievements();
         int n = static_cast<int>(list.size());
         if (n == 0) return;
@@ -1001,11 +971,9 @@ private:
     }
 
     void updateStats() {
-        if (input_.back) { sound_.playSelect(); screen_ = Screen::HubMenu; return; }
+        if (input_.back) { sound_.playSelect(); switchScreen(Screen::HubMenu, -1); return; }
         if (input_.shoulderL || input_.shoulderR || input_.leftPressed() || input_.rightPressed()) {
-            statsTab_ = 1 - statsTab_;
-            statsCursor_ = 0; statsScroll_ = 0;
-            sound_.playSelect();
+            statsTab_ = 1 - statsTab_; statsCursor_ = 0; statsScroll_ = 0; sound_.playSelect();
         }
         if (statsTab_ == 1) {
             const auto& recs = save_.active().customRecords;
@@ -1030,7 +998,15 @@ private:
 
     void updateSettings(uint32_t nowMs) {
         constexpr int ROWS = 6;
-        if (input_.back) { SaveManager::save(save_); sound_.playSelect(); screen_ = Screen::HubMenu; return; }
+        // Secret kid-safe Developer Mode toggle: hold L + R and press SELECT in Configuration!
+        if (input_.heldL && input_.heldR && input_.select) {
+            devMode_ = !devMode_;
+            sound_.playGoalUnlock();
+            showToast(devMode_ ? "DEV MODE ON: All 21 Worlds & Modes Unlocked!"
+                               : "DEV MODE OFF: Normal Story Progression", nowMs);
+            return;
+        }
+        if (input_.back) { SaveManager::save(save_); sound_.playSelect(); switchScreen(Screen::HubMenu, -1); return; }
         if (input_.upPressed()) { settingsCursor_ = (settingsCursor_ + ROWS - 1) % ROWS; resetConfirmArm_ = false; sound_.playSelect(); }
         else if (input_.downPressed()) { settingsCursor_ = (settingsCursor_ + 1) % ROWS; resetConfirmArm_ = false; sound_.playSelect(); }
 
@@ -1048,18 +1024,13 @@ private:
                 case 5:
                     if (input_.confirm) {
                         if (!resetConfirmArm_) {
-                            resetConfirmArm_ = true;
-                            sound_.playWallBump();
-                            showToast("Press [X] again to permanently reset " + save_.active().name + "'s progress!", nowMs);
+                            resetConfirmArm_ = true; sound_.playWallBump();
+                            showToast("Press Cross again to permanently reset " + save_.active().name + "'s progress!", nowMs);
                         } else {
                             PlayerProfile& p = save_.active();
                             p.totalSolved = p.totalMoves = p.totalTimeSec = p.totalMiceCaught = p.totalSnakesBeat = 0;
-                            p.storyStars.clear();
-                            p.earnedAchievements.clear();
-                            p.customRecords.clear();
-                            resetConfirmArm_ = false;
-                            SaveManager::save(save_);
-                            sound_.playReset();
+                            p.storyStars.clear(); p.earnedAchievements.clear(); p.customRecords.clear();
+                            resetConfirmArm_ = false; SaveManager::save(save_); sound_.playReset();
                             showToast("Profile progress cleared.", nowMs);
                         }
                     }
@@ -1071,7 +1042,6 @@ private:
 
     void updateGameplay(float dt, uint32_t nowMs) {
         if (!won_) elapsedSec_ += dt;
-
         const Cell& pc = grid_.at(playerCell_);
         float lerpSpeed = std::min(1.0f, dt * 22.0f);
         visualX_ += (pc.cx - visualX_) * lerpSpeed;
@@ -1079,10 +1049,7 @@ private:
 
         LiveEvent ev;
         live_.update(dt, grid_, activeCfg_, playerCell_, moves_ > 0, ev);
-        if (ev.gameOver) {
-            triggerGameOver(ev.gameOverReason);
-            return;
-        }
+        if (ev.gameOver) { triggerGameOver(ev.gameOverReason); return; }
 
         if (input_.pause) { sound_.playSelect(); pauseCursor_ = 0; screen_ = Screen::Paused; return; }
         if (input_.reset) { sound_.playReset(); resetPlayerState(true); return; }
@@ -1092,12 +1059,10 @@ private:
         if (mag < 0.25f) {
             input_.hasHeldVec = false;
         } else {
-            float vx = input_.stickX / mag;
-            float vy = input_.stickY / mag;
+            float vx = input_.stickX / mag, vy = input_.stickY / mag;
             bool changedDir = !input_.hasHeldVec || (vx * input_.lastVecX + vy * input_.lastVecY < 0.70f);
             if (changedDir) {
-                input_.hasHeldVec = true;
-                input_.lastVecX = vx; input_.lastVecY = vy;
+                input_.hasHeldVec = true; input_.lastVecX = vx; input_.lastVecY = vy;
                 attemptMoveVector(vx, vy, nowMs);
                 input_.nextRepeatMs = nowMs + 165;
             } else if (nowMs >= input_.nextRepeatMs) {
@@ -1118,7 +1083,7 @@ private:
             else if (pauseCursor_ == 1) { resetPlayerState(true); screen_ = Screen::Playing; }
             else if (pauseCursor_ == 2) { cycleTheme(save_.active().theme, 1); SaveManager::save(save_); }
             else if (pauseCursor_ == 3) { sound_.setMuted(!sound_.isMuted()); save_.settings.soundMuted = sound_.isMuted(); SaveManager::save(save_); }
-            else screen_ = activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup;
+            else switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1);
         }
     }
 
@@ -1127,38 +1092,37 @@ private:
         constexpr int ITEMS = 3;
         if (input_.upPressed()) { victoryCursor_ = (victoryCursor_ + ITEMS - 1) % ITEMS; sound_.playSelect(); }
         else if (input_.downPressed()) { victoryCursor_ = (victoryCursor_ + 1) % ITEMS; sound_.playSelect(); }
-        else if (input_.back) { sound_.playSelect(); screen_ = activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup; }
+        else if (input_.back) { sound_.playSelect(); switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1); }
         else if (input_.confirm) {
             sound_.playSelect();
             if (victoryCursor_ == 0) {
                 if (activeCfg_.isStory) {
                     int maxLv = campaign::getWorldLevelCount(activeCfg_.storyWorld);
                     if (activeCfg_.storyLevel < maxLv) startStoryLevel(activeCfg_.storyWorld, activeCfg_.storyLevel + 1);
-                    else screen_ = Screen::StoryMap;
+                    else switchScreen(Screen::StoryMap, -1);
                 } else {
                     customCfg_.seed = randomSeedString();
                     startCustomMaze(customCfg_);
                 }
             } else if (victoryCursor_ == 1) {
-                resetPlayerState(true);
-                screen_ = Screen::Playing;
+                resetPlayerState(true); screen_ = Screen::Playing;
             } else {
-                screen_ = activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup;
+                switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1);
             }
         }
     }
 
     void updateGameOverMenu() {
         if (input_.upPressed() || input_.downPressed()) { gameOverCursor_ = 1 - gameOverCursor_; sound_.playSelect(); }
-        else if (input_.back) { sound_.playSelect(); screen_ = activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup; }
+        else if (input_.back) { sound_.playSelect(); switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1); }
         else if (input_.confirm) {
             sound_.playSelect();
             if (gameOverCursor_ == 0) { resetPlayerState(true); screen_ = Screen::Playing; }
-            else screen_ = activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup;
+            else switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1);
         }
     }
 
-    // --- RENDER SCREENS ---
+    // --- RENDER ---
 
     void render(uint32_t nowMs) {
         switch (screen_) {
@@ -1181,36 +1145,201 @@ private:
                 st.trail = &trail_; st.moves = moves_; st.elapsedSec = elapsedSec_;
                 st.itemsCollected = itemsCollected_; st.nextOrderItem = nextOrderItem_;
                 st.goalUnlocked = goalUnlocked_; st.won = won_; st.followZoom = followZoom_;
-                st.nowMs = nowMs; st.bumpFlash = bumpFlash_;
+                st.nowMs = nowMs; st.shakeAmt = shakeAmt_; st.bumpFlash = bumpFlash_; st.sparks = &sparks_;
                 renderer_.renderGameplay(st);
 
-                if (screen_ == Screen::Paused)       renderPauseOverlay();
-                else if (screen_ == Screen::Victory) renderVictoryOverlay();
-                else if (screen_ == Screen::GameOver) renderGameOverOverlay();
+                if (screen_ == Screen::Paused)         renderPauseOverlay(nowMs);
+                else if (screen_ == Screen::Victory)   renderVictoryOverlay(nowMs);
+                else if (screen_ == Screen::GameOver)  renderGameOverOverlay(nowMs);
                 break;
             }
         }
 
-        // Toast notification overlay (for unlock hints / settings confirmations)
+        // Smooth cinematic PSP screen fade-in curtain!
+        if (transProgress_ < 1.0f) {
+            float fade = (1.0f - transProgress_) * (1.0f - transProgress_);
+            gfx_.drawFadeOverlay(static_cast<uint8_t>(std::clamp(fade * 145.0f, 0.0f, 255.0f)));
+        }
+
+        // Toast banner
         if (!toastText_.empty() && nowMs < toastExpireMs_) {
             ThemePalette pal = UiGfx::paletteFor(currentUiTheme());
-            int tw = std::min(450, gfx_.measureTextWidth(toastText_, FontSize::Small) + 28);
-            gfx_.drawGlassCard(240 - tw / 2, 218, tw, 22, 10, pal.cardSelected, pal.starGold, true, pal.starGold);
-            gfx_.drawTextCentered(240, 223, toastText_, FontSize::Small, pal.textPrimary, !pal.isLight);
+            int tw = std::min(454, gfx_.measureTextWidth(toastText_, FontSize::Small) + 28);
+            gfx_.drawGlassCard(240 - tw / 2, 214, tw, 24, 10, pal.cardSelected, pal.starGold, true, pal.starGold, nowMs);
+            gfx_.drawTextCentered(240, 220, toastText_, FontSize::Small, pal.textPrimary, !pal.isLight);
+        }
+
+        // Subtle DEV badge tucked cleanly in open space (never overlapping [SQ] Fit, Stars, or Titles!)
+        if (devMode_ && autoTestQueue_.empty()) {
+            bool inGame = (screen_ == Screen::Playing || screen_ == Screen::Paused);
+            int dx = inGame ? 384 : 438;
+            int dy = inGame ? 6 : 250;
+            gfx_.drawGlassCard(dx, dy, 34, 16, 6, {214, 48, 49, 225}, {255, 214, 68, 240}, false);
+            gfx_.drawTextCentered(dx + 17, dy + 1, "DEV", FontSize::Small, {255, 248, 220, 255}, false);
         }
 
         SDL_RenderPresent(sdlRenderer_);
+        stepAutoTestAfterPresent();
+    }
+
+    void loadAutoTestQueue() {
+        std::ifstream f("autotest.txt");
+        if (!f.good()) return;
+        std::string line;
+        while (std::getline(f, line)) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' ')) line.pop_back();
+            if (!line.empty() && line[0] != '#') autoTestQueue_.push_back(line);
+        }
+        if (!autoTestQueue_.empty()) {
+            devMode_ = true;
+            autoTestIdx_ = 0;
+            autoTestWaitFrames_ = 0;
+            applyAutoTestCommand(autoTestQueue_[0]);
+        }
+    }
+
+    void applyAutoTestCommand(const std::string& cmd) {
+        transProgress_ = 1.0f;
+        autoTestWaitFrames_ = 3;
+        if (cmd == "profile") {
+            screen_ = Screen::ProfileSelect;
+        } else if (cmd == "hub") {
+            screen_ = Screen::HubMenu;
+        } else if (cmd == "map" || cmd.rfind("map:", 0) == 0) {
+            int w = (cmd.size() > 4) ? std::clamp(std::atoi(cmd.c_str() + 4), 1, STORY_MAX_WORLDS) : 1;
+            mapWorldCursor_ = w;
+            mapScrollTarget_ = mapScrollCur_ = static_cast<float>(w - 1);
+            screen_ = Screen::StoryMap;
+        } else if (cmd.rfind("levels:", 0) == 0) {
+            selectedWorld_ = std::clamp(std::atoi(cmd.c_str() + 7), 1, STORY_MAX_WORLDS);
+            levelCursor_ = 0; levelScrollRow_ = 0;
+            screen_ = Screen::StoryLevels;
+        } else if (cmd.rfind("story:", 0) == 0) {
+            int w = 1, lv = 1;
+            std::sscanf(cmd.c_str() + 6, "%d:%d", &w, &lv);
+            startStoryLevel(w, lv);
+            // Populate half the optimal path into trail_ during autotest so we can visually inspect trail curves!
+            auto sol = grid_.shortestPath(grid_.startId, grid_.goalId);
+            if (sol.size() >= 4) {
+                trail_.clear();
+                size_t showN = std::max<size_t>(3, sol.size() * 2 / 3);
+                for (size_t i = 0; i < showN; ++i) trail_.push_back(sol[i]);
+                playerCell_ = trail_.back();
+                visualX_ = grid_.at(playerCell_).cx;
+                visualY_ = grid_.at(playerCell_).cy;
+            }
+            transProgress_ = 1.0f;
+        } else if (cmd == "custom") {
+            customCursor_ = 0; customScroll_ = 0;
+            screen_ = Screen::CustomSetup;
+        } else if (cmd.rfind("shape:", 0) == 0) {
+            std::string sh = cmd.substr(6);
+            MazeConfig cfg;
+            cfg.shape = shapeFromKey(sh);
+            cfg.size = 10; cfg.challenge = 50; cfg.wallStyle = WallStyle::Neon;
+            cfg.seed = "test_777";
+            startCustomMaze(cfg);
+            transProgress_ = 1.0f;
+        }
+    }
+
+    void stepAutoTestAfterPresent() {
+        if (autoTestQueue_.empty()) return;
+        if (autoTestWaitFrames_ > 0) {
+            --autoTestWaitFrames_;
+            return;
+        }
+        std::string safeName = autoTestQueue_[autoTestIdx_];
+        for (char& ch : safeName) if (ch == ':' || ch == '/' || ch == ' ') ch = '_';
+        char fname[96];
+        std::snprintf(fname, sizeof(fname), "shot_%02d_%s.bmp", autoTestIdx_ + 1, safeName.c_str());
+
+        SDL_Surface* surf = SDL_CreateRGBSurfaceWithFormat(0, UiGfx::SCREEN_W, UiGfx::SCREEN_H, 32, SDL_PIXELFORMAT_ARGB8888);
+        if (surf) {
+            bool captured = false;
+#ifdef __PSP__
+            void* fb = nullptr;
+            int bw = 0, pfmt = 0;
+            sceDisplayWaitVblankStart();
+            if (sceDisplayGetFrameBuf(&fb, &bw, &pfmt, PSP_DISPLAY_SETBUF_IMMEDIATE) == 0 && fb && bw >= UiGfx::SCREEN_W) {
+                uintptr_t raw = reinterpret_cast<uintptr_t>(fb) | 0x40000000u; // uncached VRAM pointer
+                auto* dstPixels = static_cast<uint32_t*>(surf->pixels);
+                int dstStride = surf->pitch / 4;
+                if (pfmt == PSP_DISPLAY_PIXEL_FORMAT_8888) {
+                    const auto* src = reinterpret_cast<const uint32_t*>(raw);
+                    for (int y = 0; y < UiGfx::SCREEN_H; ++y) {
+                        for (int x = 0; x < UiGfx::SCREEN_W; ++x) {
+                            uint32_t px = src[y * bw + x]; // PSP ABGR8888 -> R=low byte
+                            uint8_t r = static_cast<uint8_t>(px & 0xFFu);
+                            uint8_t g = static_cast<uint8_t>((px >> 8) & 0xFFu);
+                            uint8_t b = static_cast<uint8_t>((px >> 16) & 0xFFu);
+                            dstPixels[y * dstStride + x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                        }
+                    }
+                    captured = true;
+                } else if (pfmt == PSP_DISPLAY_PIXEL_FORMAT_565) {
+                    const auto* src = reinterpret_cast<const uint16_t*>(raw);
+                    for (int y = 0; y < UiGfx::SCREEN_H; ++y) {
+                        for (int x = 0; x < UiGfx::SCREEN_W; ++x) {
+                            uint16_t px = src[y * bw + x];
+                            uint8_t r = static_cast<uint8_t>((px & 0x1Fu) << 3);
+                            uint8_t g = static_cast<uint8_t>(((px >> 5) & 0x3Fu) << 2);
+                            uint8_t b = static_cast<uint8_t>(((px >> 11) & 0x1Fu) << 3);
+                            dstPixels[y * dstStride + x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                        }
+                    }
+                    captured = true;
+                } else if (pfmt == PSP_DISPLAY_PIXEL_FORMAT_5551) {
+                    const auto* src = reinterpret_cast<const uint16_t*>(raw);
+                    for (int y = 0; y < UiGfx::SCREEN_H; ++y) {
+                        for (int x = 0; x < UiGfx::SCREEN_W; ++x) {
+                            uint16_t px = src[y * bw + x];
+                            uint8_t r = static_cast<uint8_t>((px & 0x1Fu) << 3);
+                            uint8_t g = static_cast<uint8_t>(((px >> 5) & 0x1Fu) << 3);
+                            uint8_t b = static_cast<uint8_t>(((px >> 10) & 0x1Fu) << 3);
+                            dstPixels[y * dstStride + x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                        }
+                    }
+                    captured = true;
+                }
+            }
+#else
+            captured = (SDL_RenderReadPixels(sdlRenderer_, nullptr, SDL_PIXELFORMAT_ARGB8888, surf->pixels, surf->pitch) == 0);
+#endif
+            if (captured) {
+                SDL_SaveBMP(surf, fname);
+            } else {
+                std::ofstream log("autotest_err.txt", std::ios::app);
+                log << fname << ": framebuffer capture failed\n";
+            }
+            SDL_FreeSurface(surf);
+        }
+
+        ++autoTestIdx_;
+        if (autoTestIdx_ >= static_cast<int>(autoTestQueue_.size())) {
+            std::ofstream done("autotest_done.txt");
+            done << "ok\n";
+            running_ = false;
+        } else {
+            applyAutoTestCommand(autoTestQueue_[autoTestIdx_]);
+        }
     }
 
     void renderProfileSelect(uint32_t nowMs) {
         ThemeId uiTheme = currentUiTheme();
         ThemePalette pal = UiGfx::paletteFor(uiTheme);
-        gfx_.drawBackdrop(uiTheme, 0, nowMs);
+        gfx_.drawBackdrop(uiTheme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
-        gfx_.drawGlassCard(10, 8, 460, 42, 12, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawText(22, 13, "Kid Maze Explorer", FontSize::Title, pal.accent, !pal.isLight);
-        gfx_.drawText(24, 34, "Pick your explorer to begin!", FontSize::Small, pal.textMuted, false);
-        gfx_.drawPill(316, 16, 146, 26, std::string("[L/R] ") + themeDisplayName(uiTheme), true, pal, FontSize::Small);
+        gfx_.drawGlassCard(10 + ox, 8, 460, 42, 12, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawText(22 + ox, 12, "Kid Maze Explorer", FontSize::Title, pal.accent, !pal.isLight);
+        gfx_.drawText(24 + ox, 34, "Select your explorer to begin!", FontSize::Small, pal.textMuted, false);
+
+        // Theme pill with real L/R shoulder icons!
+        gfx_.drawGlassCard(314 + ox, 16, 146, 26, 12, pal.accent, {255, 255, 255, 230}, false);
+        gfx_.drawPsButton(PsBtn::L, 326 + ox, 29, 14);
+        gfx_.drawTextCentered(387 + ox, 22, themeDisplayName(uiTheme), FontSize::Small, pal.textOnAccent, false);
+        gfx_.drawPsButton(PsBtn::R, 448 + ox, 29, 14);
 
         int count = static_cast<int>(save_.profiles.size());
         bool canAdd = (count < MAX_PROFILES);
@@ -1218,87 +1347,91 @@ private:
         int rows = (totalSlots > 3) ? 2 : 1;
         int cardW = 142, cardH = (rows == 1) ? 148 : 88, gapX = 14, gapY = 10;
         int startY = (rows == 1) ? 74 : 62;
-        float bob = std::sin(nowMs * 0.0045f) * 2.5f;
+        float bob = std::sin(nowMs * 0.005f) * 2.5f;
 
         for (int i = 0; i < totalSlots; ++i) {
             int r = i / 3, c = i % 3;
             int rowCount = (r == 0) ? std::min(3, totalSlots) : (totalSlots - 3);
             int rx = (UiGfx::SCREEN_W - (rowCount * cardW + (rowCount - 1) * gapX)) / 2;
-            int x = rx + c * (cardW + gapX);
-            int y = startY + r * (cardH + gapY);
             bool sel = (i == profileCursor_);
+            int lift = sel ? -3 : 0;
+            int x = rx + c * (cardW + gapX) + ox;
+            int y = startY + r * (cardH + gapY) + lift;
 
             if (i < count) {
                 const PlayerProfile& p = save_.profiles[i];
                 ThemePalette pPal = UiGfx::paletteFor(p.theme);
                 gfx_.drawGlassCard(x, y, cardW, cardH, 14, sel ? pal.cardSelected : pal.cardFill,
-                                   sel ? pPal.accent : pal.cardBorder, sel, pPal.accent);
+                                   sel ? pPal.accent : pal.cardBorder, sel, pPal.accent, sel ? nowMs : 0);
                 if (rows == 1) {
+                    if (sel) gfx_.drawGlow(static_cast<float>(x + cardW / 2), static_cast<float>(y + 46), 34.0f, pPal.accent, !pal.isLight);
                     gfx_.drawSprite(gfx_.avatarTex(p.avatar), x + cardW / 2, y + 46 + (sel ? static_cast<int>(bob) : 0), sel ? 62 : 54);
-                    gfx_.drawTextCentered(x + cardW / 2, y + 84, p.name, FontSize::Heading, pal.textPrimary, !pal.isLight);
-                    gfx_.drawSprite(gfx_.starOnTex(), x + 30, y + 110, 14);
+                    gfx_.drawTextCentered(x + cardW / 2, y + 83, p.name, FontSize::Heading, pal.textPrimary, !pal.isLight);
+                    gfx_.drawSprite(gfx_.starOnTex(), x + 30, y + 109, 14);
                     char stBuf[40];
-                    std::snprintf(stBuf, sizeof(stBuf), "%d*  |  %d won", p.totalStoryStars(), p.totalSolved);
-                    gfx_.drawText(x + 41, y + 104, stBuf, FontSize::Small, pal.textMuted, false);
-                    gfx_.drawPill(x + 20, y + 122, cardW - 40, 18, themeDisplayName(p.theme), false, pPal, FontSize::Small);
+                    std::snprintf(stBuf, sizeof(stBuf), "%d  |  %d won", p.totalStoryStars(), p.totalSolved);
+                    gfx_.drawText(x + 41, y + 103, stBuf, FontSize::Small, pal.textMuted, false);
+                    gfx_.drawPill(x + 18, y + 121, cardW - 36, 19, themeDisplayName(p.theme), false, pPal, FontSize::Small);
                 } else {
                     gfx_.drawSprite(gfx_.avatarTex(p.avatar), x + 30, y + cardH / 2 + (sel ? static_cast<int>(bob * 0.6f) : 0), sel ? 46 : 42);
-                    gfx_.drawText(x + 58, y + 14, p.name, FontSize::Heading, pal.textPrimary, !pal.isLight);
-                    gfx_.drawSprite(gfx_.starOnTex(), x + 64, y + 42, 12);
+                    gfx_.drawText(x + 56, y + 13, p.name, FontSize::Heading, pal.textPrimary, !pal.isLight);
+                    gfx_.drawSprite(gfx_.starOnTex(), x + 63, y + 42, 12);
                     char stBuf[32];
-                    std::snprintf(stBuf, sizeof(stBuf), "%d*  (%d won)", p.totalStoryStars(), p.totalSolved);
-                    gfx_.drawText(x + 73, y + 36, stBuf, FontSize::Small, pal.textMuted, false);
-                    gfx_.drawText(x + 58, y + 58, themeDisplayName(p.theme), FontSize::Small, pPal.accent, false);
+                    std::snprintf(stBuf, sizeof(stBuf), "%d (%d won)", p.totalStoryStars(), p.totalSolved);
+                    gfx_.drawText(x + 72, y + 36, stBuf, FontSize::Small, pal.textMuted, false);
+                    gfx_.drawText(x + 56, y + 58, themeDisplayName(p.theme), FontSize::Small, pPal.accent, false);
                 }
             } else {
                 gfx_.drawGlassCard(x, y, cardW, cardH, 14, sel ? pal.cardSelected : pal.cardFill,
-                                   sel ? pal.accentAlt : pal.cardBorder, sel, pal.accentAlt);
+                                   sel ? pal.accentAlt : pal.cardBorder, sel, pal.accentAlt, sel ? nowMs : 0);
                 int cy = y + cardH / 2;
-                gfx_.drawSoftCircle(x + cardW / 2, cy - 14, 20, pal.accent);
-                gfx_.drawTextCentered(x + cardW / 2, cy - 26, "+", FontSize::Title, pal.textOnAccent, false);
-                gfx_.drawTextCentered(x + cardW / 2, cy + 14, "New Explorer", FontSize::Body, pal.textPrimary, !pal.isLight);
+                gfx_.drawGlow(static_cast<float>(x + cardW / 2), static_cast<float>(cy - 12), 24.0f, pal.accent, !pal.isLight);
+                gfx_.drawTextCentered(x + cardW / 2, cy - 26, "+", FontSize::Title, pal.accent, !pal.isLight);
+                gfx_.drawTextCentered(x + cardW / 2, cy + 12, "New Explorer", FontSize::Body, pal.textPrimary, !pal.isLight);
             }
         }
 
-        gfx_.drawGlassCard(10, 244, 460, 22, 8, pal.cardFill, pal.cardBorder, false);
-        std::string hint = "[X] Play   [Tri] Edit   [L/R] Theme   [Sq] Sound: " + std::string(sound_.isMuted() ? "OFF" : "ON");
-        if (count > 1 && profileCursor_ < count) hint += "   [SEL] Del";
-        gfx_.drawTextCentered(240, 249, hint, FontSize::Small, pal.textMuted, false);
+        gfx_.drawHintBar(244, {
+            {PsBtn::Cross, "Play"},
+            {PsBtn::Triangle, "Edit"},
+            {PsBtn::L, "Theme"},
+            {PsBtn::Square, sound_.isMuted() ? "Sound OFF" : "Sound ON"}
+        }, pal);
     }
 
     void renderProfileEditor(uint32_t nowMs) {
         ThemePalette pal = UiGfx::paletteFor(editDraft_.theme);
-        gfx_.drawBackdrop(editDraft_.theme, 0, nowMs);
+        gfx_.drawBackdrop(editDraft_.theme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
-        gfx_.drawGlassCard(12, 8, 456, 256, 14, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawText(24, 15, (editingProfileIdx_ >= 0) ? "Edit Explorer" : "Create New Explorer", FontSize::Heading, pal.accent, !pal.isLight);
+        gfx_.drawGlassCard(12 + ox, 8, 456, 232, 14, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawText(24 + ox, 15, (editingProfileIdx_ >= 0) ? "Edit Explorer" : "New Explorer", FontSize::Heading, pal.accent, !pal.isLight);
 
-        gfx_.drawGlassCard(195, 13, 180, 24, 8, pal.mazeFloor, pal.accent, editSection_ == 2, pal.accent);
-        gfx_.drawText(204, 18, editDraft_.name + (((nowMs / 450) % 2 == 0) ? "_" : ""), FontSize::Body, pal.textPrimary, !pal.isLight);
-        gfx_.drawSprite(gfx_.avatarTex(editDraft_.avatar), 400, 25, 26);
+        gfx_.drawGlassCard(188 + ox, 12, 186, 24, 8, pal.mazeFloor, pal.accent, editSection_ == 2, pal.accent, nowMs);
+        gfx_.drawText(198 + ox, 17, editDraft_.name + (((nowMs / 450) % 2 == 0) ? "_" : ""), FontSize::Body, pal.textPrimary, !pal.isLight);
+        gfx_.drawSprite(gfx_.avatarTex(editDraft_.avatar), 400 + ox, 24, 26);
 
-        gfx_.drawText(24, 44, "Icon:", FontSize::Small, editSection_ == 0 ? pal.accent : pal.textMuted, false);
+        gfx_.drawText(24 + ox, 44, "Icon:", FontSize::Small, editSection_ == 0 ? pal.accent : pal.textMuted, false);
         for (int i = 0; i < AVATAR_COUNT; ++i) {
-            int ax = 82 + i * 64, ay = 64;
+            int ax = 82 + i * 64 + ox, ay = 62;
             bool picked = (static_cast<int>(editDraft_.avatar) == i);
-            if (picked) gfx_.drawGlassCard(ax - 24, ay - 22, 48, 44, 12, pal.cardSelected, pal.accent, editSection_ == 0, pal.accent);
-            gfx_.drawSprite(gfx_.avatarTex(static_cast<AvatarId>(i)), ax, ay, picked ? 38 : 30, picked ? 255 : 195);
+            if (picked) gfx_.drawGlassCard(ax - 24, ay - 20, 48, 40, 12, pal.cardSelected, pal.accent, editSection_ == 0, pal.accent, nowMs);
+            gfx_.drawSprite(gfx_.avatarTex(static_cast<AvatarId>(i)), ax, ay, picked ? 36 : 28, picked ? 255 : 195);
         }
 
-        gfx_.drawText(24, 98, "Theme:", FontSize::Small, editSection_ == 1 ? pal.accent : pal.textMuted, false);
+        gfx_.drawText(24 + ox, 95, "Theme:", FontSize::Small, editSection_ == 1 ? pal.accent : pal.textMuted, false);
         for (int i = 0; i < THEME_COUNT; ++i) {
             ThemeId tid = static_cast<ThemeId>(i);
             ThemePalette tp = UiGfx::paletteFor(tid);
-            int tx = 74 + i * 96;
+            int tx = 74 + i * 96 + ox;
             bool picked = (editDraft_.theme == tid);
-            gfx_.drawPill(tx, 93, 90, 22, themeDisplayName(tid), picked, picked ? tp : pal, FontSize::Small);
-            if (editSection_ == 1 && picked) roundedRectangleRGBA(sdlRenderer_, tx - 2, 91, tx + 92, 117, 11, 255, 255, 255, 230);
+            gfx_.drawPill(tx, 90, 90, 22, themeDisplayName(tid), picked, picked ? tp : pal, FontSize::Small, (editSection_ == 1 && picked) ? nowMs : 0);
         }
 
-        gfx_.drawText(24, 122, "Name:", FontSize::Small, editSection_ == 2 ? pal.accent : pal.textMuted, false);
+        gfx_.drawText(24 + ox, 120, "Name:", FontSize::Small, editSection_ == 2 ? pal.accent : pal.textMuted, false);
         for (int r = 0; r < 3; ++r) {
             for (int c = 0; c < 10; ++c) {
-                int kx = 68 + c * 39, ky = 122 + r * 29;
+                int kx = 68 + c * 39 + ox, ky = 119 + r * 28;
                 bool sel = (editSection_ == 2 && oskRow_ == r && oskCol_ == c);
                 gfx_.drawGlassCard(kx, ky, 34, 24, 6, sel ? pal.accent : pal.mazeFloor,
                                    sel ? SDL_Color{255, 255, 255, 240} : pal.cardBorder, sel, pal.accent);
@@ -1307,34 +1440,43 @@ private:
             }
         }
 
-        gfx_.drawPill(150, 214, 180, 26, "Save Explorer", editSection_ == 3, pal, FontSize::Body);
-        gfx_.drawTextCentered(240, 246, "[X] Pick/Type   [Sq] Backspace   [START] Save   [O] Cancel", FontSize::Small, pal.textMuted, false);
+        gfx_.drawPill(150 + ox, 208, 180, 26, "Save Explorer", editSection_ == 3, pal, FontSize::Body, nowMs);
+
+        gfx_.drawHintBar(244, {
+            {PsBtn::Cross, "Type / Pick"},
+            {PsBtn::Square, "Backspace"},
+            {PsBtn::Circle, "Cancel"}
+        }, pal);
     }
 
     void renderHubMenu(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         ThemePalette pal = UiGfx::paletteFor(p.theme);
-        gfx_.drawBackdrop(p.theme, 0, nowMs);
+        gfx_.drawBackdrop(p.theme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
         // Top Explorer Profile Bar
-        gfx_.drawGlassCard(10, 6, 460, 40, 12, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawSprite(gfx_.avatarTex(p.avatar), 32, 26, 30);
-        gfx_.drawText(54, 10, p.name, FontSize::Heading, pal.textPrimary, !pal.isLight);
-        gfx_.drawSprite(gfx_.starOnTex(), 60, 34, 12);
+        gfx_.drawGlassCard(10 + ox, 6, 460, 40, 12, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawSprite(gfx_.avatarTex(p.avatar), 32 + ox, 26, 30);
+        gfx_.drawText(54 + ox, 9, p.name, FontSize::Heading, pal.textPrimary, !pal.isLight);
+        gfx_.drawSprite(gfx_.starOnTex(), 60 + ox, 34, 12);
         char stBuf[72];
         std::snprintf(stBuf, sizeof(stBuf), "%d / %d Stars  |  %d Solved", p.totalStoryStars(), STORY_MAX_STARS, p.totalSolved);
-        gfx_.drawText(70, 28, stBuf, FontSize::Small, pal.textMuted, false);
-        gfx_.drawPill(326, 14, 134, 24, std::string("[L/R] ") + themeDisplayName(p.theme), true, pal, FontSize::Small);
+        gfx_.drawText(70 + ox, 28, stBuf, FontSize::Small, pal.textMuted, false);
 
-        // 6 Dashboard Cards (2 columns x 3 rows)
+        gfx_.drawGlassCard(324 + ox, 14, 136, 24, 11, pal.accent, {255, 255, 255, 230}, false);
+        gfx_.drawPsButton(PsBtn::L, 336 + ox, 26, 13);
+        gfx_.drawTextCentered(392 + ox, 19, themeDisplayName(p.theme), FontSize::Small, pal.textOnAccent, false);
+        gfx_.drawPsButton(PsBtn::R, 448 + ox, 26, 13);
+
         int topWorld = 1;
-        for (int w = 1; w <= STORY_MAX_WORLDS; ++w) if (campaign::isWorldUnlocked(p, w)) topWorld = w;
-        ProfileUnlocks u = campaign::computeUnlocks(p);
+        for (int w = 1; w <= STORY_MAX_WORLDS; ++w) if (campaign::isWorldUnlocked(p, w, devMode_)) topWorld = w;
+        ProfileUnlocks u = campaign::computeUnlocks(p, devMode_);
         auto ach = campaign::computeAchievements(p);
 
         struct CardDesc { std::string title, sub; SDL_Texture* icon; SDL_Color glow; };
         char storySub[48], achSub[48], statSub[48], custSub[48];
-        std::snprintf(storySub, sizeof(storySub), "21 Worlds (650 Stages) - W%d", topWorld);
+        std::snprintf(storySub, sizeof(storySub), "21 Worlds (650) - At W%d", topWorld);
         std::snprintf(custSub,  sizeof(custSub),  "%d/21 Worlds Mastered", static_cast<int>(u.worldsMastered.size()));
         std::snprintf(achSub,   sizeof(achSub),   "%d / %d Medals Earned", ach.earnedCount, ach.totalCount);
         std::snprintf(statSub,  sizeof(statSub),  "%d Won | %d Records", p.totalSolved, static_cast<int>(p.customRecords.size()));
@@ -1344,203 +1486,196 @@ private:
             {"Custom Mazes",    custSub,  gfx_.avatarTex(p.avatar), pal.accent},
             {"Achievements",    achSub,   gfx_.medalTex(), pal.starGold},
             {"Stats & Records", statSub,  gfx_.trophyTex(), pal.accent},
-            {"Configuration",   "Theme, Sound, Zoom & Reset", gfx_.flagTex(), pal.accentAlt},
+            {"Configuration",   "Theme, Sound & Zoom", gfx_.flagTex(), pal.accentAlt},
             {"Switch Explorer", "Profiles, Avatars & Themes", gfx_.starOnTex(), pal.accentAlt}
         };
 
         for (int i = 0; i < 6; ++i) {
             int row = i / 2, col = i % 2;
-            int x = 14 + col * 230;
-            int y = 54 + row * 61;
-            int w = 222, h = 54;
             bool sel = (i == hubCursor_);
+            int x = 14 + col * 230 + ox;
+            int y = 54 + row * 61 + (sel ? -2 : 0);
+            int w = 222, h = 54;
 
             gfx_.drawGlassCard(x, y, w, h, 12, sel ? pal.cardSelected : pal.cardFill,
-                               sel ? cards[i].glow : pal.cardBorder, sel, cards[i].glow);
+                               sel ? cards[i].glow : pal.cardBorder, sel, cards[i].glow, sel ? nowMs : 0);
 
             if (i == 0 && cards[i].icon) {
-                gfx_.drawSpriteRect(cards[i].icon, x + 7, y + 7, 56, 40, 240);
-                roundedRectangleRGBA(sdlRenderer_, x + 7, y + 7, x + 63, y + 47, 5, pal.starGold.r, pal.starGold.g, pal.starGold.b, 220);
-                gfx_.drawText(x + 70, y + 11, cards[i].title, FontSize::Heading, pal.starGold, !pal.isLight);
-                gfx_.drawText(x + 70, y + 31, cards[i].sub, FontSize::Small, pal.textMuted, false);
+                gfx_.drawSpriteRect(cards[i].icon, x + 7, y + 7, 56, 40, 245);
+                gfx_.drawText(x + 70, y + 10, cards[i].title, FontSize::Heading, pal.starGold, !pal.isLight);
+                gfx_.drawText(x + 70, y + 30, cards[i].sub, FontSize::Small, pal.textMuted, false);
             } else {
-                gfx_.drawSprite(cards[i].icon, x + 30, y + 27, 34);
-                gfx_.drawText(x + 56, y + 11, cards[i].title, FontSize::Heading,
+                if (sel) gfx_.drawGlow(static_cast<float>(x + 30), static_cast<float>(y + 27), 20.0f, cards[i].glow, !pal.isLight);
+                gfx_.drawSprite(cards[i].icon, x + 30, y + 27, sel ? 36 : 32);
+                gfx_.drawText(x + 56, y + 10, cards[i].title, FontSize::Heading,
                               sel ? cards[i].glow : pal.textPrimary, !pal.isLight);
-                gfx_.drawText(x + 56, y + 31, cards[i].sub, FontSize::Small, pal.textMuted, false);
+                gfx_.drawText(x + 56, y + 30, cards[i].sub, FontSize::Small, pal.textMuted, false);
             }
         }
 
-        gfx_.drawGlassCard(10, 244, 460, 22, 8, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawTextCentered(240, 249, "[X] Open   [Tri] Edit Profile   [L/R] Theme   [Sq] Sound   [O] Switch",
-                              FontSize::Small, pal.textMuted, false);
+        gfx_.drawHintBar(244, {
+            {PsBtn::Cross, "Open"},
+            {PsBtn::Triangle, "Edit Profile"},
+            {PsBtn::L, "Theme"},
+            {PsBtn::Square, "Sound"},
+            {PsBtn::Circle, "Switch"}
+        }, pal);
     }
 
-    // --- UPWARD-SCROLLING 21-WORLD MARIO WORLD / CANDY CRUSH MAP ---
     void renderStoryMap(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         const auto& focusedW = campaign::getWorld(mapWorldCursor_);
         ThemePalette pal = UiGfx::paletteFor(p.theme, mapWorldCursor_);
-        gfx_.drawBackdrop(p.theme, mapWorldCursor_, nowMs);
+        gfx_.drawBackdrop(p.theme, mapWorldCursor_, nowMs, true);
+        int ox = slideOffsetX();
 
         // Top HUD bar
-        gfx_.drawGlassCard(8, 6, 464, 30, 10, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawText(18, 13, "Story World Map  (" + campaign::getActLabel(focusedW.act) + ")", FontSize::Body, pal.accent, !pal.isLight);
+        gfx_.drawGlassCard(8 + ox, 6, 464, 30, 10, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawText(18 + ox, 13, "Story World Map  (" + campaign::getActLabel(focusedW.act) + ")", FontSize::Body, pal.accent, !pal.isLight);
         char totBuf[48];
         std::snprintf(totBuf, sizeof(totBuf), "%d / %d Stars", p.totalStoryStars(), STORY_MAX_STARS);
-        gfx_.drawSprite(gfx_.starOnTex(), 364, 21, 14);
-        gfx_.drawText(374, 15, totBuf, FontSize::Small, pal.starGold, !pal.isLight);
+        gfx_.drawSprite(gfx_.starOnTex(), 360 + ox, 21, 14);
+        gfx_.drawText(370 + ox, 15, totBuf, FontSize::Small, pal.starGold, !pal.isLight);
 
-        // LEFT HALF (x: 10..248): Upward-scrolling winding path from World 1 (bottom) -> World 21 (top)!
+        // LEFT HALF: Upward-scrolling illuminated ribbon path (World 1 -> World 21!)
         SDL_Rect mapClip{8, 40, 242, 200};
         SDL_RenderSetClipRect(sdlRenderer_, &mapClip);
 
-        const float centerY = 148.0f;
+        const float centerY = 146.0f;
         const float nodeSpacing = 54.0f;
         auto nodePos = [&](int worldId) -> Vec2 {
-            // Higher worldId => smaller Y (scrolls UPWARD!)
             float idx = static_cast<float>(worldId - 1);
             float y = centerY - (idx - mapScrollCur_) * nodeSpacing;
-            // Winding S-curve path across the left column
-            float x = 126.0f + std::sin(idx * 0.92f) * 58.0f;
+            float x = 132.0f + std::sin(idx * 0.92f) * 44.0f + ox;
             return {x, y};
         };
 
-        // Draw glowing winding path connectors between consecutive worlds
+        // Glowing hardware-accelerated winding path connectors!
         for (int w = 1; w < STORY_MAX_WORLDS; ++w) {
-            Vec2 a = nodePos(w);
-            Vec2 b = nodePos(w + 1);
-            if ((a.y < 20 && b.y < 20) || (a.y > 260 && b.y > 260)) continue;
-            bool nextUnl = campaign::isWorldUnlocked(p, w + 1);
-            SDL_Color pathCol = nextUnl ? pal.starGold : SDL_Color{100, 115, 135, 140};
-            // Smooth curved stepping dots
-            for (int step = 0; step <= 8; ++step) {
-                float t = step / 8.0f;
-                float px = a.x + (b.x - a.x) * t;
-                float py = a.y + (b.y - a.y) * t;
-                filledCircleRGBA(sdlRenderer_, static_cast<Sint16>(px), static_cast<Sint16>(py),
-                                 nextUnl ? 3 : 2, pathCol.r, pathCol.g, pathCol.b, nextUnl ? 220 : 120);
-            }
+            Vec2 a = nodePos(w), b = nodePos(w + 1);
+            if ((a.y < 14 && b.y < 14) || (a.y > 266 && b.y > 266)) continue;
+            bool nextUnl = campaign::isWorldUnlocked(p, w + 1, devMode_);
+            SDL_Color pathCol = nextUnl ? pal.starGold : SDL_Color{110, 126, 148, 135};
+            if (nextUnl) gfx_.drawBeam(a.x, a.y, b.x, b.y, 7.5f, {255, 214, 68, 70}, true);
+            gfx_.drawBeam(a.x, a.y, b.x, b.y, nextUnl ? 3.2f : 2.0f, pathCol, false);
         }
 
-        // Draw World nodes (W1..W21)
         float pulse = 0.85f + 0.15f * std::sin(nowMs * 0.006f);
         for (int w = 1; w <= STORY_MAX_WORLDS; ++w) {
             Vec2 pos = nodePos(w);
-            if (pos.y < 14 || pos.y > 266) continue;
+            if (pos.y < 10 || pos.y > 268) continue;
             const auto& wi = campaign::getWorld(w);
-            bool unl = campaign::isWorldUnlocked(p, w);
+            bool unl = campaign::isWorldUnlocked(p, w, devMode_);
             bool sel = (w == mapWorldCursor_);
             bool mastered = p.getLevelStars(w, wi.levelCount) > 0;
 
-            int nw = sel ? 92 : 76;
-            int nh = sel ? 42 : 34;
+            char sTag[24];
+            std::snprintf(sTag, sizeof(sTag), "%d/%d", p.worldStars(w, wi.levelCount), wi.levelCount * 3);
+            int sTextW = unl ? gfx_.measureTextWidth(sTag, FontSize::Small) : 0;
+
+            int nw = std::max(sel ? 104 : 92, 58 + sTextW);
+            int nh = sel ? 42 : 36;
             int nx = static_cast<int>(pos.x) - nw / 2;
             int ny = static_cast<int>(pos.y) - nh / 2;
 
             SDL_Color rim = sel ? pal.starGold : (mastered ? SDL_Color{85, 239, 196, 235} : (unl ? wi.darkBiome.accent : SDL_Color{90, 102, 118, 190}));
             gfx_.drawGlassCard(nx, ny, nw, nh, 10,
                                unl ? (sel ? pal.cardSelected : pal.cardFill) : SDL_Color{22, 28, 36, 210},
-                               rim, sel, rim);
+                               rim, sel, rim, sel ? nowMs : 0);
 
-            // Mini World Artwork Thumbnail inside node!
-            if (SDL_Texture* wt = gfx_.worldTex(w)) {
-                gfx_.drawSpriteRect(wt, nx + 4, ny + 4, 30, nh - 8, unl ? 245 : 95);
-            }
+            gfx_.drawWorldThumb(w, nx + 5, ny + 5, 30, nh - 10, unl ? 245 : 95);
             char wTag[16];
             std::snprintf(wTag, sizeof(wTag), w == 21 ? "DLC" : "W%d", w);
-            gfx_.drawText(nx + 38, ny + 5, wTag, FontSize::Body, unl ? pal.textPrimary : pal.textMuted, !pal.isLight);
+            gfx_.drawText(nx + 39, ny + (sel ? 5 : 3), wTag, FontSize::Body, unl ? pal.textPrimary : pal.textMuted, !pal.isLight);
 
             if (unl) {
-                char sTag[24];
-                std::snprintf(sTag, sizeof(sTag), "%d/%d*", p.worldStars(w, wi.levelCount), wi.levelCount * 3);
-                gfx_.drawText(nx + 38, ny + (sel ? 21 : 17), sTag, FontSize::Small, pal.starGold, false);
+                gfx_.drawSprite(gfx_.starOnTex(), nx + 44, ny + (sel ? 29 : 25), 10);
+                gfx_.drawText(nx + 51, ny + (sel ? 22 : 18), sTag, FontSize::Small, pal.starGold, false);
             } else {
                 gfx_.drawSprite(gfx_.lockTex(), nx + nw - 14, ny + nh / 2, 16, 220);
             }
-
             if (sel) {
-                // Explorer avatar standing right beside the selected node!
-                gfx_.drawSprite(gfx_.avatarTex(p.avatar), nx - 12, static_cast<int>(pos.y - pulse * 2.0f), 24);
+                gfx_.drawGlow(static_cast<float>(nx - 12), pos.y, 16.0f, pal.accent, !pal.isLight);
+                gfx_.drawSprite(gfx_.avatarTex(p.avatar), nx - 12, static_cast<int>(pos.y - pulse * 2.0f), 26);
             }
         }
         SDL_RenderSetClipRect(sdlRenderer_, nullptr);
 
-        // RIGHT HALF (x: 254..472): Detailed Illustrated World Briefing Card!
-        bool fUnl = campaign::isWorldUnlocked(p, mapWorldCursor_);
+        // RIGHT HALF: Crisp Native Illustrated World Briefing Card!
+        bool fUnl = campaign::isWorldUnlocked(p, mapWorldCursor_, devMode_);
         int fStars = p.worldStars(mapWorldCursor_, focusedW.levelCount);
         int fMax = focusedW.levelCount * 3;
         int fReq = campaign::getRequiredStarsForWorld(mapWorldCursor_);
 
-        gfx_.drawGlassCard(254, 42, 218, 198, 14, pal.cardFill, fUnl ? focusedW.darkBiome.accent : pal.cardBorder, fUnl, focusedW.darkBiome.accent);
+        gfx_.drawGlassCard(254 + ox, 42, 218, 198, 14, pal.cardFill, fUnl ? focusedW.darkBiome.accent : pal.cardBorder, fUnl, focusedW.darkBiome.accent, fUnl ? nowMs : 0);
 
         if (SDL_Texture* wt = gfx_.worldTex(mapWorldCursor_)) {
-            gfx_.drawSpriteRect(wt, 262, 50, 202, 86, fUnl ? 255 : 115);
-            roundedRectangleRGBA(sdlRenderer_, 262, 50, 464, 136, 8,
-                                 focusedW.darkBiome.accent.r, focusedW.darkBiome.accent.g, focusedW.darkBiome.accent.b, 220);
+            gfx_.drawSpriteRect(wt, 262 + ox, 50, 202, 86, fUnl ? 255 : 115);
         }
-        if (!fUnl) gfx_.drawSprite(gfx_.lockTex(), 363, 93, 36, 235);
+        if (!fUnl) gfx_.drawSprite(gfx_.lockTex(), 363 + ox, 93, 36, 235);
 
         char titleBuf[64];
         std::snprintf(titleBuf, sizeof(titleBuf), "W%d: %s", focusedW.id, focusedW.name);
-        gfx_.drawTextCentered(363, 141, titleBuf, FontSize::Body, pal.textPrimary, !pal.isLight);
-        gfx_.drawTextCentered(363, 156, focusedW.debutTag, FontSize::Small, pal.accent, false);
+        gfx_.drawTextCentered(363 + ox, 140, titleBuf, FontSize::Body, pal.textPrimary, !pal.isLight);
+        gfx_.drawTextCentered(363 + ox, 155, focusedW.debutTag, FontSize::Small, pal.accent, false);
 
         char progBuf[64];
         if (fUnl) {
             std::snprintf(progBuf, sizeof(progBuf), "%d Stages  |  %d / %d Stars", focusedW.levelCount, fStars, fMax);
-            gfx_.drawTextCentered(363, 171, progBuf, FontSize::Small, pal.starGold, false);
+            gfx_.drawTextCentered(363 + ox, 170, progBuf, FontSize::Small, pal.starGold, false);
         } else {
-            std::snprintf(progBuf, sizeof(progBuf), "Requires %d Stars + Clear W%d", fReq, (mapWorldCursor_ == 21 ? 15 : mapWorldCursor_ - 1));
-            gfx_.drawTextCentered(363, 171, progBuf, FontSize::Small, {255, 132, 112, 255}, false);
+            std::snprintf(progBuf, sizeof(progBuf), "Need %d Stars + Clear W%d", fReq, (mapWorldCursor_ == 21 ? 15 : mapWorldCursor_ - 1));
+            gfx_.drawTextCentered(363 + ox, 170, progBuf, FontSize::Small, {255, 132, 112, 255}, false);
         }
 
-        // Unlock reward preview
         std::string unlShort = focusedW.unlockLabel;
-        if (unlShort.size() > 34) unlShort = unlShort.substr(0, 32) + "..";
-        gfx_.drawTextCentered(363, 187, unlShort, FontSize::Small, pal.textMuted, false);
+        if (unlShort.size() > 29) unlShort = unlShort.substr(0, 27) + "...";
+        gfx_.drawTextCentered(363 + ox, 186, unlShort, FontSize::Small, pal.textMuted, false);
 
-        gfx_.drawPill(278, 205, 170, 26, fUnl ? "Enter World [X]" : "Locked", fUnl, pal, FontSize::Body);
+        gfx_.drawPill(278 + ox, 204, 170, 26, fUnl ? "Enter World" : "Locked", fUnl, pal, FontSize::Body, fUnl ? nowMs : 0);
 
-        gfx_.drawGlassCard(8, 246, 464, 20, 8, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawTextCentered(240, 250, "[UP/DOWN] Climb Worlds (1->21)   [L/R] Jump Act   [X] Enter   [O] Back", FontSize::Small, pal.textMuted, false);
+        gfx_.drawHintBar(244, {
+            {PsBtn::Cross, "Enter World"},
+            {PsBtn::L, "Prev Act"},
+            {PsBtn::R, "Next Act"},
+            {PsBtn::Circle, "Hub"}
+        }, pal);
     }
 
     void renderStoryLevels(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         const auto& w = campaign::getWorld(selectedWorld_);
         ThemePalette pal = UiGfx::paletteFor(p.theme, selectedWorld_);
-        gfx_.drawBackdrop(p.theme, selectedWorld_, nowMs);
+        gfx_.drawBackdrop(p.theme, selectedWorld_, nowMs, true);
+        int ox = slideOffsetX();
 
-        // Header
-        gfx_.drawGlassCard(8, 6, 464, 36, 10, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawGlassCard(8 + ox, 6, 464, 36, 10, pal.cardFill, pal.cardBorder, false);
         char hdr[72];
         std::snprintf(hdr, sizeof(hdr), "World %d: %s  (%d/%d Stars)",
                       w.id, w.name, p.worldStars(w.id, w.levelCount), w.levelCount * 3);
-        gfx_.drawText(18, 10, hdr, FontSize::Body, pal.accent, !pal.isLight);
+        gfx_.drawText(18 + ox, 9, hdr, FontSize::Body, pal.accent, !pal.isLight);
         std::string subLine = (w.id == 21) ? campaign::getWorld21TierLabel(levelCursor_ + 1)
                             : (w.id == 20 ? campaign::getWorld20TierLabel(levelCursor_ + 1) : std::string(w.subtitle));
-        gfx_.drawText(18, 26, subLine, FontSize::Small, pal.textMuted, false);
+        gfx_.drawText(18 + ox, 25, subLine, FontSize::Small, pal.textMuted, false);
 
-        // 3 visible rows x 5 columns (supports 10..150 stages seamlessly!)
-        int maxUnl = p.highestUnlockedLevel(selectedWorld_, w.levelCount);
+        int maxUnl = devMode_ ? w.levelCount : p.highestUnlockedLevel(selectedWorld_, w.levelCount);
         for (int visR = 0; visR < 3; ++visR) {
             int row = levelScrollRow_ + visR;
             for (int col = 0; col < 5; ++col) {
                 int idx = row * 5 + col;
                 if (idx >= w.levelCount) continue;
-                int bx = 18 + col * 90;
-                int by = 48 + visR * 48;
                 bool sel = (idx == levelCursor_);
                 bool unl = (idx + 1 <= maxUnl);
+                int bx = 18 + col * 90 + ox;
+                int by = 48 + visR * 48 + (sel ? -2 : 0);
 
                 gfx_.drawGlassCard(bx, by, 82, 42, 9,
                                    unl ? (sel ? pal.cardSelected : pal.cardFill) : SDL_Color{22, 28, 34, 195},
                                    sel ? pal.starGold : (unl ? pal.cardBorder : SDL_Color{80, 92, 108, 175}),
-                                   sel, pal.starGold);
+                                   sel, pal.starGold, sel ? nowMs : 0);
 
                 char lbl[16];
-                std::snprintf(lbl, sizeof(lbl), "%d-%d", w.id, idx + 1);
+                std::snprintf(lbl, sizeof(lbl), "%d - %d", w.id, idx + 1);
                 gfx_.drawTextCentered(bx + 41, by + 5, lbl, FontSize::Body, unl ? pal.textPrimary : pal.textMuted, !pal.isLight);
 
                 if (unl) {
@@ -1554,39 +1689,44 @@ private:
             }
         }
 
-        // Selected Stage Briefing Card
         MazeConfig cfg = campaign::getStoryLevelConfig(selectedWorld_, levelCursor_ + 1);
         auto badges = campaign::getLevelBadges(cfg);
         std::string badgeStr;
         for (size_t i = 0; i < badges.size() && i < 6; ++i) {
-            if (i > 0) badgeStr += " | ";
+            if (i > 0) badgeStr += "  |  ";
             badgeStr += badges[i];
         }
-        gfx_.drawGlassCard(10, 196, 460, 42, 10, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawGlassCard(10 + ox, 196, 460, 42, 10, pal.cardFill, pal.cardBorder, false);
         char stHdr[72];
-        std::snprintf(stHdr, sizeof(stHdr), "Stage %d/%d  -  Challenge %d%%  (%s)",
+        std::snprintf(stHdr, sizeof(stHdr), "Stage %d / %d   -   Challenge %d%%  (%s)",
                       levelCursor_ + 1, w.levelCount, cfg.challenge, styleLabel(cfg.style));
-        gfx_.drawText(20, 201, stHdr, FontSize::Body, pal.starGold, !pal.isLight);
-        gfx_.drawText(20, 219, badgeStr, FontSize::Small, pal.textPrimary, false);
+        gfx_.drawText(20 + ox, 201, stHdr, FontSize::Body, pal.starGold, !pal.isLight);
+        gfx_.drawText(20 + ox, 219, badgeStr, FontSize::Small, pal.textPrimary, false);
 
-        gfx_.drawTextCentered(240, 246, "[X] Play Stage   [L/R] Jump 15   [O] World Map", FontSize::Small, pal.textMuted, false);
+        gfx_.drawHintBar(244, {
+            {PsBtn::Cross, "Play Stage"},
+            {PsBtn::L, "-15"},
+            {PsBtn::R, "+15"},
+            {PsBtn::Circle, "World Map"}
+        }, pal);
     }
 
     void renderCustomMenu(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         ThemePalette pal = UiGfx::paletteFor(p.theme);
-        ProfileUnlocks u = campaign::computeUnlocks(p);
-        gfx_.drawBackdrop(p.theme, 0, nowMs);
+        ProfileUnlocks u = campaign::computeUnlocks(p, devMode_);
+        gfx_.drawBackdrop(p.theme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
-        gfx_.drawGlassCard(8, 6, 464, 260, 14, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawText(20, 12, "Custom Maze Explorer", FontSize::Heading, pal.accent, !pal.isLight);
+        gfx_.drawGlassCard(8 + ox, 6, 464, 234, 14, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawText(20 + ox, 11, "Custom Maze Explorer", FontSize::Heading, pal.accent, !pal.isLight);
 
         int diff = customCfg_.estimatedDifficultyPct();
         char diffBuf[48];
         std::snprintf(diffBuf, sizeof(diffBuf), "Difficulty: %d%%  |  Seed #%s", diff, customCfg_.seed.c_str());
-        gfx_.drawTextRight(458, 15, diffBuf, FontSize::Small, diff >= 80 ? SDL_Color{255, 118, 92, 255} : pal.starGold, false);
+        gfx_.drawTextRight(458 + ox, 14, diffBuf, FontSize::Small, diff >= 80 ? SDL_Color{255, 118, 92, 255} : pal.starGold, false);
 
-        struct RowDef { std::string label, val; bool locked; int reqW; };
+        struct RowDef { std::string label, val; bool locked; };
         std::string starOrd = (customCfg_.collectibleOrder == CollectibleOrder::Ordered)
             ? ("1->2->3 (" + std::to_string(customCfg_.collectibleCount) + ")")
             : ("Any (" + std::to_string(customCfg_.collectibleCount) + ")");
@@ -1594,110 +1734,112 @@ private:
                              : (customCfg_.invisible ? (std::string("Invisible (") + invisLabel(customCfg_.invisibleMode) + ")") : "OFF");
 
         const RowDef rows[21] = {
-            {"Shape",           shapeLabel(customCfg_.shape), false, 0},
-            {"Grid Mesh",       meshLabel(customCfg_.mesh), !u.meshes[1] && customCfg_.mesh == MazeMesh::Auto, 8},
-            {"Wall Style",      wallStyleLabel(customCfg_.wallStyle), false, 0},
-            {"Personality",     styleLabel(customCfg_.style), false, 0},
-            {"Maze Size",       std::to_string(customCfg_.size) + " x " + std::to_string(customCfg_.size), false, 0},
-            {"Challenge",       std::to_string(customCfg_.challenge) + "%", false, 0},
-            {"Star Hunt",       u.collectibles ? (customCfg_.collectibles ? "ON" : "OFF") : "LOCKED (W4)", !u.collectibles, 4},
-            {"Star Order",      u.collectibles ? starOrd : "LOCKED (W4)", !u.collectibles, 4},
-            {"Trap Loops",      u.loops ? (customCfg_.loops ? "ON" : "OFF") : "LOCKED (W5)", !u.loops, 5},
-            {"3D Weave Bridges",u.weave ? (customCfg_.weave ? "ON" : "OFF") : "LOCKED (W5)", !u.weave, 5},
-            {"Fog of War",      u.fog ? (customCfg_.fog ? "ON" : "OFF") : "LOCKED (W6)", !u.fog, 6},
-            {"Fog Trace",       u.fog ? traceLabel(customCfg_.fogTrace) : "LOCKED (W6)", !u.fog, 6},
-            {"Paint Swirl",     u.paintSwirl ? (customCfg_.paintSwirl ? "ON" : "OFF") : "LOCKED (W7)", !u.paintSwirl, 7},
-            {"Rotating Maze",   u.rotating ? (customCfg_.rotating ? "ON" : "OFF") : "LOCKED (W7)", !u.rotating, 7},
-            {"Shifting Waves",  u.shifting ? (customCfg_.shifting ? "ON" : "OFF") : "LOCKED (W8)", !u.shifting, 8},
-            {"Turnstile Doors", u.turnstiles ? (customCfg_.turnstiles ? "ON" : "OFF") : "LOCKED (W9)", !u.turnstiles, 9},
-            {"Sliding Lanes",   u.sliding ? (customCfg_.sliding ? "ON" : "OFF") : "LOCKED (W10)", !u.sliding, 10},
-            {"Cat & Mouse",     u.catMouse ? (customCfg_.catMouse ? "ON" : "OFF") : "LOCKED (W11)", !u.catMouse, 11},
-            {"Maze Snake",      u.snake ? (customCfg_.snake ? "ON" : "OFF") : "LOCKED (W12)", !u.snake, 12},
-            {"Slither / Invis", (u.slitherWalls || u.invisible) ? dynExtra : "LOCKED (W13/14)", !u.slitherWalls && !u.invisible, 13},
-            {"Launch Custom Maze!", "PLAY", false, 0}
+            {"Shape",           shapeLabel(customCfg_.shape), false},
+            {"Grid Mesh",       meshLabel(customCfg_.mesh), !u.meshes[1] && customCfg_.mesh == MazeMesh::Auto},
+            {"Wall Style",      wallStyleLabel(customCfg_.wallStyle), false},
+            {"Personality",     styleLabel(customCfg_.style), false},
+            {"Maze Size",       std::to_string(customCfg_.size) + " x " + std::to_string(customCfg_.size), false},
+            {"Challenge",       std::to_string(customCfg_.challenge) + "%", false},
+            {"Star Hunt",       u.collectibles ? (customCfg_.collectibles ? "ON" : "OFF") : "LOCKED (W4)", !u.collectibles},
+            {"Star Order",      u.collectibles ? starOrd : "LOCKED (W4)", !u.collectibles},
+            {"Trap Loops",      u.loops ? (customCfg_.loops ? "ON" : "OFF") : "LOCKED (W5)", !u.loops},
+            {"3D Weave Bridges",u.weave ? (customCfg_.weave ? "ON" : "OFF") : "LOCKED (W5)", !u.weave},
+            {"Fog of War",      u.fog ? (customCfg_.fog ? "ON" : "OFF") : "LOCKED (W6)", !u.fog},
+            {"Fog Trace",       u.fog ? traceLabel(customCfg_.fogTrace) : "LOCKED (W6)", !u.fog},
+            {"Paint Swirl",     u.paintSwirl ? (customCfg_.paintSwirl ? "ON" : "OFF") : "LOCKED (W7)", !u.paintSwirl},
+            {"Rotating Maze",   u.rotating ? (customCfg_.rotating ? "ON" : "OFF") : "LOCKED (W7)", !u.rotating},
+            {"Shifting Waves",  u.shifting ? (customCfg_.shifting ? "ON" : "OFF") : "LOCKED (W8)", !u.shifting},
+            {"Turnstile Doors", u.turnstiles ? (customCfg_.turnstiles ? "ON" : "OFF") : "LOCKED (W9)", !u.turnstiles},
+            {"Sliding Lanes",   u.sliding ? (customCfg_.sliding ? "ON" : "OFF") : "LOCKED (W10)", !u.sliding},
+            {"Cat & Mouse",     u.catMouse ? (customCfg_.catMouse ? "ON" : "OFF") : "LOCKED (W11)", !u.catMouse},
+            {"Maze Snake",      u.snake ? (customCfg_.snake ? "ON" : "OFF") : "LOCKED (W12)", !u.snake},
+            {"Slither / Invis", (u.slitherWalls || u.invisible) ? dynExtra : "LOCKED (W13/14)", !u.slitherWalls && !u.invisible},
+            {"Launch Custom Maze!", "PLAY", false}
         };
 
-        constexpr int VISIBLE = 9;
-        for (int v = 0; v < VISIBLE; ++v) {
+        for (int v = 0; v < 9; ++v) {
             int i = customScroll_ + v;
             if (i >= 21) break;
             int y = 35 + v * 22;
             bool sel = (i == customCursor_);
             if (i == 20) {
-                gfx_.drawPill(110, y, 260, 21, "Launch Custom Maze!", sel, pal, FontSize::Body);
+                gfx_.drawPill(110 + ox, y, 260, 21, "Launch Custom Maze!", sel, pal, FontSize::Body, sel ? nowMs : 0);
             } else {
                 SDL_Color fill = sel ? pal.accent : (rows[i].locked ? SDL_Color{20, 26, 34, 185} : pal.mazeFloor);
-                gfx_.drawGlassCard(20, y, 440, 19, 6, fill, sel ? SDL_Color{255, 255, 255, 235} : pal.cardBorder, sel, pal.accent);
-                gfx_.drawText(30, y + 3, rows[i].label, FontSize::Small,
+                gfx_.drawGlassCard(20 + ox, y, 440, 19, 7, fill, sel ? SDL_Color{255, 255, 255, 235} : pal.cardBorder, sel, pal.accent, sel ? nowMs : 0);
+                gfx_.drawText(30 + ox, y + 3, rows[i].label, FontSize::Small,
                               sel ? pal.textOnAccent : (rows[i].locked ? pal.textMuted : pal.textPrimary), false);
-                if (rows[i].locked) {
-                    gfx_.drawSprite(gfx_.lockTex(), 335, y + 9, 13, 210);
-                }
+                if (rows[i].locked) gfx_.drawSprite(gfx_.lockTex(), 335 + ox, y + 9, 13, 210);
                 std::string val = rows[i].locked ? rows[i].val : ("<  " + rows[i].val + "  >");
-                gfx_.drawTextRight(450, y + 3, val, FontSize::Small,
+                gfx_.drawTextRight(450 + ox, y + 3, val, FontSize::Small,
                                    sel ? pal.textOnAccent : (rows[i].locked ? pal.textMuted : pal.accent), false);
             }
         }
 
-        gfx_.drawTextCentered(240, 249, "[</>] Change   [L/R] New Seed   [START] Play   [O] Back", FontSize::Small, pal.textMuted, false);
+        gfx_.drawHintBar(244, {
+            {PsBtn::Cross, "Change"},
+            {PsBtn::L, "New Seed"},
+            {PsBtn::Circle, "Back"}
+        }, pal);
     }
 
     void renderAchievements(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         ThemePalette pal = UiGfx::paletteFor(p.theme);
-        gfx_.drawBackdrop(p.theme, 0, nowMs);
+        gfx_.drawBackdrop(p.theme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
-        gfx_.drawGlassCard(8, 6, 464, 260, 14, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawSprite(gfx_.medalTex(), 26, 22, 22);
+        gfx_.drawGlassCard(8 + ox, 6, 464, 234, 14, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawSprite(gfx_.medalTex(), 26 + ox, 22, 22);
         char hdr[64];
         std::snprintf(hdr, sizeof(hdr), "Achievements  (%d / %d Medals)", achCache_.earnedCount, achCache_.totalCount);
-        gfx_.drawText(42, 13, hdr, FontSize::Heading, pal.starGold, !pal.isLight);
+        gfx_.drawText(42 + ox, 13, hdr, FontSize::Heading, pal.starGold, !pal.isLight);
 
         static constexpr const char* TABS[7] = {"All", "Earned", "Locked", "Miles", "Story", "Mech", "Custom"};
         for (int i = 0; i < 7; ++i) {
-            gfx_.drawPill(16 + i * 64, 36, 60, 18, TABS[i], i == achFilter_, pal, FontSize::Small);
+            gfx_.drawPill(16 + i * 64 + ox, 36, 60, 18, TABS[i], i == achFilter_, pal, FontSize::Small);
         }
 
         auto list = filteredAchievements();
         if (list.empty()) {
-            gfx_.drawTextCentered(240, 130, "No medals in this filter yet — keep exploring!", FontSize::Body, pal.textMuted, false);
+            gfx_.drawTextCentered(240 + ox, 130, "No medals in this filter yet - keep exploring!", FontSize::Body, pal.textMuted, false);
         } else {
             for (int v = 0; v < 5; ++v) {
                 int idx = achScroll_ + v;
                 if (idx >= static_cast<int>(list.size())) break;
                 const AchievementEntry* a = list[idx];
-                int y = 60 + v * 36;
+                int y = 60 + v * 35;
                 bool sel = (idx == achCursor_);
                 SDL_Color tc = tierColor(a->tier);
-                gfx_.drawGlassCard(18, y, 444, 32, 8,
+                gfx_.drawGlassCard(18 + ox, y, 444, 31, 8,
                                    sel ? pal.cardSelected : (a->unlocked ? pal.mazeFloor : SDL_Color{18, 24, 32, 190}),
-                                   sel ? tc : (a->unlocked ? tc : pal.cardBorder), sel, tc);
-                gfx_.drawSprite(a->unlocked ? gfx_.medalTex() : gfx_.lockTex(), 36, y + 16, 22, a->unlocked ? 255 : 170);
-                gfx_.drawText(54, y + 4, a->name, FontSize::Body, a->unlocked ? tc : pal.textMuted, !pal.isLight);
-                gfx_.drawText(54, y + 18, a->desc, FontSize::Small, pal.textMuted, false);
-                gfx_.drawTextRight(452, y + 10, a->unlocked ? "EARNED" : "LOCKED", FontSize::Small,
+                                   sel ? tc : (a->unlocked ? tc : pal.cardBorder), sel, tc, sel ? nowMs : 0);
+                gfx_.drawSprite(a->unlocked ? gfx_.medalTex() : gfx_.lockTex(), 36 + ox, y + 15, 22, a->unlocked ? 255 : 170);
+                gfx_.drawText(54 + ox, y + 3, a->name, FontSize::Body, a->unlocked ? tc : pal.textMuted, !pal.isLight);
+                gfx_.drawText(54 + ox, y + 17, a->desc, FontSize::Small, pal.textMuted, false);
+                gfx_.drawTextRight(452 + ox, y + 9, a->unlocked ? "EARNED" : "LOCKED", FontSize::Small,
                                    a->unlocked ? pal.starGold : pal.textMuted, false);
             }
         }
-        gfx_.drawTextCentered(240, 249, "[L/R] Filter Category   [UP/DOWN] Scroll   [O] Back", FontSize::Small, pal.textMuted, false);
+        gfx_.drawHintBar(244, {{PsBtn::L, "Prev Tab"}, {PsBtn::R, "Next Tab"}, {PsBtn::Circle, "Back"}}, pal);
     }
 
     void renderStats(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         ThemePalette pal = UiGfx::paletteFor(p.theme);
-        gfx_.drawBackdrop(p.theme, 0, nowMs);
+        gfx_.drawBackdrop(p.theme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
-        gfx_.drawGlassCard(8, 6, 464, 260, 14, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawSprite(gfx_.avatarTex(p.avatar), 28, 24, 26);
-        gfx_.drawText(46, 14, p.name + "'s Statistics & Records", FontSize::Heading, pal.accent, !pal.isLight);
+        gfx_.drawGlassCard(8 + ox, 6, 464, 234, 14, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawSprite(gfx_.avatarTex(p.avatar), 28 + ox, 24, 26);
+        gfx_.drawText(46 + ox, 14, p.name + "'s Statistics & Records", FontSize::Heading, pal.accent, !pal.isLight);
 
-        gfx_.drawPill(280, 13, 86, 20, "Overview", statsTab_ == 0, pal, FontSize::Small);
-        gfx_.drawPill(372, 13, 86, 20, "Records",  statsTab_ == 1, pal, FontSize::Small);
+        gfx_.drawPill(280 + ox, 13, 86, 20, "Overview", statsTab_ == 0, pal, FontSize::Small);
+        gfx_.drawPill(372 + ox, 13, 86, 20, "Records",  statsTab_ == 1, pal, FontSize::Small);
 
         if (statsTab_ == 0) {
             ProfileUnlocks u = campaign::computeUnlocks(p);
-            int mins = p.totalTimeSec / 60;
-            int secs = p.totalTimeSec % 60;
+            int mins = p.totalTimeSec / 60, secs = p.totalTimeSec % 60;
             char tBuf[32]; std::snprintf(tBuf, sizeof(tBuf), "%dm %02ds", mins, secs);
 
             const std::pair<std::string, std::string> stats[8] = {
@@ -1712,50 +1854,51 @@ private:
             };
             for (int i = 0; i < 8; ++i) {
                 int col = i % 2, row = i / 2;
-                int x = 20 + col * 224, y = 46 + row * 47;
+                int x = 20 + col * 224 + ox, y = 45 + row * 47;
                 gfx_.drawGlassCard(x, y, 216, 40, 10, pal.mazeFloor, pal.cardBorder, false);
-                gfx_.drawText(x + 12, y + 6, stats[i].first, FontSize::Small, pal.textMuted, false);
-                gfx_.drawText(x + 12, y + 20, stats[i].second, FontSize::Heading, pal.accent, !pal.isLight);
+                gfx_.drawText(x + 12, y + 5, stats[i].first, FontSize::Small, pal.textMuted, false);
+                gfx_.drawText(x + 12, y + 19, stats[i].second, FontSize::Heading, pal.accent, !pal.isLight);
             }
-            gfx_.drawTextCentered(240, 249, "[L/R] Switch Tab   [O] Back", FontSize::Small, pal.textMuted, false);
+            gfx_.drawHintBar(244, {{PsBtn::L, "Records"}, {PsBtn::Circle, "Back"}}, pal);
         } else {
             const auto& recs = p.customRecords;
             if (recs.empty()) {
-                gfx_.drawTextCentered(240, 130, "Solve Custom Mazes to save replayable seed records!", FontSize::Body, pal.textMuted, false);
+                gfx_.drawTextCentered(240 + ox, 130, "Solve Custom Mazes to save replayable seed records!", FontSize::Body, pal.textMuted, false);
             } else {
                 for (int v = 0; v < 5; ++v) {
                     int idx = statsScroll_ + v;
                     if (idx >= static_cast<int>(recs.size())) break;
                     const auto& cr = recs[idx];
-                    int y = 46 + v * 38;
+                    int y = 45 + v * 37;
                     bool sel = (idx == statsCursor_);
-                    gfx_.drawGlassCard(18, y, 444, 34, 8, sel ? pal.cardSelected : pal.mazeFloor,
-                                       sel ? pal.starGold : pal.cardBorder, sel, pal.starGold);
+                    gfx_.drawGlassCard(18 + ox, y, 444, 33, 8, sel ? pal.cardSelected : pal.mazeFloor,
+                                       sel ? pal.starGold : pal.cardBorder, sel, pal.starGold, sel ? nowMs : 0);
                     char line1[80];
-                    std::snprintf(line1, sizeof(line1), "%s %dx%d (%d%%)  -  Seed #%s",
+                    std::snprintf(line1, sizeof(line1), "%s %dx%d (%d%%) - Seed #%s",
                                   shapeLabel(cr.shape), cr.size, cr.size, cr.challenge, cr.seed.c_str());
-                    gfx_.drawText(28, y + 4, line1, FontSize::Body, pal.textPrimary, !pal.isLight);
+                    gfx_.drawText(28 + ox, y + 4, line1, FontSize::Body, pal.textPrimary, !pal.isLight);
                     char line2[80];
-                    std::snprintf(line2, sizeof(line2), "Best: %d Moves  |  %.1fs  |  %dth pct",
+                    std::snprintf(line2, sizeof(line2), "Best: %d Moves | %.1fs | %dth pct",
                                   cr.bestMoves, cr.bestTimeSec, cr.bestPercentile);
-                    gfx_.drawText(28, y + 20, line2, FontSize::Small, pal.textMuted, false);
+                    gfx_.drawText(28 + ox, y + 19, line2, FontSize::Small, pal.textMuted, false);
                     for (int s = 0; s < 3; ++s) {
-                        gfx_.drawSprite(s < cr.bestStars ? gfx_.starOnTex() : gfx_.starOffTex(), 406 + s * 18, y + 17, 15);
+                        gfx_.drawSprite(s < cr.bestStars ? gfx_.starOnTex() : gfx_.starOffTex(), 406 + s * 18 + ox, y + 16, 15);
                     }
                 }
             }
-            gfx_.drawTextCentered(240, 249, "[X] Replay Exact Seed   [L/R] Overview   [O] Back", FontSize::Small, pal.textMuted, false);
+            gfx_.drawHintBar(244, {{PsBtn::Cross, "Replay Seed"}, {PsBtn::L, "Overview"}, {PsBtn::Circle, "Back"}}, pal);
         }
     }
 
     void renderSettings(uint32_t nowMs) {
         const PlayerProfile& p = save_.active();
         ThemePalette pal = UiGfx::paletteFor(p.theme);
-        gfx_.drawBackdrop(p.theme, 0, nowMs);
+        gfx_.drawBackdrop(p.theme, 0, nowMs, true);
+        int ox = slideOffsetX();
 
-        gfx_.drawGlassCard(10, 8, 460, 256, 14, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawText(24, 16, "Configuration", FontSize::Heading, pal.accent, !pal.isLight);
-        gfx_.drawTextRight(456, 18, "Explorer: " + p.name, FontSize::Small, pal.textMuted, false);
+        gfx_.drawGlassCard(10 + ox, 8, 460, 232, 14, pal.cardFill, pal.cardBorder, false);
+        gfx_.drawText(24 + ox, 15, "Configuration", FontSize::Heading, pal.accent, !pal.isLight);
+        gfx_.drawTextRight(456 + ox, 17, "Explorer: " + p.name, FontSize::Small, pal.textMuted, false);
 
         static constexpr const char* SENS[3] = {"Low (Wide Deadzone)", "Medium (Balanced)", "High (Responsive)"};
         const std::pair<std::string, std::string> rows[6] = {
@@ -1764,33 +1907,31 @@ private:
             {"Auto-Zoom Big Mazes", save_.settings.autoZoomLarge ? "ON (18x18+)" : "OFF"},
             {"Analog Sensitivity",  SENS[std::clamp(save_.settings.analogSensitivity, 0, 2)]},
             {"Default Wall Style",  wallStyleLabel(save_.settings.defaultWallStyle)},
-            {"Reset Profile Data",  resetConfirmArm_ ? "PRESS [X] TO CONFIRM!" : "Clear Stars & Stats"}
+            {"Reset Profile Data",  resetConfirmArm_ ? "PRESS CROSS TO CONFIRM!" : "Clear Stars & Stats"}
         };
 
         for (int i = 0; i < 6; ++i) {
-            int y = 48 + i * 31;
+            int y = 44 + i * 31;
             bool sel = (i == settingsCursor_);
             bool danger = (i == 5);
             SDL_Color fill = sel ? (danger ? SDL_Color{214, 48, 49, 235} : pal.accent) : pal.mazeFloor;
-            gfx_.drawGlassCard(22, y, 436, 25, 8, fill, sel ? SDL_Color{255, 255, 255, 235} : pal.cardBorder, sel,
-                               danger ? SDL_Color{255, 118, 117, 255} : pal.accent);
-            gfx_.drawText(34, y + 6, rows[i].first, FontSize::Body,
+            gfx_.drawGlassCard(22 + ox, y, 436, 25, 8, fill, sel ? SDL_Color{255, 255, 255, 235} : pal.cardBorder, sel,
+                               danger ? SDL_Color{255, 118, 117, 255} : pal.accent, sel ? nowMs : 0);
+            gfx_.drawText(34 + ox, y + 6, rows[i].first, FontSize::Body,
                           sel ? (danger ? SDL_Color{255, 255, 255, 255} : pal.textOnAccent) : pal.textPrimary, false);
-            gfx_.drawTextRight(446, y + 6, rows[i].second, FontSize::Body,
+            gfx_.drawTextRight(446 + ox, y + 6, rows[i].second, FontSize::Body,
                                sel ? (danger ? SDL_Color{255, 234, 167, 255} : pal.textOnAccent) : pal.accent, false);
         }
-        gfx_.drawTextCentered(240, 246, "[</>] / [X] Change Setting    [O] Save & Back", FontSize::Small, pal.textMuted, false);
+
+        gfx_.drawHintBar(244, {{PsBtn::Cross, "Change"}, {PsBtn::Circle, "Save & Back"}}, pal);
     }
 
-    void renderPauseOverlay() {
+    void renderPauseOverlay(uint32_t nowMs) {
         ThemePalette pal = UiGfx::paletteFor(save_.active().theme, activeCfg_.isStory ? activeCfg_.storyWorld : 0);
-        SDL_SetRenderDrawBlendMode(sdlRenderer_, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(sdlRenderer_, 8, 12, 22, 165);
-        SDL_Rect dim{0, 0, UiGfx::SCREEN_W, UiGfx::SCREEN_H};
-        SDL_RenderFillRect(sdlRenderer_, &dim);
+        gfx_.drawFadeOverlay(165);
 
-        gfx_.drawGlassCard(116, 36, 248, 200, 16, pal.cardFill, pal.accent, true, pal.accent);
-        gfx_.drawTextCentered(240, 46, "Paused", FontSize::Title, pal.accent, !pal.isLight);
+        gfx_.drawGlassCard(116, 34, 248, 204, 16, pal.cardFill, pal.accent, true, pal.accent, nowMs);
+        gfx_.drawTextCentered(240, 44, "Paused", FontSize::Title, pal.accent, !pal.isLight);
 
         const std::string items[5] = {
             "Resume", "Restart Maze",
@@ -1799,16 +1940,13 @@ private:
             "Exit to Menu"
         };
         for (int i = 0; i < 5; ++i) {
-            gfx_.drawPill(144, 78 + i * 29, 192, 24, items[i], i == pauseCursor_, pal, FontSize::Body);
+            gfx_.drawPill(144, 78 + i * 29, 192, 24, items[i], i == pauseCursor_, pal, FontSize::Body, i == pauseCursor_ ? nowMs : 0);
         }
     }
 
-    void renderVictoryOverlay() {
+    void renderVictoryOverlay(uint32_t nowMs) {
         ThemePalette pal = UiGfx::paletteFor(save_.active().theme, activeCfg_.isStory ? activeCfg_.storyWorld : 0);
-        SDL_SetRenderDrawBlendMode(sdlRenderer_, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(sdlRenderer_, 8, 12, 22, 165);
-        SDL_Rect dim{0, 0, UiGfx::SCREEN_W, UiGfx::SCREEN_H};
-        SDL_RenderFillRect(sdlRenderer_, &dim);
+        gfx_.drawFadeOverlay(165);
 
         for (const auto& cp : confetti_) {
             SDL_Rect cr{static_cast<int>(cp.x), static_cast<int>(cp.y), cp.size, cp.size};
@@ -1816,14 +1954,15 @@ private:
             SDL_RenderFillRect(sdlRenderer_, &cr);
         }
 
-        gfx_.drawGlassCard(68, 14, 344, 244, 16, pal.cardFill, pal.starGold, true, pal.starGold);
-        gfx_.drawTextCentered(240, 22, victory_.stars == 3 ? "Master Solve!" : "Maze Cleared!",
+        gfx_.drawGlassCard(68, 12, 344, 248, 16, pal.cardFill, pal.starGold, true, pal.starGold, nowMs);
+        gfx_.drawTextCentered(240, 20, victory_.stars == 3 ? "Master Solve!" : "Maze Cleared!",
                               FontSize::Title, pal.starGold, !pal.isLight);
 
         for (int s = 0; s < 3; ++s) {
             int sz = (s == 1) ? 38 : 32;
-            gfx_.drawSprite(s < victory_.stars ? gfx_.starOnTex() : gfx_.starOffTex(),
-                            192 + s * 48, (s == 1) ? 62 : 66, sz);
+            int sx = 192 + s * 48, sy = (s == 1) ? 62 : 66;
+            if (s < victory_.stars) gfx_.drawGlow(static_cast<float>(sx), static_cast<float>(sy), 22.0f, pal.starGold, true);
+            gfx_.drawSprite(s < victory_.stars ? gfx_.starOnTex() : gfx_.starOffTex(), sx, sy, sz);
         }
 
         char line1[80];
@@ -1831,19 +1970,17 @@ private:
                       victory_.moves, victory_.idealSteps, victory_.percentile, victory_.elapsedSec);
         gfx_.drawTextCentered(240, 88, line1, FontSize::Small, pal.textPrimary, !pal.isLight);
 
-        // Celebratory World Unlock or New Medal Notification Banner!
-        int btnStartY = 148;
         if (!victory_.worldUnlockBanner.empty()) {
-            gfx_.drawGlassCard(84, 104, 312, 20, 8, pal.cardSelected, pal.accent, true, pal.accent);
+            gfx_.drawGlassCard(84, 104, 312, 20, 8, pal.cardSelected, pal.accent, true, pal.accent, nowMs);
             std::string ub = victory_.worldUnlockBanner;
-            if (ub.size() > 46) ub = ub.substr(0, 44) + "..";
-            gfx_.drawTextCentered(240, 109, ub, FontSize::Small, pal.accent, false);
+            if (ub.size() > 45) ub = ub.substr(0, 43) + "..";
+            gfx_.drawTextCentered(240, 108, ub, FontSize::Small, pal.accent, false);
         }
         if (!victory_.newMedals.empty()) {
             int my = victory_.worldUnlockBanner.empty() ? 108 : 126;
             std::string mText = "Medal Unlocked: " + victory_.newMedals[0];
             if (victory_.newMedals.size() > 1) mText += " (+" + std::to_string(victory_.newMedals.size() - 1) + " more!)";
-            gfx_.drawGlassCard(84, my, 312, 19, 8, pal.cardSelected, pal.starGold, true, pal.starGold);
+            gfx_.drawGlassCard(84, my, 312, 19, 8, pal.cardSelected, pal.starGold, true, pal.starGold, nowMs);
             gfx_.drawSprite(gfx_.medalTex(), 96, my + 9, 15);
             gfx_.drawTextCentered(246, my + 4, mText, FontSize::Small, pal.starGold, false);
         }
@@ -1854,25 +1991,23 @@ private:
             : "Next Random Maze";
         const std::string items[3] = { nextLabel, "Play Again", "Back to Menu" };
         for (int i = 0; i < 3; ++i) {
-            gfx_.drawPill(126, btnStartY + i * 32, 228, 25, items[i], i == victoryCursor_, pal, FontSize::Body);
+            gfx_.drawPill(126, 150 + i * 32, 228, 25, items[i], i == victoryCursor_, pal, FontSize::Body, i == victoryCursor_ ? nowMs : 0);
         }
     }
 
-    void renderGameOverOverlay() {
+    void renderGameOverOverlay(uint32_t nowMs) {
         ThemePalette pal = UiGfx::paletteFor(save_.active().theme);
-        SDL_SetRenderDrawBlendMode(sdlRenderer_, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(sdlRenderer_, 24, 6, 10, 185);
-        SDL_Rect dim{0, 0, UiGfx::SCREEN_W, UiGfx::SCREEN_H};
-        SDL_RenderFillRect(sdlRenderer_, &dim);
+        gfx_.drawFadeOverlay(185, {24, 6, 10, 255});
 
         SDL_Color red{255, 92, 92, 255};
-        gfx_.drawGlassCard(96, 54, 288, 164, 16, pal.cardFill, red, true, red);
+        gfx_.drawGlassCard(96, 52, 288, 168, 16, pal.cardFill, red, true, red, nowMs);
+        gfx_.drawGlow(240.0f, 82.0f, 24.0f, red, true);
         gfx_.drawSprite(gfx_.snakeTex(), 240, 82, 34);
         gfx_.drawTextCentered(240, 104, "Game Over!", FontSize::Title, red, !pal.isLight);
         gfx_.drawTextCentered(240, 128, gameOverReason_, FontSize::Body, pal.textPrimary, !pal.isLight);
 
-        gfx_.drawPill(140, 152, 200, 24, "Try Again", gameOverCursor_ == 0, pal, FontSize::Body);
-        gfx_.drawPill(140, 182, 200, 24, "Back to Menu", gameOverCursor_ == 1, pal, FontSize::Body);
+        gfx_.drawPill(140, 152, 200, 24, "Try Again", gameOverCursor_ == 0, pal, FontSize::Body, gameOverCursor_ == 0 ? nowMs : 0);
+        gfx_.drawPill(140, 182, 200, 24, "Back to Menu", gameOverCursor_ == 1, pal, FontSize::Body, gameOverCursor_ == 1 ? nowMs : 0);
     }
 
     SDL_Window* window_ = nullptr;
@@ -1887,20 +2022,23 @@ private:
     bool running_ = true;
     InputState input_;
 
-    // Profile Select / Editor state
+    // Fluid PSP screen transition & tactile juice
+    float transProgress_ = 1.0f;
+    int transDir_ = 1;
+    float shakeAmt_ = 0.0f;
+    std::vector<SparkParticle> sparks_;
+
     int profileCursor_ = 0;
     int editingProfileIdx_ = -1;
     PlayerProfile editDraft_;
     int editSection_ = 0, oskRow_ = 0, oskCol_ = 0;
 
-    // Hub / Story Map / Levels state
     int hubCursor_ = 0;
     int mapWorldCursor_ = 1;
     float mapScrollTarget_ = 0.0f, mapScrollCur_ = 0.0f;
     int selectedWorld_ = 1;
     int levelCursor_ = 0, levelScrollRow_ = 0;
 
-    // Custom / Achievements / Stats / Settings state
     int customCursor_ = 0, customScroll_ = 0;
     int achFilter_ = 0, achCursor_ = 0, achScroll_ = 0;
     AchievementReport achCache_;
@@ -1908,11 +2046,9 @@ private:
     int settingsCursor_ = 0;
     bool resetConfirmArm_ = false;
 
-    // Toast notification
     std::string toastText_;
     uint32_t toastExpireMs_ = 0;
 
-    // Active gameplay state
     MazeConfig customCfg_;
     MazeConfig activeCfg_;
     Grid grid_;
@@ -1931,6 +2067,12 @@ private:
     VictoryResult victory_;
     std::string gameOverReason_;
     std::vector<ConfettiParticle> confetti_;
+
+    // Hidden Dev Mode & automated PPSSPP visual test state
+    bool devMode_ = false;
+    std::vector<std::string> autoTestQueue_;
+    int autoTestIdx_ = 0;
+    int autoTestWaitFrames_ = 0;
 };
 
 } // namespace

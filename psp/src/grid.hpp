@@ -11,12 +11,16 @@ struct Vec2 {
 
 struct CellEdge {
     int neighbor = -1; // target cell id, or -1 if outer boundary wall
-    Vec2 p1{};
-    Vec2 p2{};
+    std::vector<Vec2> pts; // 2 points for straight walls, 3+ points for smooth Circle arcs & Star contours!
     bool wall = true;
     bool isOuter = true;
     bool revealed = false;
     bool isTurnstile = false;
+
+    Vec2 midpoint() const {
+        if (pts.empty()) return {0.0f, 0.0f};
+        return pts[pts.size() / 2];
+    }
 };
 
 struct Cell {
@@ -31,7 +35,7 @@ struct Cell {
 
     // Star Hunt collectible state
     bool hasItem = false;
-    int itemOrder = 0; // 0 = any order, 1..N = ordered
+    int itemOrder = 0;
     bool origHasItem = false;
     int origItemOrder = 0;
 
@@ -53,17 +57,14 @@ public:
     Cell& at(int idx) { return cells_[idx]; }
     const Cell& at(int idx) const { return cells_[idx]; }
 
-    // Link / unlink by edge index on cell `a` (automatically mirrors reciprocal edge on neighbor)
     void setWall(int a, int edgeIdx, bool walled);
     void linkCells(int a, int b);
     void unlinkCells(int a, int b);
     int findEdgeTo(int a, int b) const;
     bool areLinked(int a, int b) const;
 
-    // Navigation helper: best open or walled edge matching unit direction (dx, dy)
-    int bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot = 0.32f) const;
+    int bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot = 0.30f) const;
 
-    // Graph queries
     std::vector<int> bfsDistances(int startId) const;
     std::vector<int> shortestPath(int startId, int targetId) const;
     int optimalSteps(int startId, int targetId) const;
@@ -72,7 +73,6 @@ public:
     void randomizeStartAndGoal(SeededRandom& rng, int challenge);
     void resetItemsAndReveals();
 
-    // Bounds & average cell size in world units
     float minX = 0.0f, maxX = 1.0f, minY = 0.0f, maxY = 1.0f;
     float avgCellSpan = 1.0f;
     void computeBounds();
@@ -86,9 +86,11 @@ public:
 
 private:
     void buildSquareGrid(int rows, int cols, MazeShape maskShape);
-    void buildHexGrid(int size, MazeShape maskShape);
-    void buildTriGrid(int size, MazeShape maskShape);
-    void buildPolarCircle(int rings);
+    void buildTrueTriangleGrid(int size);
+    void buildTrueHexagonGrid(int size);
+    void buildMaskedHexGrid(int size, MazeShape maskShape);
+    void buildMaskedTriGrid(int size, MazeShape maskShape);
+    void buildPolarGrid(int size, bool isStar);
     void pruneToLargestComponent();
 
     int logicalRows_ = 0;
