@@ -87,6 +87,15 @@ public:
                   uint32_t animMs = 0);
 
     // Hardware-accelerated anti-aliased beam segments & additive bloom halos
+    struct BeamBatch {
+        std::vector<SDL_Vertex> verts;
+        std::vector<int> indices;
+        void clear() { verts.clear(); indices.clear(); }
+        void reserveQuads(size_t n) { verts.reserve(n * 4); indices.reserve(n * 6); }
+        void addBeam(float x1, float y1, float x2, float y2, float thickness,
+                     SDL_Color col, bool additive = false);
+    };
+    void flushBeams(const BeamBatch& batch, bool additive = false);
     void drawBeam(float x1, float y1, float x2, float y2, float thickness,
                   SDL_Color col, bool additive = false);
     void drawGlow(float cx, float cy, float radius, SDL_Color col, bool additive = true);

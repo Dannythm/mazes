@@ -58,14 +58,20 @@ public:
 
 private:
     void buildFogTexture();
-    void drawStyledPolyline(const std::vector<Vec2>& screenPts, float thick,
-                            SDL_Color col, WallStyle style, bool isOuter, const ThemePalette& pal);
+    void batchStyledPolyline(const std::vector<Vec2>& screenPts, float thick,
+                             SDL_Color col, WallStyle style, bool isOuter, bool drawShadow,
+                             const ThemePalette& pal);
     void drawPaintSwirl(int bx, int by, int bw, int bh, float phase);
     void renderFogMask(int px, int py, int radiusPx);
 
     SDL_Renderer* r_ = nullptr;
     UiGfx* gfx_ = nullptr;
     SDL_Texture* fogTex_ = nullptr;
+    UiGfx::BeamBatch batchUnder_;
+    UiGfx::BeamBatch batchUnderAdd_;
+    UiGfx::BeamBatch batchMain_;
+    UiGfx::BeamBatch batchOver_;
+    UiGfx::BeamBatch batchOverAdd_;
     float camOffX_ = 0.0f;
     float camOffY_ = 0.0f;
     bool camInitialized_ = false;

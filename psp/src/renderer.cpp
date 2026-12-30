@@ -34,22 +34,23 @@ void MazeRenderer::buildFogTexture() {
             float t = std::clamp((dist - 0.36f) / 0.62f, 0.0f, 1.0f);
             float a = t * t * (3.0f - 2.0f * t);
             uint8_t alpha = static_cast<uint8_t>(std::clamp(a * 252.0f, 0.0f, 255.0f));
-            pixels[y * S + x] = (static_cast<uint32_t>(6) << 24)
-                              | (static_cast<uint32_t>(10) << 16)
-                              | (static_cast<uint32_t>(18) << 8)
-                              | static_cast<uint32_t>(alpha);
+            // Native PSP ABGR8888 pixel layout (R=low byte, A=high byte) for smooth 256-level fog gradient!
+            pixels[y * S + x] = (static_cast<uint32_t>(alpha) << 24)
+                              | (static_cast<uint32_t>(18) << 16)
+                              | (static_cast<uint32_t>(10) << 8)
+                              | static_cast<uint32_t>(6);
         }
     }
-    fogTex_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STATIC, S, S);
+    fogTex_ = SDL_CreateTexture(r_, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, S, S);
     if (fogTex_) {
         SDL_SetTextureBlendMode(fogTex_, SDL_BLENDMODE_BLEND);
         SDL_UpdateTexture(fogTex_, nullptr, pixels.data(), S * static_cast<int>(sizeof(uint32_t)));
     }
 }
 
-void MazeRenderer::drawStyledPolyline(const std::vector<Vec2>& pts, float thick,
-                                      SDL_Color col, WallStyle style, bool isOuter,
-                                      const ThemePalette& pal) {
+void MazeRenderer::batchStyledPolyline(const std::vector<Vec2>& pts, float thick,
+                                       SDL_Color col, WallStyle style, bool isOuter, bool drawShadow,
+                                       const ThemePalette& pal) {
     if (pts.size() < 2) return;
 
     // 1. Optional additive neon bloom OR subtle 3D drop shadow underneath walls!
@@ -57,40 +58,39 @@ void MazeRenderer::drawStyledPolyline(const std::vector<Vec2>& pts, float thick,
         SDL_Color bloom = col;
         bloom.a = static_cast<uint8_t>(col.a / 3);
         for (size_t i = 1; i < pts.size(); ++i) {
-            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick + 5.5f, bloom, true);
+            batchUnderAdd_.addBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick + 5.0f, bloom, true);
         }
     } else if (!pal.isLight && isOuter) {
         SDL_Color bloom = col;
         bloom.a = static_cast<uint8_t>(col.a / 4);
         for (size_t i = 1; i < pts.size(); ++i) {
-            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick + 4.0f, bloom, true);
+            batchUnderAdd_.addBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, thick + 3.8f, bloom, true);
         }
-    } else {
-        // Subtle 2.5D depth shadow offset (+1, +1.5)
+    } else if (drawShadow) {
         SDL_Color sh{0, 0, 0, static_cast<uint8_t>(col.a / 4)};
         for (size_t i = 1; i < pts.size(); ++i) {
-            gfx_->drawBeam(pts[i - 1].x + 1.0f, pts[i - 1].y + 1.5f,
-                           pts[i].x + 1.0f, pts[i].y + 1.5f, thick, sh, false);
+            batchUnder_.addBeam(pts[i - 1].x + 1.0f, pts[i - 1].y + 1.5f,
+                                pts[i].x + 1.0f, pts[i].y + 1.5f, thick, sh, false);
         }
     }
 
     // 2. Main silky anti-aliased hardware beam
     float mainThick = (style == WallStyle::Double) ? (thick + 2.2f) : thick;
     for (size_t i = 1; i < pts.size(); ++i) {
-        gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, mainThick, col, false);
+        batchMain_.addBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, mainThick, col, false);
     }
 
     // 3. Inner highlight core (Neon white laser core OR Double architectural carved channel)
     if (style == WallStyle::Neon) {
         SDL_Color core{255, 255, 255, static_cast<uint8_t>(col.a * 4 / 5)};
         for (size_t i = 1; i < pts.size(); ++i) {
-            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, std::max(1.2f, thick * 0.42f), core, true);
+            batchOverAdd_.addBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, std::max(1.2f, thick * 0.42f), core, true);
         }
     } else if (style == WallStyle::Double) {
         SDL_Color inner = pal.mazeFloor;
         inner.a = col.a;
         for (size_t i = 1; i < pts.size(); ++i) {
-            gfx_->drawBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, std::max(1.2f, thick * 0.55f), inner, false);
+            batchOver_.addBeam(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, std::max(1.2f, thick * 0.55f), inner, false);
         }
     }
 }
@@ -265,57 +265,67 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
                 ctrl = std::move(next);
             }
 
-            // Subdivide via quadratic Bezier midpoint spline (silky smooth corridors on ALL 6 shapes!)
+            // Subdivide via adaptive quadratic Bezier midpoint spline (compact vertex count for PSP GU!)
             std::vector<Vec2> spline;
             if (ctrl.size() == 2) {
                 spline = ctrl;
             } else {
-                spline.reserve(ctrl.size() * 4);
+                const int steps = (ctrl.size() > 85) ? 1 : 2;
+                spline.reserve(ctrl.size() * steps + 2);
                 spline.push_back(ctrl[0]);
                 Vec2 prev{(ctrl[0].x + ctrl[1].x) * 0.5f, (ctrl[0].y + ctrl[1].y) * 0.5f};
-                spline.push_back(prev);
+                if (std::hypot(prev.x - spline.back().x, prev.y - spline.back().y) >= 1.5f) {
+                    spline.push_back(prev);
+                }
                 for (size_t i = 1; i + 1 < ctrl.size(); ++i) {
                     Vec2 cp = ctrl[i];
                     Vec2 nxt{(ctrl[i].x + ctrl[i + 1].x) * 0.5f, (ctrl[i].y + ctrl[i + 1].y) * 0.5f};
-                    constexpr int STEPS = 4;
-                    for (int s = 1; s <= STEPS; ++s) {
-                        float t = static_cast<float>(s) / static_cast<float>(STEPS);
+                    for (int s = 1; s <= steps; ++s) {
+                        float t = static_cast<float>(s) / static_cast<float>(steps);
                         float u = 1.0f - t;
-                        spline.push_back({
+                        Vec2 pt{
                             u * u * prev.x + 2.0f * u * t * cp.x + t * t * nxt.x,
                             u * u * prev.y + 2.0f * u * t * cp.y + t * t * nxt.y
-                        });
+                        };
+                        if (std::hypot(pt.x - spline.back().x, pt.y - spline.back().y) >= 1.8f) {
+                            spline.push_back(pt);
+                        }
                     }
                     prev = nxt;
                 }
-                spline.push_back(ctrl.back());
+                if (std::hypot(ctrl.back().x - spline.back().x, ctrl.back().y - spline.back().y) >= 0.8f) {
+                    spline.push_back(ctrl.back());
+                }
             }
 
             float trailThick = std::clamp(cellPx * 0.25f, 2.4f, 6.2f);
-            // Pass 1: Soft outer trail glow (drawn entirely beneath the solid core)
+            batchUnder_.clear();
+            batchMain_.clear();
+            batchUnder_.reserveQuads(spline.size());
+            batchMain_.reserveQuads(spline.size());
+            bool drawTrailGlow = (spline.size() <= 220);
+
             for (size_t i = 1; i < spline.size(); ++i) {
                 float fade = 1.0f;
                 if (activeTrace == TraceMode::Last15) {
                     fade = 0.22f + 0.78f * static_cast<float>(i) / static_cast<float>(spline.size());
                 }
-                SDL_Color glow = pal.trailGlow;
-                glow.a = static_cast<uint8_t>(glow.a * fade * 0.36f);
-                gfx_->drawBeam(spline[i - 1].x, spline[i - 1].y, spline[i].x, spline[i].y,
-                               trailThick + 3.6f, glow, false);
-            }
-            // Pass 2: Seamless solid felt-tip core (full alpha avoids segment overlap beads!)
-            for (size_t i = 1; i < spline.size(); ++i) {
-                float fade = 1.0f;
-                if (activeTrace == TraceMode::Last15) {
-                    fade = 0.22f + 0.78f * static_cast<float>(i) / static_cast<float>(spline.size());
+                if (drawTrailGlow) {
+                    SDL_Color glow = pal.trailGlow;
+                    glow.a = static_cast<uint8_t>(glow.a * fade * 0.36f);
+                    batchUnder_.addBeam(spline[i - 1].x, spline[i - 1].y, spline[i].x, spline[i].y,
+                                        trailThick + 3.6f, glow, false);
                 }
                 SDL_Color core = pal.trail;
                 core.a = (activeTrace == TraceMode::Last15)
                     ? static_cast<uint8_t>(std::clamp(fade * 255.0f, 44.0f, 255.0f))
                     : 255;
-                gfx_->drawBeam(spline[i - 1].x, spline[i - 1].y, spline[i].x, spline[i].y,
-                               trailThick, core, false);
+                batchMain_.addBeam(spline[i - 1].x, spline[i - 1].y, spline[i].x, spline[i].y,
+                                   trailThick, core, false);
             }
+            // Flush entire trail in just 1-2 batched GPU draw calls!
+            gfx_->flushBeams(batchUnder_, false);
+            gfx_->flushBeams(batchMain_, false);
         }
     }
 
@@ -397,13 +407,20 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
         }
     }
 
-    // 9. Hardware Anti-Aliased Maze Walls (supporting smooth Circle arcs & Star contours!)
+    // 9. Batched Hardware Anti-Aliased Maze Walls (2-4 GPU calls total -> zero PSP DisplayList overflow!)
     float wallThick = (cellPx >= 19.0f) ? 3.2f : 2.3f;
     float pulseAlpha = 0.0f;
     if (cfg.invisible && cfg.invisibleMode == InvisibleMode::Pulse && !st.won) {
         float phase = std::fmod(st.nowMs * 0.001f, 3.5f);
         if (phase < 0.95f) pulseAlpha = std::sin((phase / 0.95f) * 3.1415926f);
     }
+
+    batchUnder_.clear();
+    batchUnderAdd_.clear();
+    batchMain_.clear();
+    batchOver_.clear();
+    batchOverAdd_.clear();
+    bool drawWallShadow = (g.count() <= 130 && cellPx >= 14.0f);
 
     std::vector<Vec2> sPts;
     sPts.reserve(8);
@@ -420,7 +437,7 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
             if (!cfg.invisible || st.won || e.isOuter) {
                 SDL_Color wc = e.isOuter ? pal.outerWall
                              : (e.isTurnstile ? SDL_Color{255, 198, 72, 255} : pal.wall);
-                drawStyledPolyline(sPts, e.isOuter ? wallThick + 1.0f : wallThick, wc, cfg.wallStyle, e.isOuter, pal);
+                batchStyledPolyline(sPts, e.isOuter ? wallThick + 1.0f : wallThick, wc, cfg.wallStyle, e.isOuter, drawWallShadow, pal);
             } else {
                 bool rev = e.revealed;
                 if (!rev && e.neighbor >= 0) {
@@ -429,15 +446,20 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
                 }
                 if (cfg.invisibleMode == InvisibleMode::Reveal && rev) {
                     SDL_Color wc = pal.wall; wc.a = 215;
-                    drawStyledPolyline(sPts, wallThick, wc, cfg.wallStyle, false, pal);
+                    batchStyledPolyline(sPts, wallThick, wc, cfg.wallStyle, false, false, pal);
                 } else if (cfg.invisibleMode == InvisibleMode::Pulse && pulseAlpha > 0.04f) {
                     SDL_Color wc = pal.wall;
                     wc.a = static_cast<uint8_t>(std::clamp(pulseAlpha * 195.0f, 0.0f, 225.0f));
-                    drawStyledPolyline(sPts, wallThick, wc, cfg.wallStyle, false, pal);
+                    batchStyledPolyline(sPts, wallThick, wc, cfg.wallStyle, false, false, pal);
                 }
             }
         }
     }
+    gfx_->flushBeams(batchUnder_, false);
+    gfx_->flushBeams(batchUnderAdd_, true);
+    gfx_->flushBeams(batchMain_, false);
+    gfx_->flushBeams(batchOver_, false);
+    gfx_->flushBeams(batchOverAdd_, true);
 
     // Active Invisible Wall Bump Shimmer (additive glowing red-amber beam!)
     if (cfg.invisible && !st.won && st.bumpFlash.cellId >= 0 && st.nowMs < st.bumpFlash.expireMs) {

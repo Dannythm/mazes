@@ -630,6 +630,46 @@ void UiGfx::drawPill(int x, int y, int w, int h, const std::string& label,
     drawTextCentered(x + w / 2, y + (h - textH) / 2, label, sz, txt, !active && !pal.isLight);
 }
 
+// Batched hardware-accelerated beams -> reduces 1,800+ GU draw calls to ~4 per frame!
+void UiGfx::BeamBatch::addBeam(float x1, float y1, float x2, float y2, float thickness,
+                               SDL_Color col, bool additive) {
+    float dx = x2 - x1;
+    float dy = y2 - y1;
+    float len = std::hypot(dx, dy);
+    if (len < 0.25f) return;
+
+    float invLen = 1.0f / len;
+    float nx = (-dy * invLen) * (thickness * 0.5f);
+    float ny = ( dx * invLen) * (thickness * 0.5f);
+    float ex = ( dx * invLen) * (thickness * (additive ? 0.12f : 0.28f));
+    float ey = ( dy * invLen) * (thickness * (additive ? 0.12f : 0.28f));
+
+    float ax = x1 - ex, ay = y1 - ey;
+    float bx = x2 + ex, by = y2 + ey;
+
+    int base = static_cast<int>(verts.size());
+    verts.push_back({{ax + nx, ay + ny}, col, {0.0f, 0.0f}});
+    verts.push_back({{bx + nx, by + ny}, col, {1.0f, 0.0f}});
+    verts.push_back({{bx - nx, by - ny}, col, {1.0f, 1.0f}});
+    verts.push_back({{ax - nx, ay - ny}, col, {0.0f, 1.0f}});
+
+    indices.push_back(base + 0);
+    indices.push_back(base + 1);
+    indices.push_back(base + 2);
+    indices.push_back(base + 0);
+    indices.push_back(base + 2);
+    indices.push_back(base + 3);
+}
+
+void UiGfx::flushBeams(const BeamBatch& batch, bool additive) {
+    if (!texBeam_ || batch.indices.empty()) return;
+    SDL_SetTextureBlendMode(texBeam_, additive ? SDL_BLENDMODE_ADD : SDL_BLENDMODE_BLEND);
+    SDL_RenderGeometry(r_, texBeam_,
+                       batch.verts.data(), static_cast<int>(batch.verts.size()),
+                       batch.indices.data(), static_cast<int>(batch.indices.size()));
+    if (additive) SDL_SetTextureBlendMode(texBeam_, SDL_BLENDMODE_BLEND);
+}
+
 // Hardware-accelerated anti-aliased rotated beam quad via SDL_RenderGeometry!
 void UiGfx::drawBeam(float x1, float y1, float x2, float y2, float thickness,
                      SDL_Color col, bool additive) {

@@ -3,7 +3,7 @@
 # frames rendered by PSP's GPU, converts them to PNG in psp/build-psp/shots/, and cleans up.
 param(
     [string]$PpssppExe = "E:\Emulation\PPSSPP\PPSSPPWindows64.exe",
-    [string[]]$Scenes = @("profile", "hub", "map:1", "map:7", "map:21", "levels:2", "story:2:4", "story:3:3", "custom")
+    [string[]]$Scenes = @("map:1", "map:7", "map:21", "story:2:4", "story:3:1", "story:3:6", "story:3:10", "story:20:50")
 )
 
 $ErrorActionPreference = "Stop"
