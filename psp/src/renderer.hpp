@@ -62,7 +62,7 @@ private:
                              SDL_Color col, WallStyle style, bool isOuter, bool drawShadow,
                              const ThemePalette& pal);
     void drawPaintSwirl(int bx, int by, int bw, int bh, float phase);
-    void renderFogMask(int px, int py, int radiusPx);
+    void renderFogMask(int px, int py, int radiusPx, const SDL_Rect& clip);
 
     SDL_Renderer* r_ = nullptr;
     UiGfx* gfx_ = nullptr;

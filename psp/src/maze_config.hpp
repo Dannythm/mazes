@@ -3,7 +3,7 @@
 #include <string>
 
 enum class MazeShape { Square = 0, Rectangle = 1, Hexagon = 2, Triangle = 3, Circle = 4, Star = 5 };
-enum class MazeMesh  { Auto = 0, Square = 1, Hexagon = 2, Triangle = 3 };
+enum class MazeMesh  { Auto = 0, Square = 1, Hexagon = 2, Triangle = 3, Radial = 4 };
 enum class MazeStyle { Balanced = 0, Winding = 1, Branchy = 2 };
 enum class WallStyle { Round = 0, Crisp = 1, Neon = 2, Double = 3 };
 enum class TraceMode { Off = 0, Last15 = 1, Full = 2 };
@@ -12,7 +12,7 @@ enum class CollectibleOrder { AnyOrder = 0, Ordered = 1 };
 enum class SlideAxis { Horiz = 0, Vert = 1, Hex0 = 2, Hex1 = 3, Hex2 = 4, Tri0 = 5, Tri1 = 6, RingAlt = 7 };
 
 inline constexpr int SHAPE_COUNT = 6;
-inline constexpr int MESH_COUNT = 4;
+inline constexpr int MESH_COUNT = 5;
 inline constexpr int WALL_STYLE_COUNT = 4;
 
 const char* shapeKey(MazeShape s);

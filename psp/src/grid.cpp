@@ -68,6 +68,45 @@ std::vector<Vec2> buildArcPoints(float rFrac, float a0, float a1, bool isStar, f
     return pts;
 }
 
+float polyRadius(float angle, float outerR, int sides, float angleOff) {
+    const float sectorA = kTwoPi / static_cast<float>(sides);
+    const float halfA = sectorA * 0.5f;
+    float local = std::fmod(std::fmod(angle - angleOff, sectorA) + sectorA, sectorA);
+    float denom = std::cos(local - halfA);
+    if (std::fabs(denom) < 1e-6f) return outerR;
+    return (outerR * std::cos(halfA)) / denom;
+}
+
+std::vector<float> polyContourAngles(float a0, float a1, int sides, float angleOff) {
+    const float step = kTwoPi / static_cast<float>(sides);
+    float lo = std::min(a0, a1);
+    float hi = std::max(a0, a1);
+    const float eps = 1e-5f;
+    int kStart = static_cast<int>(std::ceil((lo - angleOff + eps) / step));
+    int kEnd   = static_cast<int>(std::floor((hi - angleOff - eps) / step));
+
+    std::vector<float> mid;
+    for (int k = kStart; k <= kEnd; ++k) mid.push_back(angleOff + k * step);
+    if (a1 < a0) std::reverse(mid.begin(), mid.end());
+
+    std::vector<float> out;
+    out.push_back(a0);
+    for (float a : mid) out.push_back(a);
+    out.push_back(a1);
+    return out;
+}
+
+std::vector<Vec2> buildPolyArcPoints(float rFrac, float a0, float a1, int sides, float angleOff, float outerR, float aspectX) {
+    std::vector<Vec2> pts;
+    auto angs = polyContourAngles(a0, a1, sides, angleOff);
+    pts.reserve(angs.size());
+    for (float a : angs) {
+        float rad = rFrac * polyRadius(a, outerR, sides, angleOff);
+        pts.push_back({rad * std::cos(a) * aspectX, rad * std::sin(a)});
+    }
+    return pts;
+}
+
 bool pointInMask(MazeShape shape, float nx, float ny) {
     if (shape == MazeShape::Square || shape == MazeShape::Rectangle) {
         return std::fabs(nx) <= 1.001f && std::fabs(ny) <= 1.001f;
@@ -98,6 +137,24 @@ void Grid::buildGeometry(MazeShape shape, MazeMesh mesh, int size) {
     builtShape = shape;
     builtMesh = mesh;
     size = std::clamp(size, 5, 40);
+
+    if (mesh == MazeMesh::Radial) {
+        if (shape == MazeShape::Circle) {
+            buildPolarGrid(size, false);
+        } else if (shape == MazeShape::Star) {
+            buildPolarGrid(size, true);
+        } else if (shape == MazeShape::Hexagon) {
+            buildRadialPolyGrid(size, 6, 1.0f, -kPi * 0.5f);
+        } else if (shape == MazeShape::Triangle) {
+            buildRadialPolyGrid(size, 3, 1.0f, -kPi * 0.5f);
+        } else {
+            float ax = (shape == MazeShape::Rectangle) ? 1.42f : 1.0f;
+            buildRadialPolyGrid(size, 4, ax, -kPi * 0.25f);
+        }
+        pruneToLargestComponent();
+        computeBounds();
+        return;
+    }
 
     bool useNative = (mesh == MazeMesh::Auto)
         || ((shape == MazeShape::Square || shape == MazeShape::Rectangle) && mesh == MazeMesh::Square)
@@ -485,7 +542,7 @@ void Grid::buildPolarGrid(int size, bool isStar) {
             float rm = rMidFrac * (isStar ? starRadius(am, outerR) : outerR);
 
             Cell c;
-            c.id = id; c.row = r; c.col = s;
+            c.id = id; c.row = r; c.col = s; c.numSectors = cnt;
             c.cx = rm * std::cos(am);
             c.cy = rm * std::sin(am);
 
@@ -555,6 +612,128 @@ void Grid::buildPolarGrid(int size, bool isStar) {
         }
     }
     avgCellSpan = isStar ? 0.88f : 1.0f;
+}
+
+// EXACT 1:1 port of web buildRadialPolyGrid (Logo-style pointy-top Radial Hexagon + Concentric Sq/Rect/Tri!)
+void Grid::buildRadialPolyGrid(int size, int sides, float aspectX, float angleOff) {
+    int nSides = (sides == 3) ? 3 : ((sides == 4) ? 4 : 6);
+    int rings = std::clamp(size / 2, 3, 12);
+    logicalRows_ = rings;
+    logicalCols_ = rings;
+
+    static constexpr int HEX_SECTORS[12] = {1, 6, 12, 12, 24, 24, 24, 24, 24, 24, 48, 48};
+    static constexpr int SQ_SECTORS[12]  = {1, 4,  8,  8, 16, 16, 16, 16, 32, 32, 32, 32};
+    static constexpr int TRI_SECTORS[12] = {1, 3,  6, 12, 12, 12, 24, 24, 24, 24, 24, 24};
+
+    std::vector<int> ringCounts(rings, 1);
+    for (int r = 1; r < rings; ++r) {
+        int idx = std::min(r, 11);
+        ringCounts[r] = (nSides == 6) ? HEX_SECTORS[idx] : ((nSides == 4) ? SQ_SECTORS[idx] : TRI_SECTORS[idx]);
+    }
+
+    const float outerR = static_cast<float>(rings);
+    std::vector<std::vector<int>> ringIds(rings);
+
+    // Ring 0: Center Concentric Polygon Hub
+    {
+        Cell c;
+        c.id = 0; c.row = 0; c.col = 0; c.numSectors = 1; c.cx = 0.0f; c.cy = 0.0f;
+        for (int k = 0; k < nSides; ++k) {
+            float a = angleOff + (static_cast<float>(k) / nSides) * kTwoPi;
+            float r1 = (1.0f / rings) * outerR;
+            c.poly.push_back({r1 * std::cos(a) * aspectX, r1 * std::sin(a)});
+        }
+        cells_.push_back(std::move(c));
+        ringIds[0].push_back(0);
+    }
+
+    // Rings 1..rings-1
+    for (int r = 1; r < rings; ++r) {
+        int cnt = ringCounts[r];
+        float rInFrac  = static_cast<float>(r) / static_cast<float>(rings);
+        float rOutFrac = static_cast<float>(r + 1) / static_cast<float>(rings);
+        float rMidFrac = (static_cast<float>(r) + 0.5f) / static_cast<float>(rings);
+        ringIds[r].resize(cnt);
+
+        for (int s = 0; s < cnt; ++s) {
+            int id = static_cast<int>(cells_.size());
+            ringIds[r][s] = id;
+            float a0 = angleOff + (static_cast<float>(s) / cnt) * kTwoPi;
+            float a1 = angleOff + (static_cast<float>(s + 1) / cnt) * kTwoPi;
+            float am = 0.5f * (a0 + a1);
+            float rm = rMidFrac * polyRadius(am, outerR, nSides, angleOff);
+
+            Cell c;
+            c.id = id; c.row = r; c.col = s; c.numSectors = cnt;
+            c.cx = rm * std::cos(am) * aspectX;
+            c.cy = rm * std::sin(am);
+
+            auto inArc  = buildPolyArcPoints(rInFrac,  a0, a1, nSides, angleOff, outerR, aspectX);
+            auto outArc = buildPolyArcPoints(rOutFrac, a1, a0, nSides, angleOff, outerR, aspectX);
+            c.poly.clear();
+            c.poly.reserve(inArc.size() + outArc.size());
+            for (const auto& pt : inArc)  c.poly.push_back(pt);
+            for (const auto& pt : outArc) c.poly.push_back(pt);
+            cells_.push_back(std::move(c));
+        }
+    }
+
+    // Wire Ring 0 <-> Ring 1
+    {
+        int cnt1 = ringCounts[1];
+        float rFrac = 1.0f / static_cast<float>(rings);
+        for (int s = 0; s < cnt1; ++s) {
+            int nb = ringIds[1][s];
+            float a0 = angleOff + (static_cast<float>(s) / cnt1) * kTwoPi;
+            float a1 = angleOff + (static_cast<float>(s + 1) / cnt1) * kTwoPi;
+            auto seg = buildPolyArcPoints(rFrac, a0, a1, nSides, angleOff, outerR, aspectX);
+            cells_[0].edges.push_back({nb, seg, true, false, false, false});
+            cells_[nb].edges.push_back({0, seg, true, false, false, false});
+        }
+    }
+
+    // Wire Ring r <-> Ring r (CW/CCW) and Ring r <-> Ring r+1 (or outer polygon frame!)
+    for (int r = 1; r < rings; ++r) {
+        int cnt = ringCounts[r];
+        float rInFrac  = static_cast<float>(r) / static_cast<float>(rings);
+        float rOutFrac = static_cast<float>(r + 1) / static_cast<float>(rings);
+
+        for (int s = 0; s < cnt; ++s) {
+            int id = ringIds[r][s];
+            int cwNb  = ringIds[r][(s + 1) % cnt];
+            int ccwNb = ringIds[r][(s + cnt - 1) % cnt];
+            float a0 = angleOff + (static_cast<float>(s) / cnt) * kTwoPi;
+            float a1 = angleOff + (static_cast<float>(s + 1) / cnt) * kTwoPi;
+
+            float pR1 = polyRadius(a1, outerR, nSides, angleOff);
+            float pR0 = polyRadius(a0, outerR, nSides, angleOff);
+            Vec2 cwIn  = {rInFrac  * pR1 * std::cos(a1) * aspectX, rInFrac  * pR1 * std::sin(a1)};
+            Vec2 cwOut = {rOutFrac * pR1 * std::cos(a1) * aspectX, rOutFrac * pR1 * std::sin(a1)};
+            Vec2 ccIn  = {rInFrac  * pR0 * std::cos(a0) * aspectX, rInFrac  * pR0 * std::sin(a0)};
+            Vec2 ccOut = {rOutFrac * pR0 * std::cos(a0) * aspectX, rOutFrac * pR0 * std::sin(a0)};
+
+            cells_[id].edges.push_back({cwNb,  {cwIn, cwOut}, true, false, false, false});
+            cells_[id].edges.push_back({ccwNb, {ccIn, ccOut}, true, false, false, false});
+
+            if (r == rings - 1) {
+                auto outerSeg = buildPolyArcPoints(rOutFrac, a0, a1, nSides, angleOff, outerR, aspectX);
+                cells_[id].edges.push_back({-1, outerSeg, true, true, false, false});
+            } else {
+                int nextCnt = ringCounts[r + 1];
+                int ratio = nextCnt / cnt;
+                for (int k = 0; k < ratio; ++k) {
+                    int os = s * ratio + k;
+                    int outNb = ringIds[r + 1][os];
+                    float oa0 = angleOff + (static_cast<float>(os) / nextCnt) * kTwoPi;
+                    float oa1 = angleOff + (static_cast<float>(os + 1) / nextCnt) * kTwoPi;
+                    auto seg = buildPolyArcPoints(rOutFrac, oa0, oa1, nSides, angleOff, outerR, aspectX);
+                    cells_[id].edges.push_back({outNb, seg, true, false, false, false});
+                    cells_[outNb].edges.push_back({id, seg, true, false, false, false});
+                }
+            }
+        }
+    }
+    avgCellSpan = std::cos(kPi / static_cast<float>(nSides));
 }
 
 void Grid::pruneToLargestComponent() {
@@ -738,15 +917,17 @@ bool Grid::areLinked(int a, int b) const {
     return (idx >= 0 && !cells_[a].edges[idx].wall);
 }
 
-int Grid::bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot) const {
+int Grid::bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot, int prevCellId) const {
     if (cellId < 0 || cellId >= count()) return -1;
     float len = std::hypot(dx, dy);
     if (len < 1e-4f) return -1;
     dx /= len; dy /= len;
 
     const Cell& c = cells_[cellId];
+    bool angledMesh = (builtMesh != MazeMesh::Square) &&
+                      !(builtMesh == MazeMesh::Auto && (builtShape == MazeShape::Square || builtShape == MazeShape::Rectangle));
     int best = -1;
-    float bestDot = minDot;
+    float bestScore = minDot;
 
     for (int i = 0; i < static_cast<int>(c.edges.size()); ++i) {
         const CellEdge& e = c.edges[i];
@@ -764,7 +945,10 @@ int Grid::bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float min
         float vlen = std::hypot(vx, vy);
         if (vlen < 1e-5f) continue;
         float dot = (vx / vlen) * dx + (vy / vlen) * dy;
-        if (dot > bestDot) { bestDot = dot; best = i; }
+        if (dot <= minDot) continue;
+        // Gently deprioritize immediate backtracking on polar/hex/tri junctions when a forward door aligns
+        float score = dot - ((openOnly && angledMesh && prevCellId >= 0 && e.neighbor == prevCellId && dot < 0.94f) ? 0.20f : 0.0f);
+        if (score > bestScore) { bestScore = score; best = i; }
     }
     return best;
 }

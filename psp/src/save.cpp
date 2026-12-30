@@ -46,6 +46,7 @@ const char* meshLabel(MazeMesh m) {
         case MazeMesh::Square:   return "Square";
         case MazeMesh::Hexagon:  return "Hexagon";
         case MazeMesh::Triangle: return "Triangle";
+        case MazeMesh::Radial:   return "Radial";
     }
     return "Auto";
 }

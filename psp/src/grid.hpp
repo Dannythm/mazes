@@ -20,6 +20,11 @@ struct CellEdge {
 
     Vec2 midpoint() const {
         if (pts.empty()) return {0.0f, 0.0f};
+        if (pts.size() == 2) return {0.5f * (pts[0].x + pts[1].x), 0.5f * (pts[0].y + pts[1].y)};
+        if (pts.size() % 2 == 0) {
+            size_t m = pts.size() / 2;
+            return {0.5f * (pts[m - 1].x + pts[m].x), 0.5f * (pts[m - 1].y + pts[m].y)};
+        }
         return pts[pts.size() / 2];
     }
 };
@@ -28,6 +33,7 @@ struct Cell {
     int id = -1;
     int row = 0;
     int col = 0;
+    int numSectors = 1;
     float cx = 0.0f;
     float cy = 0.0f;
     std::vector<Vec2> poly;
@@ -69,7 +75,7 @@ public:
     bool areLinked(int a, int b) const;
     bool createWeaveCrossing(int bridgeId, int overEdgeA, int overEdgeB, int underEdgeA, int underEdgeB);
 
-    int bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot = 0.30f) const;
+    int bestEdgeInDir(int cellId, float dx, float dy, bool openOnly, float minDot = 0.30f, int prevCellId = -1) const;
 
     std::vector<int> bfsDistances(int startId) const;
     std::vector<int> shortestPath(int startId, int targetId) const;
@@ -98,6 +104,7 @@ private:
     void buildMaskedHexGrid(int size, MazeShape maskShape);
     void buildMaskedTriGrid(int size, MazeShape maskShape);
     void buildPolarGrid(int size, bool isStar);
+    void buildRadialPolyGrid(int size, int sides, float aspectX, float angleOff);
     void pruneToLargestComponent();
 
     int logicalRows_ = 0;

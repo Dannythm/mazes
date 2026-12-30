@@ -159,7 +159,7 @@ public:
 #ifdef __PSP__
         winFlags |= SDL_WINDOW_FULLSCREEN;
 #endif
-        window_ = SDL_CreateWindow("Kid Maze Explorer",
+        window_ = SDL_CreateWindow("Maze Explorer",
                                    SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                    UiGfx::SCREEN_W, UiGfx::SCREEN_H, winFlags);
         if (!window_) return false;
@@ -470,7 +470,7 @@ private:
             dx = rx; dy = ry;
         }
 
-        int openEdge = grid_.bestEdgeInDir(playerCell_, dx, dy, true, 0.32f);
+        int openEdge = grid_.bestEdgeInDir(playerCell_, dx, dy, true, 0.25f, prevPlayerCell_);
 
         // Enforce 3D Weave Over/Under bridge rules!
         const Cell& cur = grid_.at(playerCell_);
@@ -878,9 +878,20 @@ private:
                     break;
                 }
                 case 1: {
-                    int next = (static_cast<int>(customCfg_.mesh) + MESH_COUNT + delta) % MESH_COUNT;
-                    if (u.meshes[next]) { customCfg_.mesh = static_cast<MazeMesh>(next); sound_.playSelect(); }
-                    else lockHint(ProfileUnlocks::requiredWorldForMesh(static_cast<MazeMesh>(next)));
+                    int found = -1;
+                    int firstLocked = -1;
+                    for (int step = 1; step <= MESH_COUNT; ++step) {
+                        int cand = (static_cast<int>(customCfg_.mesh) + MESH_COUNT + delta * step) % MESH_COUNT;
+                        if (u.meshes[cand]) { found = cand; break; }
+                        if (firstLocked < 0) firstLocked = cand;
+                    }
+                    if (found >= 0 && found != static_cast<int>(customCfg_.mesh)) {
+                        customCfg_.mesh = static_cast<MazeMesh>(found);
+                        if (customCfg_.mesh == MazeMesh::Radial) customCfg_.slideAxis = SlideAxis::RingAlt;
+                        sound_.playSelect();
+                    } else if (firstLocked >= 0) {
+                        lockHint(ProfileUnlocks::requiredWorldForMesh(static_cast<MazeMesh>(firstLocked)));
+                    }
                     break;
                 }
                 case 2: {
@@ -1338,7 +1349,7 @@ private:
         int ox = slideOffsetX();
 
         gfx_.drawGlassCard(10 + ox, 8, 460, 42, 12, pal.cardFill, pal.cardBorder, false);
-        gfx_.drawText(22 + ox, 12, "Kid Maze Explorer", FontSize::Title, pal.accent, !pal.isLight);
+        gfx_.drawText(22 + ox, 12, "Maze Explorer", FontSize::Title, pal.accent, !pal.isLight);
         gfx_.drawText(24 + ox, 34, "Select your explorer to begin!", FontSize::Small, pal.textMuted, false);
 
         // Theme pill with real L/R shoulder icons!
@@ -1741,7 +1752,7 @@ private:
 
         const RowDef rows[21] = {
             {"Shape",           shapeLabel(customCfg_.shape), false},
-            {"Grid Mesh",       meshLabel(customCfg_.mesh), !u.meshes[1] && customCfg_.mesh == MazeMesh::Auto},
+            {"Grid Mesh",       meshLabel(customCfg_.mesh), !(u.meshes[1] || u.meshes[2] || u.meshes[3] || u.meshes[4]) && customCfg_.mesh == MazeMesh::Auto},
             {"Wall Style",      wallStyleLabel(customCfg_.wallStyle), false},
             {"Personality",     styleLabel(customCfg_.style), false},
             {"Maze Size",       std::to_string(customCfg_.size) + " x " + std::to_string(customCfg_.size), false},

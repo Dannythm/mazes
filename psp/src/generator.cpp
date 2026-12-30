@@ -11,10 +11,15 @@ int findOppositeEdge(const Grid& grid, int id, int edgeIdx) {
     const Cell& c = grid.at(id);
     int nE = static_cast<int>(c.edges.size());
     if (edgeIdx < 0 || edgeIdx >= nE) return -1;
-    // Polar transition rings (5 edges where outer arc is split in 2) shouldn't host bridges
-    if ((grid.builtShape == MazeShape::Circle || grid.builtShape == MazeShape::Star) &&
-        grid.builtMesh == MazeMesh::Auto && nE != 4) {
-        return -1;
+    // Polar transition / split rings (5 edges or mismatched inward/outward sector counts) shouldn't host bridges
+    bool isPolar = (grid.builtMesh == MazeMesh::Radial) ||
+                   (grid.builtMesh == MazeMesh::Auto && (grid.builtShape == MazeShape::Circle || grid.builtShape == MazeShape::Star));
+    if (isPolar) {
+        if (nE != 4 || c.row < 2) return -1;
+        for (int k = 0; k < nE; ++k) {
+            int nb = c.edges[k].neighbor;
+            if (nb < 0 || grid.at(nb).numSectors != c.numSectors) return -1;
+        }
     }
 
     auto edgeDir = [&](int idx, float& dx, float& dy) -> bool {
@@ -465,5 +470,30 @@ void MazeGenerator::generate(Grid& grid, const MazeConfig& cfg) {
     }
 
     placeCollectibles(grid, postRng, cfg);
+
+    // Defensive final connectivity safeguard: guarantees 100% reachability across all cells
+    if (grid.count() > 1) {
+        for (int guard = 0; guard < 48; ++guard) {
+            auto d = grid.bfsDistances(grid.startId);
+            bool anyMissing = false;
+            bool bridged = false;
+            for (int i = 0; i < grid.count(); ++i) {
+                if (d[i] >= 0) continue;
+                anyMissing = true;
+                if (grid.at(i).isOver || grid.at(i).isUnder) continue;
+                for (int e = 0; e < static_cast<int>(grid.at(i).edges.size()); ++e) {
+                    int nb = grid.at(i).edges[e].neighbor;
+                    if (nb >= 0 && d[nb] >= 0 && !grid.at(nb).isOver && !grid.at(nb).isUnder) {
+                        grid.setWall(i, e, false);
+                        bridged = true;
+                        break;
+                    }
+                }
+                if (bridged) break;
+            }
+            if (!anyMissing || !bridged) break;
+        }
+    }
+
     grid.idealSteps = computeIdealStepsWithItems(grid, cfg);
 }

@@ -20,9 +20,9 @@ static const StoryWorldInfo WORLDS[STORY_MAX_WORLDS] = {
      {{38,27,18,255},{253,203,110,255},{225,112,85,255},{116,185,255,255},{230,126,34,255}},
      {{255,250,240,255},{211,84,0,255},{179,71,0,255},{142,68,173,255},{230,126,34,255}}},
 
-    {3, 1, false, 15, "Starlight Ring", "Circular orbits & 5-point stars",
-     "Circle & Star", "Follow concentric rings and radial doorways!",
-     "Circle & Star Shapes", WallStyle::Round,
+    {3, 1, false, 15, "Starlight Ring", "Orbits, 5-point stars & radial hexagons",
+     "Circle, Star & Radial Hex", "Follow concentric rings & logo-style Radial Hexagons!",
+     "Circle, Star & Radial Mesh", WallStyle::Round,
      {{16,29,46,255},{116,185,255,255},{9,132,227,255},{253,121,168,255},{41,128,185,255}},
      {{240,247,255,255},{41,128,185,255},{26,82,118,255},{232,67,147,255},{41,128,185,255}}},
 
@@ -136,15 +136,15 @@ static const StoryWorldInfo WORLDS[STORY_MAX_WORLDS] = {
 };
 
 SlideAxis pickSlideAxis(MazeShape shape, MazeMesh mesh, int lv) {
+    if (mesh == MazeMesh::Radial || (mesh == MazeMesh::Auto && (shape == MazeShape::Circle || shape == MazeShape::Star))) {
+        return SlideAxis::RingAlt;
+    }
     if (mesh == MazeMesh::Hexagon || (mesh == MazeMesh::Auto && shape == MazeShape::Hexagon)) {
         static constexpr SlideAxis H[3] = {SlideAxis::Hex0, SlideAxis::Hex1, SlideAxis::Hex2};
         return H[(lv - 1) % 3];
     }
     if (mesh == MazeMesh::Triangle || (mesh == MazeMesh::Auto && shape == MazeShape::Triangle)) {
         return (lv % 2 == 0) ? SlideAxis::Tri1 : SlideAxis::Tri0;
-    }
-    if (mesh == MazeMesh::Auto && (shape == MazeShape::Circle || shape == MazeShape::Star)) {
-        return SlideAxis::RingAlt;
     }
     return (lv % 2 == 0) ? SlideAxis::Vert : SlideAxis::Horiz;
 }
@@ -293,16 +293,23 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
         cfg.shape = (lv % 2 == 1 || isBoss) ? MazeShape::Hexagon : MazeShape::Triangle;
         cfg.size = SZ[lv-1]; cfg.challenge = CH[lv-1];
     } else if (ch == 3) {
-        cfg.shape = (lv <= 2 || lv % 2 == 0) ? MazeShape::Circle : MazeShape::Star;
+        if (lv == 4 || lv == 7 || lv == 10 || lv == 13) {
+            cfg.shape = MazeShape::Hexagon;
+            cfg.mesh = MazeMesh::Radial;
+        } else {
+            cfg.shape = (lv <= 2 || lv % 2 == 0) ? MazeShape::Circle : MazeShape::Star;
+        }
         cfg.size = std::min(18, static_cast<int>(std::round(6 + t * 12)));
         cfg.challenge = static_cast<int>(std::round(16 + t * 62));
     } else if (ch == 4) {
         cfg.shape = (lv <= 2) ? MazeShape::Square : pickAvailShape(ch, lv + 1);
+        if (lv == 6 || lv == 12) { cfg.shape = MazeShape::Hexagon; cfg.mesh = MazeMesh::Radial; }
         cfg.collectibles = true;
         cfg.collectibleOrder = (t >= 0.50) ? CollectibleOrder::Ordered : CollectibleOrder::AnyOrder;
         cfg.collectibleCount = (lv <= 2) ? 3 : (t < 0.45 ? 4 : (t < 0.78 ? 5 : (isBoss ? 7 : 6)));
     } else if (ch == 5) {
         cfg.shape = (lv <= 2) ? MazeShape::Square : pickAvailShape(ch, lv);
+        if (lv == 8 || lv == 14) { cfg.shape = MazeShape::Hexagon; cfg.mesh = MazeMesh::Radial; }
         cfg.weave = true;
         cfg.loops = lv >= 4;
         if (lv >= 7 && (lv % 3 == 1 || t >= 0.75)) {
@@ -322,6 +329,7 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
         if (lv >= 6 && (lv % 3 == 0 || isBoss)) { cfg.weave = true; cfg.loops = t >= 0.55; }
     } else if (ch == 7) {
         cfg.shape = (lv <= 2) ? MazeShape::Circle : pickAvailShape(ch, lv + 3);
+        if (lv == 9) { cfg.shape = MazeShape::Hexagon; cfg.mesh = MazeMesh::Radial; }
         cfg.paintSwirl = (lv <= 4 || lv % 2 == 1 || isBoss);
         cfg.rotating = lv >= 3;
         if (lv >= 4 && (lv % 3 == 1 || isBoss)) {
@@ -333,8 +341,8 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
         if (t >= 0.68) { cfg.fog = true; cfg.fogTrace = isBoss ? TraceMode::Off : TraceMode::Last15; }
     } else if (ch == 8) {
         cfg.shape = (lv <= 2) ? MazeShape::Square : pickAvailShape(ch, lv + 1);
-        static constexpr MazeMesh M[3] = {MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle};
-        cfg.mesh = (lv <= 2) ? MazeMesh::Auto : M[(lv - 3) % 3];
+        static constexpr MazeMesh M[4] = {MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle, MazeMesh::Radial};
+        cfg.mesh = (lv <= 2) ? MazeMesh::Auto : M[(lv - 3) % 4];
         cfg.shifting = true;
         if (lv >= 5 && (lv % 3 == 2 || isBoss)) {
             cfg.collectibles = true;
@@ -348,6 +356,7 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
     } else if (ch == 9) {
         cfg.shape = (lv <= 2) ? MazeShape::Square : pickAvailShape(ch, lv);
         if (lv >= 6 && lv % 4 == 2) cfg.mesh = (lv % 8 == 2 ? MazeMesh::Hexagon : MazeMesh::Square);
+        if (lv == 12) { cfg.shape = MazeShape::Hexagon; cfg.mesh = MazeMesh::Radial; }
         cfg.turnstiles = true;
         if (lv >= 4 && (lv % 3 == 1 || isBoss)) {
             cfg.collectibles = true;
@@ -360,6 +369,7 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
     } else if (ch == 10) {
         cfg.shape = (lv == 1) ? MazeShape::Square : (lv == 2 ? MazeShape::Rectangle : pickAvailShape(ch, lv + 1));
         if (lv == 8 || lv == 14) { cfg.shape = MazeShape::Circle; cfg.mesh = MazeMesh::Square; }
+        if (lv == 9 || lv == 16) { cfg.shape = MazeShape::Hexagon; cfg.mesh = MazeMesh::Radial; }
         if (lv == 11 || lv == 17) { cfg.shape = MazeShape::Square; cfg.mesh = MazeMesh::Hexagon; }
         if (lv == 15) { cfg.shape = MazeShape::Hexagon; cfg.mesh = MazeMesh::Triangle; }
         cfg.sliding = true;
@@ -428,8 +438,8 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
         if (lv >= 14 && (lv % 3 == 0 || isBoss)) cfg.rotating = true;
     } else if (ch == 15) {
         cfg.shape = pickAvailShape(ch, lv + 2);
-        static constexpr MazeMesh M15[4] = {MazeMesh::Auto, MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle};
-        cfg.mesh = M15[lv % 4];
+        static constexpr MazeMesh M15[5] = {MazeMesh::Auto, MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle, MazeMesh::Radial};
+        cfg.mesh = M15[lv % 5];
         cfg.turnstiles = true;
         cfg.rotating = lv >= 2;
         cfg.paintSwirl = lv >= 4;
@@ -503,9 +513,9 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
         int tier = (lv - 1) / 10;
         int sub = (lv - 1) % 10;
         double subT = sub / 9.0;
-        static constexpr MazeMesh M20[4] = {MazeMesh::Auto, MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle};
+        static constexpr MazeMesh M20[5] = {MazeMesh::Auto, MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle, MazeMesh::Radial};
         cfg.shape = pickAvailShape(20, tier * 2 + sub);
-        cfg.mesh = (sub % 3 == 2) ? M20[(tier + sub) % 4] : MazeMesh::Auto;
+        cfg.mesh = (sub % 3 == 2) ? M20[(tier + sub) % 5] : MazeMesh::Auto;
         cfg.style = STYLES[(tier + sub) % 3];
         cfg.size = std::min(30, static_cast<int>(std::round(16 + tier * 1.0 + subT * 7)));
         cfg.challenge = std::min(98, static_cast<int>(std::round(76 + tier * 2.0 + subT * 6)));
@@ -578,10 +588,10 @@ MazeConfig getStoryLevelConfig(int chapter, int level) {
         }
     } else {
         // World 21 Bonus DLC: 150 Invisible Paths!
-        static constexpr MazeMesh M21[4] = {MazeMesh::Auto, MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle};
+        static constexpr MazeMesh M21[5] = {MazeMesh::Auto, MazeMesh::Square, MazeMesh::Hexagon, MazeMesh::Triangle, MazeMesh::Radial};
         cfg.invisible = true;
         cfg.shape = pickAvailShape(21, lv - 1 + (lv - 1) / 25);
-        cfg.mesh = (lv % 5 == 0) ? M21[(lv / 5) % 4] : MazeMesh::Auto;
+        cfg.mesh = (lv % 5 == 0) ? M21[(lv / 5) % 5] : MazeMesh::Auto;
         cfg.style = STYLES[(lv + lv / 5) % 3];
 
         if (lv <= 25) {
@@ -743,6 +753,7 @@ ProfileUnlocks computeUnlocks(const PlayerProfile& p, bool devMode) {
     u.meshes[static_cast<int>(MazeMesh::Square)]   = mastered(8);
     u.meshes[static_cast<int>(MazeMesh::Hexagon)]  = mastered(8);
     u.meshes[static_cast<int>(MazeMesh::Triangle)] = mastered(8);
+    u.meshes[static_cast<int>(MazeMesh::Radial)]   = mastered(3);
 
     u.wallStyles[static_cast<int>(WallStyle::Round)]  = true;
     u.wallStyles[static_cast<int>(WallStyle::Crisp)]  = true;
@@ -784,7 +795,9 @@ int ProfileUnlocks::requiredWorldForShape(MazeShape s) {
 }
 
 int ProfileUnlocks::requiredWorldForMesh(MazeMesh m) {
-    return (m == MazeMesh::Auto) ? 0 : 8;
+    if (m == MazeMesh::Auto) return 0;
+    if (m == MazeMesh::Radial) return 3;
+    return 8;
 }
 
 int ProfileUnlocks::requiredWorldForWallStyle(WallStyle w) {
@@ -962,13 +975,13 @@ AchievementReport computeAchievements(const PlayerProfile& p) {
             wStars[w] >= maxS);
     }
 
-    // 6. 13 Mechanics x 2 (Initiate & 3-Star Master = 26 Medals!)
-    static constexpr std::pair<const char*, const char*> MECHS[13] = {
+    // 6. 14 Mechanics x 2 (Initiate & 3-Star Master = 28 Medals!)
+    static constexpr std::pair<const char*, const char*> MECHS[14] = {
         {"collectibles","Star Hunt"}, {"loops","Trap Loops"}, {"weave","3D Weave"},
         {"fog","Fog Mode"}, {"paintSwirl","Paint Swirl"}, {"rotating","Rotating"},
         {"shifting","Shifting"}, {"turnstiles","Turnstiles"}, {"sliding","Sliding"},
         {"catMouse","Cat & Mouse"}, {"snake","Maze Snake"}, {"slitherWalls","Slither Walls"},
-        {"invisible","Invisible Walls"}
+        {"invisible","Invisible Walls"}, {"radial","Radial Mesh"}
     };
     for (const auto& mc : MECHS) {
         std::string idC = std::string("mech_") + mc.first + "_clear";
@@ -987,6 +1000,7 @@ AchievementReport computeAchievements(const PlayerProfile& p) {
     add("custom_speed_demon", AchCategory::Custom, AchTier::Normal, "Lightning Dash", "Custom size 12+ in <15s with 3 Stars", hasFeat("custom_speed_demon"));
     add("custom_perfectionist", AchCategory::Custom, AchTier::Hard, "Zero Detours", "Static Custom 14+ in ideal moves, 0 resets", hasFeat("custom_perfectionist"));
     add("custom_custom_mesh", AchCategory::Custom, AchTier::Normal, "Mesh Alchemist", "3 Stars on Custom Mesh at 60%+ Chal", hasFeat("custom_custom_mesh"));
+    add("custom_radial_hex_master", AchCategory::Custom, AchTier::Hard, "Logo Sovereign", "3 Stars Radial Hexagon + Weave/Slide (16+, 70%+)", hasFeat("custom_radial_hex_master"));
     add("custom_giant", AchCategory::Custom, AchTier::Hard, "Colossus Architect", "Beat 32x32+ Custom maze, 0 resets", hasFeat("custom_giant"));
     add("custom_titan", AchCategory::Custom, AchTier::Brutal, "Mega Titan", "3 Stars on 40x40+ Custom maze", hasFeat("custom_titan"));
     add("custom_blind_pilot", AchCategory::Custom, AchTier::Hard, "Blindfolded", "Pure Fog, 18+, 70%+ Chal, 0 resets", hasFeat("custom_blind_pilot"));
@@ -1030,6 +1044,7 @@ std::vector<std::string> evaluateAndRecordSolveFeats(
     recordMech(cfg.snake, "snake");
     recordMech(cfg.slitherWalls, "slitherWalls");
     recordMech(cfg.invisible, "invisible");
+    recordMech(cfg.mesh == MazeMesh::Radial, "radial");
 
     if (!cfg.isStory) {
         bool isDyn = cfg.sliding || cfg.shifting || cfg.slitherWalls || cfg.catMouse || cfg.snake;
@@ -1040,6 +1055,7 @@ std::vector<std::string> evaluateAndRecordSolveFeats(
         if (cfg.size >= 12 && st.timeSec > 0 && st.timeSec < 15.0f && st.stars >= 3) p.earnedAchievements.insert("custom_speed_demon");
         if (!isDyn && cfg.size >= 14 && st.resets == 0 && st.idealSteps > 0 && st.moves <= st.idealSteps) p.earnedAchievements.insert("custom_perfectionist");
         if (cfg.mesh != MazeMesh::Auto && cfg.challenge >= 60 && st.stars >= 3) p.earnedAchievements.insert("custom_custom_mesh");
+        if (cfg.shape == MazeShape::Hexagon && cfg.mesh == MazeMesh::Radial && (cfg.weave || cfg.sliding) && cfg.size >= 16 && cfg.challenge >= 70 && st.stars >= 3) p.earnedAchievements.insert("custom_radial_hex_master");
         if (cfg.size >= 32 && st.resets == 0) p.earnedAchievements.insert("custom_giant");
         if (cfg.size >= 40 && st.stars >= 3) p.earnedAchievements.insert("custom_titan");
         if (pureFog && cfg.size >= 18 && cfg.challenge >= 70 && st.resets == 0) p.earnedAchievements.insert("custom_blind_pilot");

@@ -111,37 +111,37 @@ void MazeRenderer::drawPaintSwirl(int bx, int by, int bw, int bh, float phase) {
     }
 }
 
-void MazeRenderer::renderFogMask(int px, int py, int radiusPx) {
+void MazeRenderer::renderFogMask(int px, int py, int radiusPx, const SDL_Rect& clip) {
     int size = radiusPx * 2;
     SDL_Rect dst{px - radiusPx, py - radiusPx, size, size};
 
+    SDL_RenderSetClipRect(r_, &clip);
     SDL_SetRenderDrawBlendMode(r_, SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(r_, 6, 10, 18, 252);
-    if (dst.y > HUD_H) {
-        SDL_Rect top{0, HUD_H, SCREEN_W, dst.y - HUD_H};
+    int clipBot = clip.y + clip.h;
+    int clipRgt = clip.x + clip.w;
+    if (dst.y > clip.y) {
+        SDL_Rect top{clip.x, clip.y, clip.w, dst.y - clip.y};
         SDL_RenderFillRect(r_, &top);
     }
     int botY = dst.y + dst.h;
-    if (botY < SCREEN_H) {
-        SDL_Rect bot{0, botY, SCREEN_W, SCREEN_H - botY};
+    if (botY < clipBot) {
+        SDL_Rect bot{clip.x, botY, clip.w, clipBot - botY};
         SDL_RenderFillRect(r_, &bot);
     }
-    int midTop = std::max(HUD_H, dst.y);
-    int midBot = std::min(SCREEN_H, botY);
-    if (midBot > midTop && dst.x > 0) {
-        SDL_Rect left{0, midTop, dst.x, midBot - midTop};
+    int midTop = std::max(clip.y, dst.y);
+    int midBot = std::min(clipBot, botY);
+    if (midBot > midTop && dst.x > clip.x) {
+        SDL_Rect left{clip.x, midTop, dst.x - clip.x, midBot - midTop};
         SDL_RenderFillRect(r_, &left);
     }
     int rightX = dst.x + dst.w;
-    if (midBot > midTop && rightX < SCREEN_W) {
-        SDL_Rect right{rightX, midTop, SCREEN_W - rightX, midBot - midTop};
+    if (midBot > midTop && rightX < clipRgt) {
+        SDL_Rect right{rightX, midTop, clipRgt - rightX, midBot - midTop};
         SDL_RenderFillRect(r_, &right);
     }
     if (fogTex_) {
-        SDL_Rect clip{0, HUD_H, SCREEN_W, SCREEN_H - HUD_H};
-        SDL_RenderSetClipRect(r_, &clip);
         SDL_RenderCopy(r_, fogTex_, nullptr, &dst);
-        SDL_RenderSetClipRect(r_, nullptr);
     }
 }
 
@@ -218,12 +218,13 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     int by = static_cast<int>(screenCy - boardH * 0.5f);
     gfx_->drawGlassCard(bx, by, boardW, boardH, 12, pal.mazeFloor, pal.cardBorder, false);
 
+    // Strictly clip ALL maze geometry, trails, markers, and fog inside the rounded glass maze frame!
+    SDL_Rect boardClip{bx + 3, by + 3, std::max(1, boardW - 6), std::max(1, boardH - 6)};
+    SDL_RenderSetClipRect(r_, &boardClip);
+
     // Paint Swirl liquid bloom waves
     if (cfg.paintSwirl && st.live) {
-        SDL_Rect swirlClip{bx + 3, by + 3, boardW - 6, boardH - 6};
-        SDL_RenderSetClipRect(r_, &swirlClip);
         drawPaintSwirl(bx, by, boardW, boardH, st.live->swirlPhase);
-        SDL_RenderSetClipRect(r_, &playClip);
     }
 
     // Batched subtle spatial center dots in Invisible Mode (1 GPU call instead of up to 400 drawGlow calls!)
@@ -313,14 +314,26 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     if (st.trail && st.trail->size() >= 2 && activeTrace != TraceMode::Off) {
         size_t total = st.trail->size();
         size_t startIdx = (activeTrace == TraceMode::Last15 && total > 16) ? (total - 16) : 0;
+        bool isPolarMesh = (cfg.mesh == MazeMesh::Radial) ||
+                           (cfg.mesh == MazeMesh::Auto && (cfg.shape == MazeShape::Circle || cfg.shape == MazeShape::Star));
+        auto pushDoorMidpoint = [&](std::vector<Vec2>& dst, int idA, int idB) {
+            if (!isPolarMesh) return;
+            int eIdx = g.findEdgeTo(idA, idB);
+            if (eIdx >= 0) {
+                Vec2 mid = g.at(idA).edges[eIdx].midpoint();
+                dst.push_back(toScreen(mid.x, mid.y));
+            }
+        };
         batchUnder_.clear();
         batchMain_.clear();
 
         if (!g.hasWeave) {
             std::vector<Vec2> raw;
-            raw.reserve(total - startIdx);
+            raw.reserve((total - startIdx) * (isPolarMesh ? 2 : 1));
             for (size_t i = startIdx; i < total; ++i) {
-                raw.push_back(toScreen(g.at((*st.trail)[i]).cx, g.at((*st.trail)[i]).cy));
+                int curId = (*st.trail)[i];
+                if (i > startIdx) pushDoorMidpoint(raw, (*st.trail)[i - 1], curId);
+                raw.push_back(toScreen(g.at(curId).cx, g.at(curId).cy));
             }
             drawTrailRun(raw, activeTrace == TraceMode::Last15 ? 0.22f : 1.0f, 1.0f);
         } else {
@@ -340,14 +353,17 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
                 run.clear();
             };
             for (size_t i = startIdx + 1; i < total; ++i) {
-                const Cell& ca = g.at((*st.trail)[i - 1]);
-                const Cell& cb = g.at((*st.trail)[i]);
+                int idA = (*st.trail)[i - 1];
+                int idB = (*st.trail)[i];
+                const Cell& ca = g.at(idA);
+                const Cell& cb = g.at(idB);
                 bool isOverSeg = (ca.isOver || cb.isOver) && !ca.isUnder && !cb.isUnder;
                 if (!isOverSeg) {
                     if (run.empty()) {
                         runStart = i - 1;
                         run.push_back(toScreen(ca.cx, ca.cy));
                     }
+                    pushDoorMidpoint(run, idA, idB);
                     run.push_back(toScreen(cb.cx, cb.cy));
                 } else {
                     flushRun(i - 1);
@@ -635,7 +651,7 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
     // 13. Fog of War Radial Lantern Mask (batched ghost trail -> 1 GPU call!)
     if (cfg.fog && !st.won) {
         int fogRadius = std::max(46, static_cast<int>(cellPx * 3.1f));
-        renderFogMask(static_cast<int>(sp.x), static_cast<int>(sp.y), fogRadius);
+        renderFogMask(static_cast<int>(sp.x), static_cast<int>(sp.y), fogRadius, boardClip);
         if (cfg.fogTrace != TraceMode::Off && st.trail && st.trail->size() >= 2) {
             size_t total = st.trail->size();
             size_t startIdx = (cfg.fogTrace == TraceMode::Last15 && total > 16) ? (total - 16) : 0;
