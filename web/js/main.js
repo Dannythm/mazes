@@ -3,12 +3,12 @@ import { MazeGenerator } from './engine/generator.js?v=3.1.3';
 import { Renderer2D } from './engine/renderer2d.js?v=3.1.3';
 import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.1.3';
 import { InputHandler } from './input.js?v=3.1.3';
-import { sound } from './audio.js?v=3.1.5';
-import { music } from './music.js?v=3.1.5';
+import { sound } from './audio.js?v=3.1.6';
+import { music } from './music.js?v=3.1.6';
 import { ProfileManager } from './profiles.js?v=3.1.0';
-import { CustomMode } from './modes/customMode.js?v=3.1.5';
-import { StoryMode } from './modes/storyMode.js?v=3.1.4';
-import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.4';
+import { CustomMode } from './modes/customMode.js?v=3.1.6';
+import { StoryMode } from './modes/storyMode.js?v=3.1.6';
+import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.6';
 import { APIClient } from './api.js?v=3.1.0';
 
 class App {
@@ -37,7 +37,8 @@ class App {
     this.slitherProgress = 0;
     this.slitherHeads = [];
     this.slitherTails = [];
-    this.turnstileMoveCounter = 0;
+    this.turnstileBeatsUntil = 4;
+    this.lastRhythmBeat = null;
     this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
@@ -187,7 +188,7 @@ class App {
           this.slitherTails = [];
         }
         if (!cfg.turnstiles) {
-          this.turnstileMoveCounter = 0;
+          this.turnstileBeatsUntil = this.getTurnstileBeatPeriod(cfgChal);
           this.turnstileAnimStart = 0;
           if (wasTurnstiles && this.grid && cfg.visualOnly) {
             this.grid.turnstiles = [];
@@ -195,7 +196,7 @@ class App {
             this.grid.ensureMazeConnected(this.playerCell, this.activeMazeHasLoops, this.fluidPhase);
           }
         } else if (this.grid && cfg.visualOnly && (!this.grid.turnstiles || this.grid.turnstiles.length === 0)) {
-          this.turnstileMoveCounter = 0;
+          this.turnstileBeatsUntil = this.getTurnstileBeatPeriod(cfgChal);
           this.turnstileAnimStart = 0;
           this.grid.initTurnstiles(cfg.challenge);
         }
@@ -253,6 +254,7 @@ class App {
     music.playTrack(trackId, sound.ctx);
     if (menuOpen || (this.storyMode && this.storyMode.mapOpen)) {
       music.resetIntensity(true);
+      music.setRhythmCues({ turnstileBeats: 0, shiftingBeats: 0 });
       this.prevDangerLevel = 0;
     }
   }
@@ -494,7 +496,8 @@ class App {
     this.slitherProgress = 0;
     this.slitherHeads = [];
     this.slitherTails = [];
-    this.turnstileMoveCounter = 0;
+    this.turnstileBeatsUntil = this.getTurnstileBeatPeriod(challenge);
+    this.lastRhythmBeat = null;
     this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
@@ -561,11 +564,12 @@ class App {
     this.slitherProgress = 0;
     this.slitherHeads = [];
     this.slitherTails = [];
-    this.turnstileMoveCounter = 0;
-    this.turnstileAnimStart = 0;
     this.fluidWaveAccum = 0;
     this.fluidLaneTick = 0;
     const activeCfg = this.getActiveConfig() || this.customConfig;
+    this.turnstileBeatsUntil = this.getTurnstileBeatPeriod(typeof activeCfg.challenge === 'number' ? activeCfg.challenge : 50);
+    this.lastRhythmBeat = null;
+    this.turnstileAnimStart = 0;
     if (activeCfg.sliding && this.grid && !this.grid.hasWeave) {
       this.grid.initSlidingLanes(activeCfg.challenge, activeCfg.slideAxis);
     } else if (activeCfg.turnstiles && this.grid) {
@@ -656,7 +660,9 @@ class App {
     }
     this.catMouseTickCount = 0;
     this.prevDangerLevel = 0;
+    this.lastRhythmBeat = null;
     music.resetIntensity(false);
+    music.setRhythmCues({ turnstileBeats: 0, shiftingBeats: 0 });
   }
 
   // Dynamic proximity-driven sound design for Snake (dread/heartbeat/hiss) and Cat & Mouse (pursuit/sparkle/squeak)
@@ -879,7 +885,13 @@ class App {
       }
     }
 
-    if (activeCfg.shifting || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating) {
+    const tBeats = (activeCfg.turnstiles && !activeCfg.sliding) ? this.getTurnstileBeatPeriod(chal) : 0;
+    const sBeats = activeCfg.shifting ? this.getShiftingBeatPeriod(chal) : 0;
+    music.setRhythmCues({ turnstileBeats: tBeats, shiftingBeats: sBeats });
+    this.lastRhythmBeat = music.getBeatCount();
+    this.turnstileBeatsUntil = tBeats > 0 ? tBeats : 4;
+
+    if (activeCfg.shifting || activeCfg.turnstiles || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating) {
       this.startPlayerAnimation();
     }
     this.updateDynamicAudio();
@@ -1389,22 +1401,6 @@ class App {
       return;
     }
 
-    // Move-driven Turnstiles: rotate all brass door hubs clockwise every K moves (zero waiting cheese!)
-    if (activeCfg.turnstiles && !activeCfg.sliding && this.grid && this.grid.turnstiles && this.grid.turnstiles.length > 0) {
-      const chal = typeof activeCfg.challenge === 'number' ? activeCfg.challenge : 50;
-      const period = this.getTurnstilePeriod(chal);
-      this.turnstileMoveCounter++;
-      if (this.turnstileMoveCounter >= period) {
-        this.turnstileMoveCounter = 0;
-        const tRes = this.grid.stepTurnstiles(this.playerCell);
-        if (tRes && tRes.rotatedCount > 0) {
-          this.trimTrailForClosedEdges(tRes.closed);
-          this.turnstileAnimStart = performance.now();
-          sound.playTurnstile();
-        }
-      }
-    }
-
     this.startPlayerAnimation();
 
     // Check if the player walked directly into the Maze Snake head
@@ -1415,10 +1411,18 @@ class App {
     this.updateDynamicAudio();
   }
 
-  getTurnstilePeriod(chal = 50) {
-    if (chal >= 75) return 2;
-    if (chal >= 40) return 3;
-    return 4;
+  getTurnstileBeatPeriod(chal = 50) {
+    if (chal >= 80) return 2;
+    if (chal >= 55) return 4;
+    if (chal >= 25) return 6;
+    return 8;
+  }
+
+  getShiftingBeatPeriod(chal = 50) {
+    if (chal >= 80) return 2;
+    if (chal >= 55) return 3;
+    if (chal >= 25) return 4;
+    return 6;
   }
 
   stopPlayerAnimation() {
@@ -1438,7 +1442,7 @@ class App {
       return;
     }
     const initCfg = this.getActiveConfig() || this.customConfig;
-    const continuousMotion = (this.gameStarted && !this.isPaused && (initCfg.shifting || initCfg.sliding || initCfg.slitherWalls || initCfg.paintSwirl || initCfg.rotating));
+    const continuousMotion = (this.gameStarted && !this.isPaused && (initCfg.shifting || initCfg.turnstiles || initCfg.sliding || initCfg.slitherWalls || initCfg.paintSwirl || initCfg.rotating));
     const hasFlash = (this.snakeCaughtFlashTime > 0 && (performance.now() - this.snakeCaughtFlashTime) <= 980);
     const hasTurnstileAnim = (this.turnstileAnimStart > 0 && (performance.now() - this.turnstileAnimStart) <= 260);
     const hasGoalPop = (this.goalUnlockAnimStart > 0 && (performance.now() - this.goalUnlockAnimStart) <= 720);
@@ -1478,27 +1482,50 @@ class App {
         this.fluidPhase += dt * phaseSpeed;
       }
 
-      // 0c. Living Wave Shifting
-      if (liveDynamic && activeCfg.shifting) {
-        const waveTickSec = 1.35 - 0.95 * Math.pow(chalNorm, 1.15);
-        this.fluidWaveAccum += dt;
-        if (this.fluidWaveAccum >= waveTickSec) {
-          this.fluidWaveAccum -= waveTickSec;
-          this.fluidLaneTick++;
-          const { opened, closed } = this.grid.stepFluidWaveLanes(
-            this.fluidPhase,
-            this.fluidLaneTick,
-            this.playerCell,
-            this.pathHistory,
-            chal,
-            this.activeMazeHasLoops
-          );
-          this.trimTrailForClosedEdges(closed);
-          const tNow = performance.now();
-          opened.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'open', time: tNow }));
-          closed.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'close', time: tNow }));
-          if (this.recentShifts.length > 80) {
-            this.recentShifts = this.recentShifts.slice(-80);
+      // 0c. Beat-Synced Turnstiles & Shifting Waves (locked to the music's beat clock!)
+      if (liveDynamic && (activeCfg.shifting || (activeCfg.turnstiles && !activeCfg.sliding))) {
+        const beat = music.getBeatCount();
+        if (this.lastRhythmBeat === null) {
+          this.lastRhythmBeat = beat;
+        }
+        if (beat !== this.lastRhythmBeat) {
+          this.lastRhythmBeat = beat;
+
+          if (activeCfg.turnstiles && !activeCfg.sliding && this.grid.turnstiles && this.grid.turnstiles.length > 0) {
+            const tPeriod = this.getTurnstileBeatPeriod(chal);
+            const mod = beat % tPeriod;
+            this.turnstileBeatsUntil = mod === 0 ? tPeriod : (tPeriod - mod);
+            if (mod === 0) {
+              const tRes = this.grid.stepTurnstiles(this.playerCell);
+              if (tRes && tRes.rotatedCount > 0) {
+                this.trimTrailForClosedEdges(tRes.closed);
+                this.turnstileAnimStart = performance.now();
+                sound.playTurnstile();
+              }
+            }
+          }
+
+          if (activeCfg.shifting) {
+            const sPeriod = this.getShiftingBeatPeriod(chal);
+            if ((beat % sPeriod) === 0) {
+              this.fluidLaneTick++;
+              const { opened, closed } = this.grid.stepFluidWaveLanes(
+                this.fluidPhase,
+                this.fluidLaneTick,
+                this.playerCell,
+                this.pathHistory,
+                chal,
+                this.activeMazeHasLoops
+              );
+              this.trimTrailForClosedEdges(closed);
+              const tNow = performance.now();
+              opened.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'open', time: tNow }));
+              closed.forEach(e => this.recentShifts.push({ from: e.from, to: e.to, type: 'close', time: tNow }));
+              if (this.recentShifts.length > 80) {
+                this.recentShifts = this.recentShifts.slice(-80);
+              }
+              sound.playShiftPulse();
+            }
           }
         }
       }
@@ -1632,7 +1659,7 @@ class App {
 
       this.render();
 
-      const keepMotion = liveDynamic && (activeCfg.shifting || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating);
+      const keepMotion = liveDynamic && (activeCfg.shifting || activeCfg.turnstiles || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating);
       const keepInvFx = Boolean(activeCfg.invisible && !this.invisibleVictoryReveal && (this.recentWallBumps.length > 0 || (this.invisibleWallTimes && this.invisibleWallTimes.size > 0 && (activeCfg.invisibleMode === 'pulse' || activeCfg.invisibleMode === 'reveal'))));
       const stillActive = Boolean(this.visualPlayerPos || this.visualGoalPos || this.recentShifts.length > 0 || this.snakeCaughtFlashTime > 0 || this.turnstileAnimStart > 0 || this.goalUnlockAnimStart > 0 || this.shakeAmt > 0 || this.sparks.length > 0 || keepMotion || keepInvFx);
       if (stillActive) {
@@ -2011,8 +2038,8 @@ class App {
           slitherHeads: this.slitherHeads,
           slitherTails: this.slitherTails,
           turnstileAnimProgress: this.turnstileAnimStart > 0 ? Math.min(1, (performance.now() - this.turnstileAnimStart) / 240) : 1,
-          turnstilePeriod: this.getTurnstilePeriod(chal),
-          turnstileMovesUntil: Math.max(1, this.getTurnstilePeriod(chal) - this.turnstileMoveCounter),
+          turnstilePeriod: this.getTurnstileBeatPeriod(chal),
+          turnstileMovesUntil: Math.max(1, this.turnstileBeatsUntil || this.getTurnstileBeatPeriod(chal)),
           goalUnlocked: this.isGoalUnlocked(),
           collectibleOrdered: Boolean(activeCfg.collectibles && activeCfg.collectibleOrder === 'ordered'),
           nextItemOrder: this.nextItemOrder,

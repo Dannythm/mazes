@@ -12,7 +12,7 @@ import {
   getStoryLevelConfig,
   getStoryLevelBadges,
   computeProfileUnlocks
-} from './storyCampaign.js?v=3.1.4';
+} from './storyCampaign.js?v=3.1.6';
 
 const AVATAR_ICONS = {
   unicorn: '🦄',

@@ -1,7 +1,7 @@
 import { Renderer2D } from '../engine/renderer2d.js?v=3.1.3';
 import { Grid } from '../engine/grid.js?v=3.1.5';
-import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.4';
-import { MUSIC_TRACK_LIST } from '../music.js?v=3.1.5';
+import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.6';
+import { MUSIC_TRACK_LIST } from '../music.js?v=3.1.6';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {

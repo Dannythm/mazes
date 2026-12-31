@@ -325,6 +325,13 @@ class MusicEngine {
     this.nextStepTime = 0;
     this.timerId = null;
 
+    // Musical beat clock & rhythm telegraphing for Turnstile Doors & Shifting Waves
+    this.beatCount = 0;
+    this.turnstileBeats = 0;
+    this.shiftingBeats = 0;
+    this.fallbackBeatTime = 0;
+    this.fallbackBeatAccum = 0;
+
     // Dynamic adaptive intensity (0..1):
     // - danger: Snake proximity dread (heartbeat, tense bass pulse, urgent hats, filter tension)
     // - chase:  Cat & Mouse pursuit excitement (tempo lift, octave sparkle arp, snappy chase groove)
@@ -437,6 +444,38 @@ class MusicEngine {
       this.chase = 0;
       this.applyDynamicFilter(0.15);
     }
+  }
+
+  setRhythmCues({ turnstileBeats = 0, shiftingBeats = 0 } = {}) {
+    this.turnstileBeats = Math.max(0, Math.floor(Number(turnstileBeats) || 0));
+    this.shiftingBeats = Math.max(0, Math.floor(Number(shiftingBeats) || 0));
+  }
+
+  // Monotonic quarter-note beat counter (locked to Web Audio when music is active;
+  // falls back seamlessly to performance.now() at the track's BPM when muted/suspended)
+  getBeatCount() {
+    const audioRunning = Boolean(this.enabled && this.timerId && this.ctx && this.ctx.state === 'running');
+    const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    if (audioRunning) {
+      this.fallbackBeatTime = nowMs;
+      this.fallbackBeatAccum = 0;
+      return this.beatCount;
+    }
+    const tr = COMPILED_TRACKS[this.currentTrackId] || COMPILED_TRACKS.custom;
+    const tempoBoost = Math.min(0.20, this.danger * 0.14 + this.chase * 0.16);
+    const beatSec = 60.0 / ((tr ? tr.bpm : 120) * (1 + tempoBoost));
+    if (!this.fallbackBeatTime) {
+      this.fallbackBeatTime = nowMs;
+      return this.beatCount;
+    }
+    const dt = Math.min(0.25, Math.max(0, (nowMs - this.fallbackBeatTime) / 1000));
+    this.fallbackBeatTime = nowMs;
+    this.fallbackBeatAccum += dt;
+    while (this.fallbackBeatAccum >= beatSec) {
+      this.fallbackBeatAccum -= beatSec;
+      this.beatCount++;
+    }
+    return this.beatCount;
   }
 
   applyDynamicFilter(rampSec = 0.12) {
@@ -573,6 +612,11 @@ class MusicEngine {
   scheduleStep(tr, idx, t, stepSec) {
     const danger = this.danger;
     const chase = this.chase;
+    const stepDiv = tr.stepDiv || 2;
+    const isQuarterBeat = (idx % stepDiv) === 0;
+    if (isQuarterBeat) {
+      this.beatCount++;
+    }
 
     const lNote = tr.leadSteps[idx % tr.leadSteps.length];
     if (lNote) {
@@ -652,6 +696,47 @@ class MusicEngine {
         this.playDrum(idx % 4 === 3 ? 's' : 'h', t + stepSec * 0.5, 0.45 + chStr * 0.60);
       }
     }
+
+    // 4. Musical Beat Telegraphing for Turnstile Doors & Shifting Waves
+    if (isQuarterBeat && !this.ducked) {
+      if (this.turnstileBeats > 0) {
+        const mod = this.beatCount % this.turnstileBeats;
+        const rem = mod === 0 ? 0 : (this.turnstileBeats - mod);
+        if (rem === 2 && this.turnstileBeats >= 4) {
+          this.playClockTick(t, false); // "Tick..."
+        } else if (rem === 1) {
+          this.playClockTick(t, true);  // "Tock!"
+        }
+      }
+      if (this.shiftingBeats > 0) {
+        const mod = this.beatCount % this.shiftingBeats;
+        const rem = mod === 0 ? 0 : (this.shiftingBeats - mod);
+        if (rem === 1) {
+          const cueMidi = this.lastArpMidi !== null ? Math.min(96, this.lastArpMidi + 12) : 76;
+          this.playTensionPing(midiToFreq(cueMidi), t, stepSec * 0.85, 0.12);
+        }
+      }
+    }
+  }
+
+  playClockTick(t, isHigh = false) {
+    const ctx = this.ctx;
+    const out = this.filterNode;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    const f0 = isHigh ? 940 : 620;
+    const f1 = isHigh ? 460 : 300;
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(f1, t + 0.048);
+    const amp = isHigh ? 0.24 : 0.18;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(amp, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.055);
+    osc.connect(g);
+    g.connect(out);
+    osc.start(t);
+    osc.stop(t + 0.06);
   }
 
   playVoice(inst, freq, t, durSec, amp) {

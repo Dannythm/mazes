@@ -140,7 +140,7 @@ export const STORY_WORLDS = [
     subtitle: 'Living waves & custom masked meshes',
     wallStyle: 'neon',
     debutTag: '🌀 Shifting & Meshes',
-    debutTip: 'Corridor walls ripple open and shut in waves — plus discover Hex & Tri grids inside new shapes!',
+    debutTip: 'Corridor walls ripple open and shut to the musical beat — plus discover Hex & Tri grids inside new shapes!',
     palette: {
       light: { bg: '#edfaff', wall: '#0077b6', outer: '#023e8a', trail: '#ff6b6b', glow: 'rgba(255, 107, 107, 0.34)' },
       dark:  { bg: '#0c2233', wall: '#48dbfb', outer: '#00a8ff', trail: '#ff9ff3', glow: 'rgba(255, 159, 243, 0.34)' }
@@ -153,10 +153,10 @@ export const STORY_WORLDS = [
   },
   {
     id: 9, act: 2, name: 'Clockwork Vault', icon: '🚪', accent: '#b8860b',
-    subtitle: 'Move-driven rotating brass turnstiles',
+    subtitle: 'Beat-synced rotating brass turnstiles',
     wallStyle: 'double',
     debutTag: '🚪 Turnstiles',
-    debutTip: 'Brass turnstile doors rotate every few steps YOU take — plan your moves ahead!',
+    debutTip: 'Listen to the tick-tock! Brass turnstile doors rotate on the musical beat — time your dash!',
     palette: {
       light: { bg: '#fbf6ec', wall: '#7f5539', outer: '#582f0e', trail: '#2a9d8f', glow: 'rgba(42, 157, 143, 0.34)' },
       dark:  { bg: '#211912', wall: '#ddb892', outer: '#b08968', trail: '#55efc4', glow: 'rgba(85, 239, 196, 0.34)' }
@@ -249,7 +249,7 @@ export const STORY_WORLDS = [
     subtitle: 'Turnstiles + Spinning Swirl + Custom Meshes',
     wallStyle: 'double',
     debutTag: '⚙️ Doors + Rotate + Swirl',
-    debutTip: 'Count your footsteps through rotating brass doors while the whole board spins!',
+    debutTip: 'Time your dash to the musical beat through rotating brass doors while the whole board spins!',
     palette: {
       light: { bg: '#fdf4eb', wall: '#a04000', outer: '#6e2c00', trail: '#2980b9', glow: 'rgba(41, 128, 185, 0.34)' },
       dark:  { bg: '#24160d', wall: '#f0932b', outer: '#e67e22', trail: '#74b9ff', glow: 'rgba(116, 185, 255, 0.36)' }
