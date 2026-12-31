@@ -3,6 +3,7 @@ class SoundSynth {
   constructor() {
     this.ctx = null;
     this.enabled = true;
+    this.noiseBuf = null;
   }
 
   init() {
@@ -269,6 +270,75 @@ class SoundSynth {
       gain.connect(this.ctx.destination);
       osc.start(now + item.t);
       osc.stop(now + item.t + item.d);
+    });
+  }
+
+  ensureNoiseBuffer() {
+    if (!this.ctx) return null;
+    if (!this.noiseBuf) {
+      const len = Math.floor(this.ctx.sampleRate * 0.35);
+      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    }
+    return this.noiseBuf;
+  }
+
+  playSnakeHiss(intensity = 0.7) {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+    const buf = this.ensureNoiseBuffer();
+    if (!buf) return;
+
+    const now = this.ctx.currentTime;
+    const lvl = Math.max(0.25, Math.min(1, intensity));
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+
+    // Bandpass sweep creates an unmistakable eerie sibilant snake hiss
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.value = 3.2;
+    bp.frequency.setValueAtTime(3400 + lvl * 1200, now);
+    bp.frequency.exponentialRampToValueAtTime(2100, now + 0.24);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.085 * lvl, now + 0.035);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+
+    src.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start(now);
+    src.stop(now + 0.28);
+  }
+
+  playMouseSqueak(intensity = 0.7) {
+    if (!this.enabled) return;
+    this.init();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const lvl = Math.max(0.25, Math.min(1, intensity));
+    // Playful quick double-chirp squeak as the mouse darts away nearby!
+    [0, 0.065].forEach((off, i) => {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const base = i === 0 ? 1550 : 1820;
+      osc.frequency.setValueAtTime(base, now + off);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.42, now + off + 0.048);
+
+      gain.gain.setValueAtTime(0.001, now + off);
+      gain.gain.linearRampToValueAtTime(0.065 * lvl, now + off + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + off + 0.055);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now + off);
+      osc.stop(now + off + 0.06);
     });
   }
 }

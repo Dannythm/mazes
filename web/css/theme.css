@@ -327,10 +327,26 @@ body.theme-space .difficulty-bar::after {
 }
 
 body.theme-space .seed-input-row input,
-body.theme-space input[type=text] {
-  background: rgba(10, 22, 34, 0.82);
+body.theme-space input[type=text],
+body.theme-space .music-select {
+  background-color: #102030;
+  background-image: linear-gradient(180deg, rgba(24, 52, 74, 0.92) 0%, rgba(12, 26, 40, 0.96) 100%);
+  color: #eaf8ff;
   border-color: rgba(0, 206, 201, 0.45);
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.42);
+  box-shadow: inset 0 1px 0 rgba(129, 236, 236, 0.22), 0 2px 8px rgba(0, 0, 0, 0.36);
+}
+
+body.theme-space .music-select option {
+  background: #102030;
+  color: #eaf8ff;
+}
+
+body.theme-space .music-select option:disabled {
+  color: #637988;
+}
+
+body.theme-space .music-unlock-badge {
+  color: #81ecec;
 }
 
 body.theme-space .menu-splash-scrim {

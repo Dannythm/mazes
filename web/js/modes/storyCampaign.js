@@ -1209,6 +1209,7 @@ export function computeProfileUnlocks(profile) {
   const wallStyles = new Set(['crisp', 'round']);
   const styles = new Set(['balanced']);
   const modifiers = new Set();
+  const musicTracks = new Set(['custom', 'menu', 'map']);
 
   if (devMode) {
     ['square', 'rectangle', 'circle', 'triangle', 'hexagon', 'star'].forEach(s => shapes.add(s));
@@ -1216,9 +1217,12 @@ export function computeProfileUnlocks(profile) {
     ['crisp', 'round', 'neon', 'double'].forEach(w => wallStyles.add(w));
     ['balanced', 'winding', 'branchy'].forEach(st => styles.add(st));
     ['loops', 'weave', 'fog', 'invisible', 'shifting', 'catMouse', 'snake', 'rotating', 'sliding', 'paintSwirl', 'slitherWalls', 'turnstiles', 'collectibles'].forEach(mod => modifiers.add(mod));
+    for (let w = 1; w <= STORY_MAX_WORLDS; w++) musicTracks.add(`w${w}`);
   } else {
     STORY_WORLDS.forEach(w => {
-      if (!worldsMastered.has(w.id) || !w.unlocks) return;
+      if (!worldsMastered.has(w.id)) return;
+      musicTracks.add(`w${w.id}`);
+      if (!w.unlocks) return;
       if (w.unlocks.shapes) w.unlocks.shapes.forEach(s => shapes.add(s));
       if (w.unlocks.meshes) w.unlocks.meshes.forEach(m => meshes.add(m));
       if (w.unlocks.wallStyles) w.unlocks.wallStyles.forEach(ws => wallStyles.add(ws));
@@ -1228,11 +1232,14 @@ export function computeProfileUnlocks(profile) {
   }
 
   // Helpful lookup: which World unlocks a given feature?
+  const musicReq = { custom: 0, menu: 0, map: 0 };
+  for (let w = 1; w <= STORY_MAX_WORLDS; w++) musicReq[`w${w}`] = w;
   const requiredWorldFor = {
     shape: { square: 0, rectangle: 1, hexagon: 2, triangle: 2, circle: 3, star: 3 },
     mesh: { auto: 0, radial: 3, square: 8, hexagon: 8, triangle: 8 },
     wallStyle: { crisp: 0, round: 0, neon: 1, double: 1 },
     style: { balanced: 0, winding: 1, branchy: 1 },
+    music: musicReq,
     modifier: {
       collectibles: 4,
       loops: 5,
@@ -1258,6 +1265,7 @@ export function computeProfileUnlocks(profile) {
     wallStyles,
     styles,
     modifiers,
+    musicTracks,
     requiredWorldFor
   };
 }

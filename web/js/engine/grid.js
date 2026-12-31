@@ -5414,4 +5414,28 @@ export class Grid {
     this.endCell = chosen;
     return { moved: true, from: currGoal, to: chosen };
   }
+
+  // Fast early-exit BFS returning shortest step count between two cells (or Infinity if > maxDist).
+  getShortestDistance(fromCell, toCell, { allowClosedWalls = false, maxDist = 14 } = {}) {
+    if (!fromCell || !toCell) return Infinity;
+    if (fromCell === toCell) return 0;
+
+    const visited = new Set([fromCell]);
+    const queue = [{ cell: fromCell, dist: 0 }];
+    let head = 0;
+
+    while (head < queue.length) {
+      const { cell, dist } = queue[head++];
+      if (dist >= maxDist) continue;
+      const nextDist = dist + 1;
+      for (const [dir, nb] of cell.neighbors.entries()) {
+        if (!nb || visited.has(nb)) continue;
+        if (!allowClosedWalls && cell.walls.get(dir) !== false) continue;
+        if (nb === toCell) return nextDist;
+        visited.add(nb);
+        queue.push({ cell: nb, dist: nextDist });
+      }
+    }
+    return Infinity;
+  }
 }

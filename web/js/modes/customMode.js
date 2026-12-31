@@ -1,6 +1,7 @@
 import { Renderer2D } from '../engine/renderer2d.js?v=3.1.3';
-import { Grid } from '../engine/grid.js?v=3.1.3';
-import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.2';
+import { Grid } from '../engine/grid.js?v=3.1.5';
+import { computeProfileUnlocks, getStoryWorld } from './storyCampaign.js?v=3.1.4';
+import { MUSIC_TRACK_LIST } from '../music.js?v=3.1.5';
 
 export class CustomMode {
   constructor(onConfigChanged, onNewMazeRequest, onResetRequest) {
@@ -35,6 +36,7 @@ export class CustomMode {
     this.rotating = false;
     this.size = 8;
     this.seed = '1266974';
+    this.musicTrack = 'custom';
     this._challengeDebounce = null;
     this.unlocks = computeProfileUnlocks(null);
 
@@ -76,6 +78,20 @@ export class CustomMode {
         this.triggerChange();
       });
     });
+
+    // Music Track selector (switch BGM live without regenerating the maze!)
+    const musicSelect = document.getElementById('musicTrackSelect');
+    if (musicSelect) {
+      musicSelect.addEventListener('change', (e) => {
+        const val = e.target.value || 'custom';
+        if (this.unlocks && this.unlocks.musicTracks && !this.unlocks.musicTracks.has(val)) {
+          musicSelect.value = this.musicTrack || 'custom';
+          return;
+        }
+        this.musicTrack = val;
+        this.triggerChange({ visualOnly: true });
+      });
+    }
 
     // Wall Look / Visual Style picker (Crisp | Round | Neon | Double — live visualOnly!)
     const wallStyleBtns = document.querySelectorAll('#wallStylePicker .fog-trace-btn');
@@ -671,6 +687,34 @@ export class CustomMode {
     const nextExcl = `${this.weave}|${this.sliding}|${this.slitherWalls}|${this.turnstiles}`;
     if (prevExcl !== nextExcl) changed = true;
 
+    // 7. Music Tracks (Unlocked per mastered Story World!)
+    const musicSelect = document.getElementById('musicTrackSelect');
+    const musicBadge = document.getElementById('musicUnlockCount');
+    const unlockedTracks = u.musicTracks || new Set(['custom', 'menu', 'map']);
+    if (!unlockedTracks.has(this.musicTrack)) {
+      this.musicTrack = 'custom';
+      changed = true;
+    }
+    if (musicSelect) {
+      musicSelect.innerHTML = '';
+      let worldTracksUnlocked = 0;
+      MUSIC_TRACK_LIST.forEach(tr => {
+        const ok = unlockedTracks.has(tr.id);
+        if (tr.worldId > 0 && ok) worldTracksUnlocked++;
+        const opt = document.createElement('option');
+        opt.value = tr.id;
+        opt.disabled = !ok;
+        opt.textContent = ok
+          ? tr.label
+          : `🔒 ${tr.label} (Master W${tr.worldId})`;
+        musicSelect.appendChild(opt);
+      });
+      musicSelect.value = this.musicTrack;
+      if (musicBadge) {
+        musicBadge.textContent = `${worldTracksUnlocked}/21 Worlds`;
+      }
+    }
+
     this.updateDifficulty();
     if (changed && emitChange) {
       this.triggerChange();
@@ -746,6 +790,7 @@ export class CustomMode {
         rotating: this.rotating,
         size: this.size,
         seed: this.seed,
+        musicTrack: this.musicTrack,
         visualOnly: Boolean(options.visualOnly)
       });
     }

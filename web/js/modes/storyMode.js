@@ -12,7 +12,7 @@ import {
   getStoryLevelConfig,
   getStoryLevelBadges,
   computeProfileUnlocks
-} from './storyCampaign.js?v=3.1.2';
+} from './storyCampaign.js?v=3.1.4';
 
 const AVATAR_ICONS = {
   unicorn: '🦄',
@@ -170,12 +170,14 @@ export class StoryMode {
     this.mapOpen = true;
     this.renderWorldMap();
     el.classList.remove('hidden');
+    if (typeof this.onMapVisibilityChanged === 'function') this.onMapVisibilityChanged(true);
   }
 
   closeWorldMap() {
     const el = document.getElementById('storyMapOverlay');
     if (el) el.classList.add('hidden');
     this.mapOpen = false;
+    if (typeof this.onMapVisibilityChanged === 'function') this.onMapVisibilityChanged(false);
   }
 
   getCurrentLevelConfig() {

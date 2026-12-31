@@ -1,13 +1,14 @@
-import { Grid } from './engine/grid.js?v=3.1.3';
+import { Grid } from './engine/grid.js?v=3.1.5';
 import { MazeGenerator } from './engine/generator.js?v=3.1.3';
 import { Renderer2D } from './engine/renderer2d.js?v=3.1.3';
 import { analyzeMazeBaseline, evaluateCustomScore } from './engine/scoring.js?v=3.1.3';
 import { InputHandler } from './input.js?v=3.1.3';
-import { sound } from './audio.js?v=3.1.0';
+import { sound } from './audio.js?v=3.1.5';
+import { music } from './music.js?v=3.1.5';
 import { ProfileManager } from './profiles.js?v=3.1.0';
-import { CustomMode } from './modes/customMode.js?v=3.1.3';
-import { StoryMode } from './modes/storyMode.js?v=3.1.2';
-import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.2';
+import { CustomMode } from './modes/customMode.js?v=3.1.5';
+import { StoryMode } from './modes/storyMode.js?v=3.1.4';
+import { getStoryLevelConfig, getStoryLevelBadges, getStoryWorld, computeProfileUnlocks, computeProfileAchievements, evaluateCustomSolveAchievements, evaluateMechanicSolveAchievements } from './modes/storyCampaign.js?v=3.1.4';
 import { APIClient } from './api.js?v=3.1.0';
 
 class App {
@@ -61,6 +62,9 @@ class App {
     this.goalUnlockAnimStart = 0;
     this.lastLockedSoundTime = 0;
     this.lastWallBumpSoundTime = 0;
+    this.lastSnakeHissTime = 0;
+    this.lastMouseSqueakTime = 0;
+    this.prevDangerLevel = 0;
     this.invisibleRevealedCells = new Set();
     this.invisibleRevealedEdges = new Set();
     this.invisibleWallTimes = new Map();
@@ -72,7 +76,7 @@ class App {
     this._activeBackdropChapter = 0;
 
     this.storyConfig = getStoryLevelConfig(1, 1);
-    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', invisible: false, invisibleMode: 'reveal', invisibleTrace: 'full', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, collectibles: false, collectibleOrder: 'free', collectibleCount: 0, paintSwirl: false, rotating: false, size: 8, seed: '1266974' };
+    this.customConfig = { shape: 'square', mesh: 'auto', wallStyle: 'crisp', style: 'balanced', challenge: 50, loops: false, weave: false, fog: false, fogTrace: 'none', invisible: false, invisibleMode: 'reveal', invisibleTrace: 'full', shifting: false, catMouse: false, snake: false, sliding: false, slideAxis: 'horiz', slitherWalls: false, turnstiles: false, collectibles: false, collectibleOrder: 'free', collectibleCount: 0, paintSwirl: false, rotating: false, size: 8, seed: '1266974', musicTrack: 'custom' };
 
     this.initCanvas();
     this.initModes();
@@ -113,10 +117,12 @@ class App {
           if (this.customMode) this.customMode.applyProfileUnlocks(p, true);
         }
         this.render();
+        this.syncMusic();
       },
       () => {
         document.getElementById('mainMenu').classList.remove('hidden');
         this.profileMgr.renderMainMenuProfiles();
+        this.syncMusic();
       },
       (rec) => {
         if (!rec) return;
@@ -208,6 +214,7 @@ class App {
               this.syncDynamicModes();
             }
             this.render();
+            this.syncMusic();
           } else {
             this.startNewMaze();
           }
@@ -224,8 +231,30 @@ class App {
       },
       () => this.resetMaze()
     );
+    this.storyMode.onMapVisibilityChanged = () => this.syncMusic();
 
     setTimeout(() => this.startNewMaze(), 100);
+  }
+
+  syncMusic() {
+    const mainMenu = document.getElementById('mainMenu');
+    const menuOpen = Boolean(mainMenu && !mainMenu.classList.contains('hidden'));
+    let trackId = 'menu';
+    if (!menuOpen) {
+      if (this.storyMode && this.storyMode.mapOpen) {
+        trackId = 'map';
+      } else if (this.mode === 'story') {
+        const ch = (this.storyConfig && this.storyConfig.chapter) || 1;
+        trackId = `w${ch}`;
+      } else {
+        trackId = (this.customConfig && this.customConfig.musicTrack) || 'custom';
+      }
+    }
+    music.playTrack(trackId, sound.ctx);
+    if (menuOpen || (this.storyMode && this.storyMode.mapOpen)) {
+      music.resetIntensity(true);
+      this.prevDangerLevel = 0;
+    }
   }
 
   initNavigation() {
@@ -261,9 +290,37 @@ class App {
       if (this.storyMode) this.storyMode.openWorldMap();
     });
 
+    const btnMusic = document.getElementById('btnMusicToggle');
+    if (btnMusic) {
+      const syncMusicBtn = () => {
+        const on = music.isEnabled();
+        btnMusic.textContent = on ? '🎵' : '🔇';
+        btnMusic.classList.toggle('is-muted', !on);
+        btnMusic.title = on ? 'Music ON (Click to Mute Music)' : 'Music OFF (Click to Enable Music)';
+      };
+      syncMusicBtn();
+      btnMusic.addEventListener('click', () => {
+        sound.init();
+        music.toggle(sound.ctx);
+        syncMusicBtn();
+        if (music.isEnabled()) this.syncMusic();
+      });
+    }
+
+    // Unlock Web Audio seamlessly on first user gesture (required by iPad Safari & modern browsers!)
+    const unlockAudio = () => {
+      sound.init();
+      music.unlock(sound.ctx);
+      this.syncMusic();
+    };
+    window.addEventListener('pointerdown', unlockAudio, { once: true, passive: true });
+    window.addEventListener('touchstart', unlockAudio, { once: true, passive: true });
+    window.addEventListener('keydown', unlockAudio, { once: true, passive: true });
+
     document.getElementById('btnSoundToggle').addEventListener('click', (e) => {
       const enabled = sound.toggle();
       e.target.textContent = enabled ? '🔊' : '🔇';
+      e.target.classList.toggle('is-muted', !enabled);
     });
 
     document.getElementById('btnPauseTimer').addEventListener('click', () => {
@@ -555,9 +612,11 @@ class App {
     if (this.isPaused) {
       clearInterval(this.timerInterval);
       this.stopDynamicModes();
+      music.setDucked(true);
       if (btnPause) btnPause.textContent = '▶️';
       if (overlay) overlay.classList.remove('hidden');
     } else {
+      music.setDucked(false);
       if (overlay) overlay.classList.add('hidden');
       if (btnPause) btnPause.textContent = '⏸️';
       if (this.gameStarted) {
@@ -596,6 +655,91 @@ class App {
       this.snakeInterval = null;
     }
     this.catMouseTickCount = 0;
+    this.prevDangerLevel = 0;
+    music.resetIntensity(false);
+  }
+
+  // Dynamic proximity-driven sound design for Snake (dread/heartbeat/hiss) and Cat & Mouse (pursuit/sparkle/squeak)
+  updateDynamicAudio({ mouseJustMoved = false, snakeJustMoved = false } = {}) {
+    if (!this.gameStarted || this.isPaused || !this.grid || !this.playerCell) {
+      music.resetIntensity(false);
+      this.prevDangerLevel = 0;
+      return;
+    }
+
+    const activeCfg = this.getActiveConfig() || this.customConfig;
+    const chal = typeof activeCfg.challenge === 'number' ? activeCfg.challenge : 50;
+    let danger = 0;
+    let chase = 0;
+
+    // 1. Snake Threat Proximity -> scales heartbeat, pulsing bass, urgent hi-hats & tempo
+    if (activeCfg.snake && this.snakeOriginCell) {
+      let distToSnake = this.grid.getShortestDistance(this.playerCell, this.snakeOriginCell, {
+        allowClosedWalls: false,
+        maxDist: 12
+      });
+      // Nightmare Snake (>85%) can carve straight through walls, so blend raw grid distance!
+      if (chal > 85) {
+        const rawDist = this.grid.getShortestDistance(this.playerCell, this.snakeOriginCell, {
+          allowClosedWalls: true,
+          maxDist: 10
+        });
+        if (rawDist < distToSnake) {
+          distToSnake = Math.min(distToSnake, rawDist + 1);
+        }
+      }
+      if (distToSnake < 10) {
+        danger = distToSnake <= 1 ? 1.0 : Math.pow(1 - (distToSnake - 1) / 9, 1.45);
+      }
+
+      // If both Cat & Mouse + Hunting Snake (>50%) are active, also feel urgency as the Snake nears the Mouse!
+      if (activeCfg.catMouse && chal > 50 && this.isGoalUnlocked() && this.grid.endCell) {
+        const snakeToMouse = this.grid.getShortestDistance(this.snakeOriginCell, this.grid.endCell, {
+          allowClosedWalls: chal > 85,
+          maxDist: 8
+        });
+        if (snakeToMouse <= 6) {
+          const raceDanger = snakeToMouse <= 1 ? 0.92 : Math.pow(1 - (snakeToMouse - 1) / 5.5, 1.4) * 0.85;
+          danger = Math.max(danger, raceDanger);
+        }
+      }
+
+      // Subtle chilling hiss cue when crossing into close range (with generous cooldown)
+      const nowMs = performance.now();
+      const crossedCritical = danger >= 0.70 && this.prevDangerLevel < 0.70;
+      const sustainedClose = snakeJustMoved && danger >= 0.82 && (nowMs - this.lastSnakeHissTime > 2800);
+      if ((crossedCritical && (nowMs - this.lastSnakeHissTime > 1600)) || sustainedClose) {
+        this.lastSnakeHissTime = nowMs;
+        sound.playSnakeHiss(danger);
+      }
+    }
+
+    // 2. Cat & Mouse Pursuit Proximity -> scales sparkling octave counter-arp, chase percussion & tempo
+    if (activeCfg.catMouse && this.isGoalUnlocked() && this.grid.endCell) {
+      const distToMouse = this.grid.getShortestDistance(this.playerCell, this.grid.endCell, {
+        allowClosedWalls: false,
+        maxDist: 12
+      });
+      if (distToMouse < 10) {
+        chase = distToMouse <= 1 ? 1.0 : Math.pow(1 - (distToMouse - 1) / 9, 1.35);
+      }
+      // Cute quick squeak when the mouse darts away right under your nose!
+      if (mouseJustMoved && distToMouse <= 3) {
+        const nowMs = performance.now();
+        if (nowMs - this.lastMouseSqueakTime > 1800) {
+          this.lastMouseSqueakTime = nowMs;
+          sound.playMouseSqueak(Math.max(0.55, chase));
+        }
+      }
+    }
+
+    // 3. Subtle final-stretch lift on the very last Star Hunt collectible
+    if (activeCfg.collectibles && this.itemsTotal > 1 && this.itemsGot === this.itemsTotal - 1) {
+      chase = Math.max(chase, 0.24);
+    }
+
+    this.prevDangerLevel = danger;
+    music.setIntensity({ danger, chase });
   }
 
   trimTrailForClosedEdges(closed) {
@@ -641,6 +785,7 @@ class App {
           this.mouseEscapeSteps++;
           this.prevGoalCell = res.from;
           this.visualGoalPos = oldPos;
+          this.updateDynamicAudio({ mouseJustMoved: true });
           this.startPlayerAnimation();
         }
       }, mouseMs);
@@ -712,6 +857,7 @@ class App {
           this.handleSnakeCatch();
           return;
         }
+        this.updateDynamicAudio({ snakeJustMoved: true });
         this.startPlayerAnimation();
       }, snakeMs);
     }
@@ -736,6 +882,7 @@ class App {
     if (activeCfg.shifting || activeCfg.sliding || activeCfg.slitherWalls || activeCfg.paintSwirl || activeCfg.rotating) {
       this.startPlayerAnimation();
     }
+    this.updateDynamicAudio();
   }
 
   // Returns live open neighbors (uses dynamic cross-lane doorway alignment when Sliding is active!)
@@ -765,6 +912,8 @@ class App {
     }
     document.body.classList.add('has-world-backdrop');
     if (this.renderer) this.renderer.setHasWorldBackdrop(true);
+    music.setDucked(false);
+    this.syncMusic();
   }
 
   triggerShake(amount = 6) {
@@ -800,6 +949,7 @@ class App {
 
   handleGameOver(bannerText, subtitleText) {
     if (!this.gameStarted) return;
+    music.setDucked(true);
     sound.playCaught();
     this.gameStarted = false;
     clearInterval(this.timerInterval);
@@ -843,6 +993,7 @@ class App {
       this.grid.initOriginShift(this.playerCell);
       this.snakeOriginCell = this.grid.originCell;
       this.snakeTrail = this.grid.originTrail ? this.grid.originTrail.slice() : [];
+      this.updateDynamicAudio();
       this.triggerShake(7.5);
     }
   }
@@ -1259,7 +1410,9 @@ class App {
     // Check if the player walked directly into the Maze Snake head
     if (activeCfg.snake && this.snakeOriginCell === cell) {
       this.handleSnakeCatch();
+      return;
     }
+    this.updateDynamicAudio();
   }
 
   getTurnstilePeriod(chal = 50) {
@@ -1525,6 +1678,7 @@ class App {
     this.gameStarted = false;
     clearInterval(this.timerInterval);
     this.stopDynamicModes();
+    music.setDucked(true);
     this.invisibleVictoryReveal = true;
     this.spawnSparkles(this.grid ? (this.grid.endCell || this.playerCell) : null, 28, ['#ffd700', '#00cec9', '#ff7675', '#a29bfe', '#ffffff']);
     this.render();
@@ -1759,8 +1913,8 @@ class App {
     }
     if (subEl) {
       subEl.textContent = (worldObj.unlocks && worldObj.unlocks.label)
-        ? 'Now unlocked to mix & match anytime in Custom Mazes!'
-        : 'Amazing mastery! Check your Medals in Profile Stats!';
+        ? `Now unlocked in Custom Mazes + 🎵 "${worldObj.name}" Soundtrack!`
+        : `Amazing mastery! 🎵 "${worldObj.name}" Soundtrack unlocked for Custom Mazes!`;
     }
     sound.playUnlockFanfare();
     modal.classList.remove('hidden');
