@@ -375,13 +375,17 @@ void MazeRenderer::renderGameplay(const PlayRenderState& st) {
         gfx_->flushBeams(batchMain_, false);
     }
 
-    // 5. Clockwork Turnstile Brass Hubs
+    // 5. Clockwork Turnstile Brass Hubs (pulse brighter on the final "tock" beat before rotating!)
     if (st.live && cfg.turnstiles) {
+        bool aboutToTurn = (st.live->turnstileBeatsLeft == 1);
+        float warnScale = aboutToTurn ? (1.28f + 0.14f * std::sin(st.nowMs * 0.025f)) : 1.0f;
         for (int tid : st.live->turnstileCells) {
             Vec2 sp = toScreen(g.at(tid).cx, g.at(tid).cy);
-            float rad = std::clamp(cellPx * 0.34f, 4.0f, 10.0f);
-            gfx_->drawGlow(sp.x, sp.y, rad * 1.4f, {255, 198, 64, 150}, true);
-            gfx_->drawGlow(sp.x, sp.y, rad * 0.7f, {255, 226, 128, 240}, false);
+            float rad = std::clamp(cellPx * 0.34f, 4.0f, 10.0f) * warnScale;
+            SDL_Color outer = aboutToTurn ? SDL_Color{255, 224, 110, 210} : SDL_Color{255, 198, 64, 150};
+            SDL_Color inner = aboutToTurn ? SDL_Color{255, 252, 210, 255} : SDL_Color{255, 226, 128, 240};
+            gfx_->drawGlow(sp.x, sp.y, rad * 1.4f, outer, true);
+            gfx_->drawGlow(sp.x, sp.y, rad * 0.7f, inner, false);
         }
     }
 

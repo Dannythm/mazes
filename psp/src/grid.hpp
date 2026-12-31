@@ -79,6 +79,7 @@ public:
 
     std::vector<int> bfsDistances(int startId) const;
     std::vector<int> shortestPath(int startId, int targetId) const;
+    int shortestDistance(int startId, int targetId, bool allowClosedWalls = false, int maxDist = 14) const;
     int optimalSteps(int startId, int targetId) const;
     bool isReachable(int startId, int targetId) const;
 

@@ -10,6 +10,8 @@ struct LiveEvent {
     std::string gameOverReason;
     bool turnstileClicked = false;
     bool wallShifted = false;
+    bool mouseMoved = false;
+    bool snakeMoved = false;
 };
 
 struct SlitherChain {
@@ -20,17 +22,31 @@ struct SlitherChain {
 
 class LiveMechanics {
 public:
+    static int turnstileBeatPeriod(int challenge) {
+        if (challenge >= 80) return 2;
+        if (challenge >= 55) return 4;
+        if (challenge >= 25) return 6;
+        return 8;
+    }
+    static int shiftingBeatPeriod(int challenge) {
+        if (challenge >= 80) return 2;
+        if (challenge >= 55) return 3;
+        if (challenge >= 25) return 4;
+        return 6;
+    }
+
     void init(Grid& grid, const MazeConfig& cfg);
     void onPlayerStep(Grid& grid, const MazeConfig& cfg, int playerCell, LiveEvent& ev);
-    void update(float dt, Grid& grid, const MazeConfig& cfg, int playerCell, bool playerMovedOnce, LiveEvent& ev);
+    void update(float dt, Grid& grid, const MazeConfig& cfg, int playerCell, bool playerMovedOnce, uint32_t beatCount, LiveEvent& ev);
 
     // Exposed live state for renderer
     float boardAngleRad = 0.0f;
     float swirlPhase = 0.0f;
 
-    // Turnstiles
+    // Beat-synced Turnstiles & Shifting countdowns
     std::vector<int> turnstileCells;
-    int stepsSinceTurnstile = 0;
+    int turnstileBeatsLeft = 0;
+    int shiftingBeatsLeft = 0;
 
     // Cat & Mouse
     bool mouseActive = false;
@@ -43,12 +59,15 @@ public:
     float snakeVisX = 0.0f, snakeVisY = 0.0f;
 
 private:
+    void stepTurnstiles(Grid& grid, const MazeConfig& cfg, int playerCell, LiveEvent& ev);
     void stepShiftingWave(Grid& grid, const MazeConfig& cfg, int playerCell);
     void stepSlidingLane(Grid& grid, const MazeConfig& cfg, int playerCell);
     void stepSlitherWalls(Grid& grid, const MazeConfig& cfg, int playerCell);
     void stepMouseAI(Grid& grid, const MazeConfig& cfg, int playerCell);
     void stepSnakeAI(Grid& grid, const MazeConfig& cfg, int playerCell, LiveEvent& ev);
 
+    bool beatInitialized_ = false;
+    uint32_t lastBeatCount_ = 0;
     float shiftTimer_ = 0.0f;
     float slideTimer_ = 0.0f;
     float slitherTimer_ = 0.0f;

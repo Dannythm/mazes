@@ -41,6 +41,7 @@ struct ProfileUnlocks {
     std::array<bool, MESH_COUNT> meshes{};
     std::array<bool, WALL_STYLE_COUNT> wallStyles{};
     std::array<bool, 3> styles{};
+    std::array<bool, 24> musicTracks{};
 
     // 13 Modifiers
     bool loops = false;
@@ -62,6 +63,7 @@ struct ProfileUnlocks {
     static int requiredWorldForWallStyle(WallStyle w);
     static int requiredWorldForStyle(MazeStyle s);
     static int requiredWorldForModifier(const std::string& modKey);
+    static int requiredWorldForMusic(int trackId);
 };
 
 enum class AchCategory { Milestone = 0, Story = 1, Mechanic = 2, Custom = 3 };

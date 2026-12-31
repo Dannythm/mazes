@@ -419,6 +419,7 @@ bool SaveManager::load(SaveData& out, const std::string& path) {
         std::string setBlock = extractBracedBlock(data, "settings", '{', '}');
         if (!setBlock.empty()) {
             out.settings.soundMuted = (parseIntField(setBlock, "sound_muted", 0) != 0);
+            out.settings.musicMuted = (parseIntField(setBlock, "music_muted", 0) != 0);
             out.settings.autoZoomLarge = (parseIntField(setBlock, "auto_zoom", 1) != 0);
             out.settings.analogSensitivity = std::clamp(parseIntField(setBlock, "analog_sens", 1), 0, 2);
             out.settings.defaultWallStyle = static_cast<WallStyle>(
@@ -477,6 +478,7 @@ bool SaveManager::save(const SaveData& data, const std::string& path) {
         out << "  \"active_index\": " << data.activeIndex << ",\n";
         out << "  \"settings\": {\n";
         out << "    \"sound_muted\": " << (data.settings.soundMuted ? 1 : 0) << ",\n";
+        out << "    \"music_muted\": " << (data.settings.musicMuted ? 1 : 0) << ",\n";
         out << "    \"auto_zoom\": " << (data.settings.autoZoomLarge ? 1 : 0) << ",\n";
         out << "    \"analog_sens\": " << data.settings.analogSensitivity << ",\n";
         out << "    \"wall_style\": " << static_cast<int>(data.settings.defaultWallStyle) << "\n";

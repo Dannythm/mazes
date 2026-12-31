@@ -175,12 +175,14 @@ public:
         sound_.init();
         SaveManager::load(save_);
         sound_.setMuted(save_.settings.soundMuted);
+        sound_.setMusicMuted(save_.settings.musicMuted);
 
         profileCursor_ = save_.activeIndex;
         customCfg_.wallStyle = save_.settings.defaultWallStyle;
         customCfg_.seed = randomSeedString();
         transProgress_ = 0.0f;
         transDir_ = 1;
+        syncMusic();
 
         // Optional Dev Mode file trigger (drop empty devmode.txt beside EBOOT.PBP)
         {
@@ -194,6 +196,7 @@ public:
 
     void shutdown() {
         save_.settings.soundMuted = sound_.isMuted();
+        save_.settings.musicMuted = sound_.isMusicMuted();
         SaveManager::save(save_);
         renderer_.shutdown();
         gfx_.shutdown();
@@ -226,6 +229,106 @@ private:
         screen_ = next;
         transProgress_ = 0.0f;
         transDir_ = slideDir;
+        syncMusic();
+    }
+
+    // Automatically routes all 24 soundtracks across Menus, Map, Story Worlds, Custom Mode & Overlays
+    void syncMusic() {
+        if (screen_ == Screen::Paused || screen_ == Screen::Victory || screen_ == Screen::GameOver) {
+            sound_.setMusicDucked(true);
+            sound_.resetMusicIntensity(false);
+            sound_.setRhythmCues(0, 0);
+            prevDangerLevel_ = 0.0f;
+            return;
+        }
+        sound_.setMusicDucked(false);
+        if (screen_ == Screen::Playing) {
+            int trackId = activeCfg_.isStory
+                ? worldMusicTrackId(activeCfg_.storyWorld)
+                : std::clamp(activeCfg_.musicTrack, 0, MUSIC_TRACK_COUNT - 1);
+            sound_.playTrack(trackId);
+            int tBeats = (activeCfg_.turnstiles && !activeCfg_.sliding) ? LiveMechanics::turnstileBeatPeriod(activeCfg_.challenge) : 0;
+            int sBeats = activeCfg_.shifting ? LiveMechanics::shiftingBeatPeriod(activeCfg_.challenge) : 0;
+            sound_.setRhythmCues(tBeats, sBeats);
+            return;
+        }
+        sound_.resetMusicIntensity(true);
+        sound_.setRhythmCues(0, 0);
+        prevDangerLevel_ = 0.0f;
+        if (screen_ == Screen::StoryMap || screen_ == Screen::StoryLevels) {
+            sound_.playTrack(MUSIC_TRACK_MAP);
+        } else if (screen_ == Screen::CustomSetup) {
+            ProfileUnlocks u = campaign::computeUnlocks(save_.active(), devMode_);
+            if (customCfg_.musicTrack < 0 || customCfg_.musicTrack >= MUSIC_TRACK_COUNT || !u.musicTracks[customCfg_.musicTrack]) {
+                customCfg_.musicTrack = MUSIC_TRACK_CUSTOM;
+            }
+            sound_.playTrack(customCfg_.musicTrack);
+        } else {
+            sound_.playTrack(MUSIC_TRACK_MENU);
+        }
+    }
+
+    // Dynamic proximity sound design for Snake (heartbeat/bass/hats/hiss) and Cat & Mouse (sparkle/groove/squeak)
+    void updateDynamicAudio(uint32_t nowMs, bool mouseJustMoved = false, bool snakeJustMoved = false) {
+        if (screen_ != Screen::Playing || won_ || grid_.count() <= 0) {
+            sound_.resetMusicIntensity(false);
+            prevDangerLevel_ = 0.0f;
+            return;
+        }
+
+        float danger = 0.0f;
+        float chase = 0.0f;
+
+        // 1. Snake Threat Proximity
+        if (activeCfg_.snake && live_.snakeActive && !live_.snakeBody.empty()) {
+            int head = live_.snakeBody.front();
+            int distToSnake = grid_.shortestDistance(playerCell_, head, false, 12);
+            if (activeCfg_.challenge > 85) {
+                int rawDist = grid_.shortestDistance(playerCell_, head, true, 10);
+                if (rawDist >= 0 && (distToSnake < 0 || rawDist + 1 < distToSnake)) {
+                    distToSnake = rawDist + 1;
+                }
+            }
+            if (distToSnake >= 0 && distToSnake < 10) {
+                danger = (distToSnake <= 1) ? 1.0f : std::pow(1.0f - static_cast<float>(distToSnake - 1) / 9.0f, 1.45f);
+            }
+
+            // Combined Cat & Mouse + Hunting Snake (>50%): feel the race as Snake approaches Mouse!
+            if (activeCfg_.catMouse && activeCfg_.challenge > 50 && goalUnlocked_ && live_.mouseActive && live_.mouseCell >= 0) {
+                int s2m = grid_.shortestDistance(head, live_.mouseCell, activeCfg_.challenge > 85, 8);
+                if (s2m >= 0 && s2m <= 6) {
+                    float raceD = (s2m <= 1) ? 0.92f : std::pow(1.0f - static_cast<float>(s2m - 1) / 5.5f, 1.4f) * 0.85f;
+                    if (raceD > danger) danger = raceD;
+                }
+            }
+
+            bool crossedCritical = (danger >= 0.70f && prevDangerLevel_ < 0.70f);
+            bool sustainedClose  = (snakeJustMoved && danger >= 0.82f && (nowMs - lastSnakeHissMs_ > 2800));
+            if ((crossedCritical && (nowMs - lastSnakeHissMs_ > 1600)) || sustainedClose) {
+                lastSnakeHissMs_ = nowMs;
+                sound_.playSnakeHiss(danger);
+            }
+        }
+
+        // 2. Cat & Mouse Pursuit Proximity
+        if (activeCfg_.catMouse && goalUnlocked_ && live_.mouseActive && live_.mouseCell >= 0) {
+            int distToMouse = grid_.shortestDistance(playerCell_, live_.mouseCell, false, 12);
+            if (distToMouse >= 0 && distToMouse < 10) {
+                chase = (distToMouse <= 1) ? 1.0f : std::pow(1.0f - static_cast<float>(distToMouse - 1) / 9.0f, 1.35f);
+            }
+            if (mouseJustMoved && distToMouse >= 0 && distToMouse <= 3 && (nowMs - lastMouseSqueakMs_ > 1800)) {
+                lastMouseSqueakMs_ = nowMs;
+                sound_.playMouseSqueak(std::max(0.55f, chase));
+            }
+        }
+
+        // 3. Subtle final-stretch lift on the last Star Hunt collectible
+        if (activeCfg_.collectibles && grid_.totalItems > 1 && itemsCollected_ == grid_.totalItems - 1) {
+            if (chase < 0.24f) chase = 0.24f;
+        }
+
+        prevDangerLevel_ = danger;
+        sound_.setMusicIntensity(danger, chase);
     }
 
     int slideOffsetX() const {
@@ -443,6 +546,8 @@ private:
         won_ = false;
         shakeAmt_ = 0.0f;
         bumpFlash_ = BumpFlash{};
+        prevDangerLevel_ = 0.0f;
+        sound_.resetMusicIntensity(true);
         revealAdjacentWalls(playerCell_);
     }
 
@@ -542,7 +647,9 @@ private:
         if (nextId == goalTarget && goalUnlocked_) {
             spawnSparks(nc.cx, nc.cy, {255, 224, 96, 255}, 20);
             handleVictory();
+            return;
         }
+        updateDynamicAudio(nowMs, false, false);
     }
 
     void triggerGameOver(const std::string& reason) {
@@ -551,6 +658,7 @@ private:
         shakeAmt_ = 1.0f;
         sound_.playReset();
         screen_ = Screen::GameOver;
+        syncMusic();
     }
 
     void handleVictory() {
@@ -575,7 +683,7 @@ private:
             }
             bool nowMastered = p.getLevelStars(w, campaign::getWorldLevelCount(w)) > 0;
             if (!wasMastered && nowMastered) {
-                victory_.worldUnlockBanner = std::string("UNLOCKED: ") + campaign::getWorld(w).unlockLabel;
+                victory_.worldUnlockBanner = std::string("UNLOCKED: ") + campaign::getWorld(w).unlockLabel + " + Music!";
             }
         } else {
             std::string key = std::string(shapeKey(activeCfg_.shape)) + "_" + std::to_string(activeCfg_.size)
@@ -611,6 +719,7 @@ private:
         spawnVictoryConfetti();
         victoryCursor_ = 0;
         screen_ = Screen::Victory;
+        syncMusic();
     }
 
     // --- UPDATE ---
@@ -847,7 +956,7 @@ private:
     }
 
     void updateCustomMenu(uint32_t nowMs) {
-        constexpr int TOTAL_ROWS = 21;
+        constexpr int TOTAL_ROWS = 22;
         constexpr int VISIBLE_ROWS = 9;
         ProfileUnlocks u = campaign::computeUnlocks(save_.active(), devMode_);
 
@@ -952,7 +1061,23 @@ private:
                         sound_.playSelect();
                     }
                     break;
-                case 20: break;
+                case 20: {
+                    int found = -1;
+                    for (int step = 1; step <= MUSIC_TRACK_COUNT; ++step) {
+                        int cand = (customCfg_.musicTrack + MUSIC_TRACK_COUNT + delta * step) % MUSIC_TRACK_COUNT;
+                        if (u.musicTracks[cand]) { found = cand; break; }
+                    }
+                    if (found >= 0) {
+                        customCfg_.musicTrack = found;
+                        sound_.playSelect();
+                        sound_.playTrack(customCfg_.musicTrack);
+                        if (u.worldsMastered.empty() && !devMode_ && found == MUSIC_TRACK_CUSTOM) {
+                            showToast("Master Story Worlds to unlock all 21 World themes!", nowMs);
+                        }
+                    }
+                    break;
+                }
+                case 21: break;
             }
         }
         if ((input_.confirm && customCursor_ == TOTAL_ROWS - 1) || input_.pause) {
@@ -1015,7 +1140,7 @@ private:
     }
 
     void updateSettings(uint32_t nowMs) {
-        constexpr int ROWS = 6;
+        constexpr int ROWS = 7;
         // Secret kid-safe Developer Mode toggle: hold L + R and press SELECT in Configuration!
         if (input_.heldL && input_.heldR && input_.select) {
             devMode_ = !devMode_;
@@ -1036,10 +1161,11 @@ private:
             switch (settingsCursor_) {
                 case 0: cycleTheme(save_.active().theme, delta); sound_.playSelect(); break;
                 case 1: sound_.setMuted(!sound_.isMuted()); save_.settings.soundMuted = sound_.isMuted(); sound_.playSelect(); break;
-                case 2: save_.settings.autoZoomLarge = !save_.settings.autoZoomLarge; sound_.playSelect(); break;
-                case 3: save_.settings.analogSensitivity = (save_.settings.analogSensitivity + 3 + delta) % 3; sound_.playSelect(); break;
-                case 4: save_.settings.defaultWallStyle = static_cast<WallStyle>((static_cast<int>(save_.settings.defaultWallStyle) + WALL_STYLE_COUNT + delta) % WALL_STYLE_COUNT); sound_.playSelect(); break;
-                case 5:
+                case 2: sound_.setMusicMuted(!sound_.isMusicMuted()); save_.settings.musicMuted = sound_.isMusicMuted(); if (!sound_.isMusicMuted()) syncMusic(); sound_.playSelect(); break;
+                case 3: save_.settings.autoZoomLarge = !save_.settings.autoZoomLarge; sound_.playSelect(); break;
+                case 4: save_.settings.analogSensitivity = (save_.settings.analogSensitivity + 3 + delta) % 3; sound_.playSelect(); break;
+                case 5: save_.settings.defaultWallStyle = static_cast<WallStyle>((static_cast<int>(save_.settings.defaultWallStyle) + WALL_STYLE_COUNT + delta) % WALL_STYLE_COUNT); sound_.playSelect(); break;
+                case 6:
                     if (input_.confirm) {
                         if (!resetConfirmArm_) {
                             resetConfirmArm_ = true; sound_.playWallBump();
@@ -1065,10 +1191,15 @@ private:
         visualY_ += (pc.cy - visualY_) * lerpSpeed;
 
         LiveEvent ev;
-        live_.update(dt, grid_, activeCfg_, playerCell_, moves_ > 0, ev);
+        live_.update(dt, grid_, activeCfg_, playerCell_, moves_ > 0, sound_.getBeatCount(), ev);
+        if (ev.turnstileClicked) sound_.playTurnstile();
+        if (ev.wallShifted && activeCfg_.shifting) sound_.playShiftPulse();
         if (ev.gameOver) { triggerGameOver(ev.gameOverReason); return; }
+        if (ev.mouseMoved || ev.snakeMoved) {
+            updateDynamicAudio(nowMs, ev.mouseMoved, ev.snakeMoved);
+        }
 
-        if (input_.pause) { sound_.playSelect(); pauseCursor_ = 0; screen_ = Screen::Paused; return; }
+        if (input_.pause) { sound_.playSelect(); pauseCursor_ = 0; screen_ = Screen::Paused; syncMusic(); return; }
         if (input_.reset) { sound_.playReset(); resetPlayerState(true); return; }
         if (input_.zoom)  { followZoom_ = !followZoom_; sound_.playSelect(); }
 
@@ -1090,16 +1221,17 @@ private:
     }
 
     void updatePauseMenu() {
-        constexpr int ITEMS = 5;
-        if (input_.pause || input_.back) { sound_.playSelect(); screen_ = Screen::Playing; return; }
+        constexpr int ITEMS = 6;
+        if (input_.pause || input_.back) { sound_.playSelect(); screen_ = Screen::Playing; syncMusic(); return; }
         if (input_.upPressed()) { pauseCursor_ = (pauseCursor_ + ITEMS - 1) % ITEMS; sound_.playSelect(); }
         else if (input_.downPressed()) { pauseCursor_ = (pauseCursor_ + 1) % ITEMS; sound_.playSelect(); }
         else if (input_.confirm) {
             sound_.playSelect();
-            if (pauseCursor_ == 0) screen_ = Screen::Playing;
-            else if (pauseCursor_ == 1) { resetPlayerState(true); screen_ = Screen::Playing; }
+            if (pauseCursor_ == 0) { screen_ = Screen::Playing; syncMusic(); }
+            else if (pauseCursor_ == 1) { resetPlayerState(true); screen_ = Screen::Playing; syncMusic(); }
             else if (pauseCursor_ == 2) { cycleTheme(save_.active().theme, 1); SaveManager::save(save_); }
             else if (pauseCursor_ == 3) { sound_.setMuted(!sound_.isMuted()); save_.settings.soundMuted = sound_.isMuted(); SaveManager::save(save_); }
+            else if (pauseCursor_ == 4) { sound_.setMusicMuted(!sound_.isMusicMuted()); save_.settings.musicMuted = sound_.isMusicMuted(); SaveManager::save(save_); }
             else switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1);
         }
     }
@@ -1122,7 +1254,7 @@ private:
                     startCustomMaze(customCfg_);
                 }
             } else if (victoryCursor_ == 1) {
-                resetPlayerState(true); screen_ = Screen::Playing;
+                resetPlayerState(true); screen_ = Screen::Playing; syncMusic();
             } else {
                 switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1);
             }
@@ -1134,7 +1266,7 @@ private:
         else if (input_.back) { sound_.playSelect(); switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1); }
         else if (input_.confirm) {
             sound_.playSelect();
-            if (gameOverCursor_ == 0) { resetPlayerState(true); screen_ = Screen::Playing; }
+            if (gameOverCursor_ == 0) { resetPlayerState(true); screen_ = Screen::Playing; syncMusic(); }
             else switchScreen(activeCfg_.isStory ? Screen::StoryLevels : Screen::CustomSetup, -1);
         }
     }
@@ -1249,6 +1381,18 @@ private:
         } else if (cmd == "custom") {
             customCursor_ = 0; customScroll_ = 0;
             screen_ = Screen::CustomSetup;
+        } else if (cmd == "custom_music") {
+            customCursor_ = 20; customScroll_ = 13;
+            customCfg_.musicTrack = worldMusicTrackId(9); // Clockwork Vault preview
+            screen_ = Screen::CustomSetup;
+        } else if (cmd == "settings") {
+            settingsCursor_ = 2;
+            screen_ = Screen::Settings;
+        } else if (cmd == "pause") {
+            startStoryLevel(11, 1);
+            pauseCursor_ = 4;
+            screen_ = Screen::Paused;
+            transProgress_ = 1.0f;
         } else if (cmd.rfind("shape:", 0) == 0) {
             std::string sh = cmd.substr(6);
             MazeConfig cfg;
@@ -1750,7 +1894,14 @@ private:
         std::string dynExtra = customCfg_.slitherWalls ? "Slither Walls"
                              : (customCfg_.invisible ? (std::string("Invisible (") + invisLabel(customCfg_.invisibleMode) + ")") : "OFF");
 
-        const RowDef rows[21] = {
+        int unlockedWorldTracks = 0;
+        for (int w = 1; w <= STORY_MAX_WORLDS; ++w) {
+            if (u.musicTracks[2 + w]) ++unlockedWorldTracks;
+        }
+        std::string musicVal = std::string(musicTrackLabel(customCfg_.musicTrack))
+            + " (" + std::to_string(unlockedWorldTracks) + "/21)";
+
+        const RowDef rows[22] = {
             {"Shape",           shapeLabel(customCfg_.shape), false},
             {"Grid Mesh",       meshLabel(customCfg_.mesh), !(u.meshes[1] || u.meshes[2] || u.meshes[3] || u.meshes[4]) && customCfg_.mesh == MazeMesh::Auto},
             {"Wall Style",      wallStyleLabel(customCfg_.wallStyle), false},
@@ -1771,15 +1922,16 @@ private:
             {"Cat & Mouse",     u.catMouse ? (customCfg_.catMouse ? "ON" : "OFF") : "LOCKED (W11)", !u.catMouse},
             {"Maze Snake",      u.snake ? (customCfg_.snake ? "ON" : "OFF") : "LOCKED (W12)", !u.snake},
             {"Slither / Invis", (u.slitherWalls || u.invisible) ? dynExtra : "LOCKED (W13/14)", !u.slitherWalls && !u.invisible},
+            {"Music Track",     musicVal, false},
             {"Launch Custom Maze!", "PLAY", false}
         };
 
         for (int v = 0; v < 9; ++v) {
             int i = customScroll_ + v;
-            if (i >= 21) break;
+            if (i >= 22) break;
             int y = 35 + v * 22;
             bool sel = (i == customCursor_);
-            if (i == 20) {
+            if (i == 21) {
                 gfx_.drawPill(110 + ox, y, 260, 21, "Launch Custom Maze!", sel, pal, FontSize::Body, sel ? nowMs : 0);
             } else {
                 SDL_Color fill = sel ? pal.accent : (rows[i].locked ? SDL_Color{20, 26, 34, 185} : pal.mazeFloor);
@@ -1918,25 +2070,26 @@ private:
         gfx_.drawTextRight(456 + ox, 17, "Explorer: " + p.name, FontSize::Small, pal.textMuted, false);
 
         static constexpr const char* SENS[3] = {"Low (Wide Deadzone)", "Medium (Balanced)", "High (Responsive)"};
-        const std::pair<std::string, std::string> rows[6] = {
+        const std::pair<std::string, std::string> rows[7] = {
             {"Profile Theme",       themeDisplayName(p.theme)},
             {"Sound Effects",       sound_.isMuted() ? "Muted (OFF)" : "Enabled (ON)"},
+            {"Background Music",    sound_.isMusicMuted() ? "Muted (OFF)" : "Enabled (ON)"},
             {"Auto-Zoom Big Mazes", save_.settings.autoZoomLarge ? "ON (18x18+)" : "OFF"},
             {"Analog Sensitivity",  SENS[std::clamp(save_.settings.analogSensitivity, 0, 2)]},
             {"Default Wall Style",  wallStyleLabel(save_.settings.defaultWallStyle)},
             {"Reset Profile Data",  resetConfirmArm_ ? "PRESS CROSS TO CONFIRM!" : "Clear Stars & Stats"}
         };
 
-        for (int i = 0; i < 6; ++i) {
-            int y = 44 + i * 31;
+        for (int i = 0; i < 7; ++i) {
+            int y = 41 + i * 27;
             bool sel = (i == settingsCursor_);
-            bool danger = (i == 5);
+            bool danger = (i == 6);
             SDL_Color fill = sel ? (danger ? SDL_Color{214, 48, 49, 235} : pal.accent) : pal.mazeFloor;
-            gfx_.drawGlassCard(22 + ox, y, 436, 25, 8, fill, sel ? SDL_Color{255, 255, 255, 235} : pal.cardBorder, sel,
+            gfx_.drawGlassCard(22 + ox, y, 436, 23, 8, fill, sel ? SDL_Color{255, 255, 255, 235} : pal.cardBorder, sel,
                                danger ? SDL_Color{255, 118, 117, 255} : pal.accent, sel ? nowMs : 0);
-            gfx_.drawText(34 + ox, y + 6, rows[i].first, FontSize::Body,
+            gfx_.drawText(34 + ox, y + 5, rows[i].first, FontSize::Body,
                           sel ? (danger ? SDL_Color{255, 255, 255, 255} : pal.textOnAccent) : pal.textPrimary, false);
-            gfx_.drawTextRight(446 + ox, y + 6, rows[i].second, FontSize::Body,
+            gfx_.drawTextRight(446 + ox, y + 5, rows[i].second, FontSize::Body,
                                sel ? (danger ? SDL_Color{255, 234, 167, 255} : pal.textOnAccent) : pal.accent, false);
         }
 
@@ -1947,17 +2100,18 @@ private:
         ThemePalette pal = UiGfx::paletteFor(save_.active().theme, activeCfg_.isStory ? activeCfg_.storyWorld : 0);
         gfx_.drawFadeOverlay(165);
 
-        gfx_.drawGlassCard(116, 34, 248, 204, 16, pal.cardFill, pal.accent, true, pal.accent, nowMs);
-        gfx_.drawTextCentered(240, 44, "Paused", FontSize::Title, pal.accent, !pal.isLight);
+        gfx_.drawGlassCard(116, 26, 248, 220, 16, pal.cardFill, pal.accent, true, pal.accent, nowMs);
+        gfx_.drawTextCentered(240, 35, "Paused", FontSize::Title, pal.accent, !pal.isLight);
 
-        const std::string items[5] = {
+        const std::string items[6] = {
             "Resume", "Restart Maze",
             std::string("Theme: ") + themeDisplayName(save_.active().theme),
             std::string("Sound: ") + (sound_.isMuted() ? "OFF" : "ON"),
+            std::string("Music: ") + (sound_.isMusicMuted() ? "OFF" : "ON"),
             "Exit to Menu"
         };
-        for (int i = 0; i < 5; ++i) {
-            gfx_.drawPill(144, 78 + i * 29, 192, 24, items[i], i == pauseCursor_, pal, FontSize::Body, i == pauseCursor_ ? nowMs : 0);
+        for (int i = 0; i < 6; ++i) {
+            gfx_.drawPill(144, 68 + i * 27, 192, 23, items[i], i == pauseCursor_, pal, FontSize::Body, i == pauseCursor_ ? nowMs : 0);
         }
     }
 
@@ -2081,6 +2235,8 @@ private:
     BumpFlash bumpFlash_;
 
     int pauseCursor_ = 0, victoryCursor_ = 0, gameOverCursor_ = 0;
+    float prevDangerLevel_ = 0.0f;
+    uint32_t lastSnakeHissMs_ = 0, lastMouseSqueakMs_ = 0;
     VictoryResult victory_;
     std::string gameOverReason_;
     std::vector<ConfettiParticle> confetti_;

@@ -54,6 +54,7 @@ struct MazeConfig {
     bool catMouse = false;
     bool snake = false;
 
+    int musicTrack = 0;      // 0=Custom Workshop, 1=Menu, 2=Map, 3..23=W1..W21
     std::string seed = "1266974";
 
     // Story metadata

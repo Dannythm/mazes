@@ -7,7 +7,10 @@ void LiveMechanics::init(Grid& grid, const MazeConfig& cfg) {
     boardAngleRad = 0.0f;
     swirlPhase = 0.0f;
     turnstileCells.clear();
-    stepsSinceTurnstile = 0;
+    turnstileBeatsLeft = turnstileBeatPeriod(cfg.challenge);
+    shiftingBeatsLeft = shiftingBeatPeriod(cfg.challenge);
+    beatInitialized_ = false;
+    lastBeatCount_ = 0;
     slitherChains_.clear();
     shiftTimer_ = slideTimer_ = slitherTimer_ = mouseTimer_ = snakeTimer_ = 0.0f;
     waveCursor_ = 0;
@@ -91,33 +94,32 @@ void LiveMechanics::init(Grid& grid, const MazeConfig& cfg) {
     }
 }
 
-void LiveMechanics::onPlayerStep(Grid& grid, const MazeConfig& cfg, int playerCell, LiveEvent& ev) {
-    // Move-driven Clockwork Turnstile Doors (rotate every 3 player steps!)
-    if (cfg.turnstiles && !turnstileCells.empty()) {
-        ++stepsSinceTurnstile;
-        if (stepsSinceTurnstile >= 3) {
-            stepsSinceTurnstile = 0;
-            for (int tid : turnstileCells) {
-                if (tid == playerCell) continue; // Don't crush player inside a door
-                Cell& c = grid.at(tid);
-                int m = static_cast<int>(c.edges.size());
-                if (m < 4) continue;
-                std::vector<bool> oldW(m);
-                for (int i = 0; i < m; ++i) oldW[i] = c.edges[i].wall;
-                // Rotate wall pattern clockwise by 1 edge
-                for (int i = 0; i < m; ++i) {
-                    grid.setWall(tid, i, oldW[(i + m - 1) % m]);
-                }
-                // Guarantee solvability: if rotating severed player->goal, open one extra edge
-                int target = mouseActive ? mouseCell : grid.goalId;
-                if (!grid.isReachable(playerCell, target)) {
-                    for (int i = 0; i < m; ++i) grid.setWall(tid, i, oldW[i]);
-                }
-            }
-            ev.turnstileClicked = true;
+void LiveMechanics::stepTurnstiles(Grid& grid, const MazeConfig& cfg, int playerCell, LiveEvent& ev) {
+    (void)cfg;
+    if (turnstileCells.empty()) return;
+    for (int tid : turnstileCells) {
+        if (tid == playerCell) continue; // Don't crush player inside a door
+        Cell& c = grid.at(tid);
+        int m = static_cast<int>(c.edges.size());
+        if (m < 4) continue;
+        std::vector<bool> oldW(m);
+        for (int i = 0; i < m; ++i) oldW[i] = c.edges[i].wall;
+        // Rotate wall pattern clockwise by 1 edge
+        for (int i = 0; i < m; ++i) {
+            grid.setWall(tid, i, oldW[(i + m - 1) % m]);
+        }
+        // Guarantee solvability: if rotating severed player->goal, revert that hub
+        int target = mouseActive ? mouseCell : grid.goalId;
+        if (!grid.isReachable(playerCell, target)) {
+            for (int i = 0; i < m; ++i) grid.setWall(tid, i, oldW[i]);
         }
     }
+    ev.turnstileClicked = true;
+}
 
+void LiveMechanics::onPlayerStep(Grid& grid, const MazeConfig& cfg, int playerCell, LiveEvent& ev) {
+    (void)grid;
+    (void)cfg;
     // Immediate collision check with Snake
     if (snakeActive && !snakeBody.empty()) {
         for (int seg : snakeBody) {
@@ -131,7 +133,7 @@ void LiveMechanics::onPlayerStep(Grid& grid, const MazeConfig& cfg, int playerCe
 }
 
 void LiveMechanics::update(float dt, Grid& grid, const MazeConfig& cfg,
-                           int playerCell, bool playerMovedOnce, LiveEvent& ev) {
+                           int playerCell, bool playerMovedOnce, uint32_t beatCount, LiveEvent& ev) {
     if (cfg.paintSwirl) {
         swirlPhase += dt * (1.2f + cfg.challenge * 0.012f);
     }
@@ -153,18 +155,35 @@ void LiveMechanics::update(float dt, Grid& grid, const MazeConfig& cfg,
         snakeVisY += (grid.at(head).cy - snakeVisY) * lerp;
     }
 
-    if (!playerMovedOnce) return; // Give player a calm moment to inspect the maze before AI/shifts start!
+    // Beat-Synced Clockwork Turnstiles & Shifting Waves (run continuously on the musical beat!)
+    if (!beatInitialized_) {
+        beatInitialized_ = true;
+        lastBeatCount_ = beatCount;
+    }
+    if (beatCount != lastBeatCount_) {
+        lastBeatCount_ = beatCount;
 
-    // 1. Shifting Waves
-    if (cfg.shifting) {
-        float interval = std::max(1.15f, 2.9f - cfg.challenge * 0.017f);
-        shiftTimer_ += dt;
-        if (shiftTimer_ >= interval) {
-            shiftTimer_ = 0.0f;
-            stepShiftingWave(grid, cfg, playerCell);
-            ev.wallShifted = true;
+        if (cfg.turnstiles && !turnstileCells.empty()) {
+            int tPeriod = turnstileBeatPeriod(cfg.challenge);
+            int mod = static_cast<int>(beatCount % static_cast<uint32_t>(tPeriod));
+            turnstileBeatsLeft = (mod == 0) ? tPeriod : (tPeriod - mod);
+            if (mod == 0) {
+                stepTurnstiles(grid, cfg, playerCell, ev);
+            }
+        }
+
+        if (cfg.shifting) {
+            int sPeriod = shiftingBeatPeriod(cfg.challenge);
+            int mod = static_cast<int>(beatCount % static_cast<uint32_t>(sPeriod));
+            shiftingBeatsLeft = (mod == 0) ? sPeriod : (sPeriod - mod);
+            if (mod == 0) {
+                stepShiftingWave(grid, cfg, playerCell);
+                ev.wallShifted = true;
+            }
         }
     }
+
+    if (!playerMovedOnce) return; // Give player a calm moment before chasing AI / slither start!
 
     // 2. Sliding Lanes
     if (cfg.sliding) {
@@ -193,7 +212,9 @@ void LiveMechanics::update(float dt, Grid& grid, const MazeConfig& cfg,
         mouseTimer_ += dt;
         if (mouseTimer_ >= interval) {
             mouseTimer_ = 0.0f;
+            int prevM = mouseCell;
             stepMouseAI(grid, cfg, playerCell);
+            if (mouseCell != prevM) ev.mouseMoved = true;
         }
     }
 
@@ -206,7 +227,9 @@ void LiveMechanics::update(float dt, Grid& grid, const MazeConfig& cfg,
         snakeTimer_ += dt;
         if (snakeTimer_ >= interval) {
             snakeTimer_ = 0.0f;
+            int prevHead = snakeBody.front();
             stepSnakeAI(grid, cfg, playerCell, ev);
+            if (!snakeBody.empty() && snakeBody.front() != prevHead) ev.snakeMoved = true;
         }
     }
 }

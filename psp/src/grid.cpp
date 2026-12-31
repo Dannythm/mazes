@@ -996,6 +996,30 @@ std::vector<int> Grid::shortestPath(int start, int target) const {
     return path;
 }
 
+int Grid::shortestDistance(int start, int target, bool allowClosedWalls, int maxDist) const {
+    if (start < 0 || target < 0 || start >= count() || target >= count()) return -1;
+    if (start == target) return 0;
+    std::vector<int> dist(count(), -1);
+    std::queue<int> q;
+    dist[start] = 0;
+    q.push(start);
+    while (!q.empty()) {
+        int cur = q.front();
+        q.pop();
+        int d = dist[cur];
+        if (d >= maxDist) continue;
+        int nd = d + 1;
+        for (const auto& e : cells_[cur].edges) {
+            if (e.neighbor < 0 || dist[e.neighbor] >= 0) continue;
+            if (!allowClosedWalls && e.wall) continue;
+            if (e.neighbor == target) return nd;
+            dist[e.neighbor] = nd;
+            q.push(e.neighbor);
+        }
+    }
+    return -1;
+}
+
 int Grid::optimalSteps(int start, int target) const {
     auto d = bfsDistances(start);
     if (target < 0 || target >= count() || d[target] < 0) return 1;

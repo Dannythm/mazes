@@ -48,6 +48,7 @@ struct CustomRecord {
 
 struct AppSettings {
     bool soundMuted = false;
+    bool musicMuted = false;
     bool autoZoomLarge = true;
     int analogSensitivity = 1; // 0=Low, 1=Medium, 2=High
     WallStyle defaultWallStyle = WallStyle::Round;

@@ -51,13 +51,13 @@ static const StoryWorldInfo WORLDS[STORY_MAX_WORLDS] = {
      {{255,240,246,255},{194,24,91,255},{136,14,79,255},{0,151,230,255},{232,67,147,255}}},
 
     {8, 2, false, 18, "Shifting Tides", "Living waves & custom masked meshes",
-     "Shifting & Meshes", "Corridor walls ripple open and shut in waves!",
+     "Shifting & Meshes", "Corridor walls ripple open and shut to the musical beat!",
      "Shifting Waves & Custom Sq/Hex/Tri Meshes", WallStyle::Neon,
      {{12,34,51,255},{72,219,251,255},{0,168,255,255},{255,159,243,255},{0,168,255,255}},
      {{237,250,255,255},{0,119,182,255},{2,62,138,255},{255,107,107,255},{0,168,255,255}}},
 
-    {9, 2, false, 20, "Clockwork Vault", "Move-driven rotating brass turnstiles",
-     "Turnstiles", "Brass turnstile doors rotate every few steps you take!",
+    {9, 2, false, 20, "Clockwork Vault", "Beat-synced rotating brass turnstiles",
+     "Turnstiles", "Listen to the tick-tock! Brass doors rotate on the beat!",
      "Clockwork Turnstile Doors", WallStyle::Double,
      {{33,25,18,255},{221,184,146,255},{176,137,104,255},{85,239,196,255},{184,134,11,255}},
      {{251,246,236,255},{127,85,57,255},{88,47,14,255},{42,157,143,255},{184,134,11,255}}},
@@ -93,7 +93,7 @@ static const StoryWorldInfo WORLDS[STORY_MAX_WORLDS] = {
      {{241,239,252,255},{52,31,151,255},{34,19,107,255},{243,156,18,255},{95,39,205,255}}},
 
     {15, 3, false, 26, "Clockwork Drift", "Turnstiles + Swirl + Custom Meshes",
-     "Doors + Rotate + Swirl", "Count your steps through brass doors as the board spins!",
+     "Doors + Rotate + Swirl", "Time your dash to the beat through spinning brass doors!",
      "Title: Clockwork Architect", WallStyle::Double,
      {{36,22,13,255},{240,147,43,255},{230,126,34,255},{116,185,255,255},{230,126,34,255}},
      {{253,244,235,255},{160,64,0,255},{110,44,0,255},{41,128,185,255},{230,126,34,255}}},
@@ -777,6 +777,14 @@ ProfileUnlocks computeUnlocks(const PlayerProfile& p, bool devMode) {
     u.snake        = mastered(12);
     u.slitherWalls = mastered(13);
     u.invisible    = mastered(14);
+
+    // Background Music Tracks: 0..2 always unlocked, 3..23 unlock when mastering Worlds 1..21!
+    u.musicTracks[0] = true;
+    u.musicTracks[1] = true;
+    u.musicTracks[2] = true;
+    for (int w = 1; w <= STORY_MAX_WORLDS; ++w) {
+        u.musicTracks[2 + w] = mastered(w);
+    }
     return u;
 }
 
@@ -802,6 +810,10 @@ int ProfileUnlocks::requiredWorldForMesh(MazeMesh m) {
 
 int ProfileUnlocks::requiredWorldForWallStyle(WallStyle w) {
     return (w == WallStyle::Round || w == WallStyle::Crisp) ? 0 : 1;
+}
+
+int ProfileUnlocks::requiredWorldForMusic(int trackId) {
+    return (trackId >= 3 && trackId < 24) ? (trackId - 2) : 0;
 }
 
 int ProfileUnlocks::requiredWorldForStyle(MazeStyle s) {
