@@ -255,8 +255,10 @@ private:
         sound_.resetMusicIntensity(true);
         sound_.setRhythmCues(0, 0);
         prevDangerLevel_ = 0.0f;
-        if (screen_ == Screen::StoryMap || screen_ == Screen::StoryLevels) {
+        if (screen_ == Screen::StoryMap) {
             sound_.playTrack(MUSIC_TRACK_MAP);
+        } else if (screen_ == Screen::StoryLevels) {
+            sound_.playTrack(worldMusicTrackId(selectedWorld_));
         } else if (screen_ == Screen::CustomSetup) {
             ProfileUnlocks u = campaign::computeUnlocks(save_.active(), devMode_);
             if (customCfg_.musicTrack < 0 || customCfg_.musicTrack >= MUSIC_TRACK_COUNT || !u.musicTracks[customCfg_.musicTrack]) {
